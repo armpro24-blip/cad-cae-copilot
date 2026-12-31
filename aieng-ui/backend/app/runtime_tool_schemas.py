@@ -1046,6 +1046,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "k_factor": {"type": "number", "description": "flat only: ask workshop. 0–1, default 0.5."},
             "file_case": {"type": "integer", "description": "Select subcase or step."},
             "mesh_only": {"type": "boolean", "description": "Missing material only. Get user consent in chat first. Not solvable as is."},
+            "confirm_s6": {"type": "string", "description": "s6_proposal.digest only after explicit user approval of edge clamp and both runs."},
             "accept_not_read": {"type": "array", "items": {"type": "string"},
                                 "description": "Retry with not_read only if user approves omissions."},
         },

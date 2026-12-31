@@ -725,3 +725,128 @@ def test_shell_thermal_properties_are_named_but_temperature_loads_refused(tmp_pa
     source.write_text(data.replace("*STATIC", "*STATIC\n*TEMPERATURE\n1, 200"))
     with pytest.raises(AnalysisImportError, match="TEMPERATURE"):
         convert(source, "nastran", accept=record["not_read"])
+
+
+_THIN = """*NODE
+1, 0, 0, 0
+2, 1, 0, 0
+3, 1, 1, 0
+4, 0, 1, 0
+*ELEMENT, TYPE=S3, ELSET=P
+7, 1, 2, 3
+8, 1, 3, 4
+*MATERIAL, NAME=M
+*ELASTIC
+200000, .3
+*SHELL SECTION, ELSET=P, MATERIAL=M
+.05
+*BOUNDARY
+1, 1, 6
+2, 1, 6
+*STEP
+*STATIC
+*DLOAD
+7, P, -12
+8, P, -12
+*END STEP
+"""
+
+
+def _paired_response():
+    return {"probe_node": 4, "applied": -12, "displacement_delta": -1,
+            "s3": {"probe_displacement": -1, "reaction": 12},
+            "s6": {"probe_displacement": -2, "reaction": 12}}
+
+
+def test_shell_upgrade_requires_exact_approval_and_compares_shared_midpoints(tmp_path, monkeypatch, tool):
+    source = tmp_path / "plate.inp"
+    source.write_text(_THIN)
+    options = dict(source_path=str(source), target="calculix")
+    calls = []
+
+    def compare(s3, s6, **kwargs):
+        calls.append((s3, s6, kwargs))
+        return _paired_response()
+
+    monkeypatch.setattr("app.shell_compare.compare", compare)
+    first = tool(**options)
+    assert first["files"] == ["plate.inp", "README.md"] and not first["opened_in_target"]
+    proposal = first["s6_proposal"]
+    assert "fully clamped" in proposal["question"] and "4 vs 9 nodes" in proposal["question"]
+    token = proposal["digest"]
+    for changed in [dict(confirm_s6="yes"), dict(confirm_s6=token, file_case=1),
+                    dict(confirm_s6=token, mesh_only=True), dict(confirm_s6=token, target="abaqus")]:
+        assert tool(**(options | changed))["code"] == "not_converted"
+    source.write_text("** new revision\n" + _THIN)
+    assert tool(**options, confirm_s6=token)["code"] == "not_converted"
+    assert not calls and list(tmp_path.glob("plate-for-*")) == [Path(first["path"])]
+    source.write_text(_THIN)
+    done = tool(**options, confirm_s6=token)
+    assert done["opened_in_target"] and done["comparison"]["probe_node"] == 4
+    folder = Path(done["path"])
+    [(linear, quadratic, args)] = calls
+    assert linear == (Path(first["path"]) / "plate.inp").read_text() == (folder / "plate.inp").read_text()
+    assert quadratic == (folder / "plate-S6.inp").read_text()
+    page = (folder / "README.md").read_text(encoding="utf-8")
+    assert "original node 4" in page and "| S6 | -2 | 12 | -12 |" in page
+    assert "7, 1, 2, 3, 5, 8, 6\n8, 1, 3, 4, 6, 9, 7" in quadratic
+    assert "6, 0.5, 0.5, 0.0" in quadratic and "5, 6, 6" in quadratic
+    assert args == dict(node_ids=[1, 2, 3, 4], normal=(0, 0, 1), clamped=[1, 2, 5],
+                        applied=-12, held_s3=-6, held_s6=-2)
+
+
+@pytest.mark.parametrize("old,new,issue", [
+    (".05", ".051", "width"),
+    ("8, P, -12", "8, P, -11", "uniform"),
+    ("*END STEP", "*CLOAD\n3, 3, 1\n*END STEP", "nodal"),
+    ("MATERIAL=M", "MATERIAL=M, OFFSET=.1", "offset"),
+    ("2, 1, 6", "3, 1, 6", "clamp"),
+    ("1, 1, 6", "1, 1, 3", "clamp"),
+    ("4, 0, 1, 0", "4, 0, 1, .1", "planar"),
+    ("8, 1, 3, 4", "8, 1, 4, 3", "normals"),
+    ("8, 1, 3, 4", "8, 1, 2, 4", "conforming"),
+    ("8, ", "4097, ", "4096"),
+])
+def test_shell_no_unsafe_upgrade(tmp_path, old, new, issue):
+    source = tmp_path / "plate.inp"
+    source.write_text(_THIN.replace(old, new))
+    _, linear, record = convert(source, "calculix")
+    assert "TYPE=S3," in linear and "s6_proposal" not in record
+    assert any("No S6" in note and issue in note for note in record["notes"])
+
+
+def test_shell_upgrade_failure_delivers_nothing(tmp_path, monkeypatch):
+    source = tmp_path / "plate.inp"
+    source.write_text(_THIN)
+    options = dict(source_path=str(source), target="calculix")
+    assert analysis_convert.convert_file(dict(options, mesh_only=True))["code"] == "not_converted"
+    token = convert(source, "calculix")[2]["s6_proposal"]["digest"]
+
+    def fail(*args, **kwargs):
+        raise ValueError("solver unavailable")
+
+    monkeypatch.setattr("app.shell_compare.compare", fail)
+    result = analysis_convert.convert_file(dict(options, confirm_s6=token))
+    assert result["code"] == "not_converted" and "solver unavailable" in result["message"]
+    source.write_text('*ELEMENT, ELSET=P,\n TYPE="S6"\n1, 1, 2, 3, 4, 5, 6\n')
+    result = analysis_convert.convert_file(options)
+    assert result["code"] == "not_converted" and "S6" in result["message"]
+    assert list(tmp_path.iterdir()) == [source]
+
+
+def test_shell_upgrade_cleans_up_if_second_deck_cannot_be_written(tmp_path, monkeypatch):
+    source = tmp_path / "plate.inp"
+    source.write_text(_THIN)
+    token = convert(source, "calculix")[2]["s6_proposal"]["digest"]
+    write = Path.write_bytes
+
+    def fail_second(path, data):
+        if path.name == "plate-S6.inp":
+            raise OSError("disk full")
+        return write(path, data)
+
+    monkeypatch.setattr("app.shell_compare.compare", lambda *a, **kw: _paired_response())
+    monkeypatch.setattr(Path, "write_bytes", fail_second)
+    result = analysis_convert.convert_file(dict(source_path=str(source), target="calculix", confirm_s6=token))
+    assert result["code"] == "not_written" and "disk full" in result["message"]
+    assert list(tmp_path.iterdir()) == [source]

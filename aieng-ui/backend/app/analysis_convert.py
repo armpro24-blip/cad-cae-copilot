@@ -1,10 +1,11 @@
 """An analysis file rewritten for another program: same mesh, material, supports and loads.
 
-No CAD part, new mesh or solve is involved. What the reader could not follow stops the conversion, and the written
-file is read back and compared before it is delivered. No other program has opened it, and the notes say so.
+Read back before delivery. Only an explicitly approved shell comparison creates a second mesh and solves.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 from collections import Counter, defaultdict
@@ -505,7 +506,7 @@ class _Shells:
         self.forces = {}
         self.unused = set()
 
-    def check(self):
+    def check(self, *, generated_s6=False):
         if not self.elements or self.elements.keys() != self.section.keys():
             raise AnalysisImportError("Every shell needs a single isotropic section with thickness.")
         used = set()
@@ -513,7 +514,7 @@ class _Shells:
             mat, t, offset = self.section[e]
             if mat not in self.elastic or t <= 0 or abs(offset) > .5 + 1e-9:
                 raise AnalysisImportError(f"Shell {e} needs elastic data, positive thickness and offset within the section.")
-            if len(ids) not in (3, 4, 8) or len(set(ids)) != len(ids):
+            if len(ids) not in ((6,) if generated_s6 else (3, 4, 8)) or len(set(ids)) != len(ids):
                 raise AnalysisImportError(f"Check shell {e} connectivity.")
             used.update(ids)
         if used != self.nodes.keys() or any(not 0 < n <= 99999999 for n in used | self.elements.keys()):
@@ -542,7 +543,7 @@ def _unique(table, key, value):
     table[key] = value
 
 
-def _shell_inp(text):
+def _shell_inp(text, *, generated_s6=False):
     m = _Shells()
     nodes, elements = defaultdict(set), defaultdict(set)
     densities = {}
@@ -581,7 +582,7 @@ def _shell_inp(text):
                     nodes[opt["NSET"]].add(int(n))
         elif key == "ELEMENT":
             kind = opt["TYPE"]
-            if kind not in {"S3", "S4", "S8"}:
+            if kind not in ({"S6"} if generated_s6 else {"S3", "S4", "S8"}):
                 raise AnalysisImportError(f"Shell conversion does not support {kind}; use S3, S4 or S8 only.")
             for e, *ids in rows:
                 if len(ids) != int(kind[1]):
@@ -963,18 +964,138 @@ def _write_shell_cdb(m):
     return "\n".join([*lines, "FINISH", ""])
 
 
-def _convert_shells(source, target, case, accept):
+def _check_shell_copy(m, copy, *, exact=False, generated_s6=False):
+    copy.check(generated_s6=generated_s6)
+    if (m.nodes.keys() != copy.nodes.keys() or m.elements != copy.elements or m.held != copy.held
+            or m.pressure.keys() != copy.pressure.keys() or m.forces.keys() != copy.forces.keys() or any(
+                not np.allclose(a, b, rtol=0 if exact else 1e-8, atol=0)
+                for a, b in zip(m.values(), copy.values(), strict=True))):
+        raise AnalysisImportError("Shell connectivity, properties, supports or loads changed on readback.")
+
+
+def _triangle_edges(ids):
+    a, b, c = ids
+    return (a, b), (b, c), (c, a)
+
+
+def _s6_plan(m: _Shells):
+    """Screen for bending risk and build the shared-edge map, without changing the linear deck."""
+    if any(len(ids) != 3 for ids in m.elements.values()):
+        raise ValueError("Use S3 triangles only.")
+    if len(m.elements) > 512 or max(m.elements) > 4096 or max(m.nodes) > 4096:
+        raise ValueError("Comparison limited to 512 triangles and source IDs through 4096.")
+    if len(set(m.section.values())) != 1 or any(offset for _, _, offset in m.section.values()):
+        raise ValueError("Use one uniform section with zero offset.")
+    if (m.forces or m.pressure.keys() != m.elements.keys() or len(set(m.pressure.values())) != 1
+            or not all(m.pressure.values())):
+        raise ValueError("Use uniform nonzero transverse pressure on every triangle and no nodal loads.")
+
+    nodes = list(m.nodes)
+    xyz = np.array(list(m.nodes.values()))
+    if len(set(m.nodes.values())) != len(nodes) or np.max(np.abs(xyz)) > 1e40:
+        raise ValueError("Check coincident nodes or extreme coordinate scales.")
+    index = {n: i for i, n in enumerate(nodes)}
+    a, b, c = (xyz[[index[ids[i]] for ids in m.elements.values()]] for i in range(3))
+    cross = np.cross(b - a, c - a)
+    span = float(np.linalg.norm(np.ptp(xyz, axis=0)))
+    tol = 1e-10 * span
+    if span < 1e-40 or np.min(np.linalg.norm(cross, axis=1)) <= tol * span:
+        raise ValueError("Check degenerate triangles or extreme mesh scales.")
+    normal = cross[0] / np.linalg.norm(cross[0])
+    twice_area = cross @ normal
+    if np.min(twice_area) <= tol * span or np.max(np.abs((xyz - a[0]) @ normal)) > tol:
+        raise ValueError("Use one planar plate with consistent triangle normals.")
+
+    # Positive oriented faces with paired interior edges and one simple convex
+    # boundary cover the plate once. Reject skipped vertices along a boundary.
+    directed = [edge for ids in m.elements.values() for edge in _triangle_edges(ids)]
+    edges = set(directed)
+    rim = {(i, j) for i, j in edges if (j, i) not in edges}
+    successor = dict(rim)
+    topology = "Use one conforming convex plate without holes, overlaps or hanging nodes."
+    if (len(edges) != len(directed) or not rim or len(successor) != len(rim)
+            or set(successor) != set(successor.values())):
+        raise ValueError(topology)
+    start = i = next(iter(successor))
+    sides = []
+    while i in successor:
+        j = successor.pop(i)
+        edge = xyz[index[j]] - xyz[index[i]]
+        along = edge / np.linalg.norm(edge)
+        relative = xyz - xyz[index[i]]
+        distance = relative @ np.cross(normal, along)
+        projected = relative @ along
+        on_line = np.abs(distance) <= tol
+        if np.min(distance) < -tol or np.count_nonzero(
+                on_line & (projected >= -tol) & (projected <= np.linalg.norm(edge) + tol)) != 2:
+            raise ValueError(topology)
+        sides.append(({nodes[k] for k in np.flatnonzero(on_line)}, float(distance.max())))
+        i = j
+    if successor or i != start:
+        raise ValueError(topology)
+
+    fixed = {n for n, _ in m.held}
+    widths = [width for side, width in sides if side == fixed]
+    perimeter = fixed == {n for n, _ in rim}
+    if len(m.held) != 6 * len(fixed) or fixed == set(nodes) or not (widths or perimeter):
+        raise ValueError("Fully clamp one complete straight side or the perimeter only (DOFs 1-6); leave free nodes.")
+    thickness = next(iter(m.section.values()))[1]
+    ratio = min(width for _, width in sides) / thickness
+    if not math.isfinite(ratio) or ratio < 20:
+        raise ValueError("Minimum plate width / thickness must be at least 20.")
+
+    mid = {edge: n for n, edge in enumerate(sorted({tuple(sorted(e)) for e in edges}), max(nodes) + 1)}
+    held = fixed | {mid[tuple(sorted((i, j)))] for i, j in rim if i in fixed and j in fixed}
+    # Uniform pressure integrates to 1/3 per S3 corner or S6 midside, zero per S6 corner.
+    shares = twice_area * (next(iter(m.pressure.values())) / 2)
+    applied = float(shares.sum())
+    if not math.isfinite(applied) or not applied:
+        raise ValueError("Rescale the plate or pressure for a finite nonzero resultant.")
+    held_s3 = held_s6 = 0.
+    for ids, force in zip(m.elements.values(), shares, strict=True):
+        held_s3 += float(force) / 3 * sum(n in fixed for n in ids)
+        held_s6 += float(force) / 3 * sum(mid[tuple(sorted(e))] in held for e in _triangle_edges(ids))
+    args = dict(node_ids=nodes, normal=tuple(map(float, normal)), clamped=sorted(held),
+                applied=applied, held_s3=held_s3, held_s6=held_s6)
+    reason = (f"Planar S3 under transverse pressure; minimum width/thickness {ratio:.4g} >= 20. "
+              "Linear triangles may be too stiff in bending; this heuristic is not proof of error or convergence.")
+    where = "perimeter" if perimeter else f"side through nodes {sorted(fixed)}"
+    question = (f"Treat the {where} as fully clamped (DOFs 1-6 on {len(held)-len(fixed)} new boundary midpoints), "
+                f"keep S3, add S6 and run both in CalculiX ({len(m.elements)} triangles each, "
+                f"{len(nodes)} vs {len(nodes)+len(mid)} nodes; S6 may need more time and memory)?")
+    return reason, question, mid, args
+
+
+def _compare_s6(linear: str) -> tuple[str, dict]:
+    from .shell_compare import compare
+
+    m = _shell_inp(linear)
+    _, _, mid, args = _s6_plan(m)
+    for (i, j), n in mid.items():
+        m.nodes[n] = tuple((x + y) / 2 for x, y in zip(m.nodes[i], m.nodes[j], strict=True))
+    for e, ids in m.elements.items():
+        m.elements[e] = (*ids, *(mid[tuple(sorted(edge))] for edge in _triangle_edges(ids)))
+    m.held.update((n, axis) for n in args["clamped"] for axis in range(1, 7))
+    quadratic = _write_shell_inp(m, "calculix")
+    _check_shell_copy(m, _shell_inp(quadratic, generated_s6=True), exact=True, generated_s6=True)
+    return quadratic, compare(linear, quadratic, **args)
+
+
+def _convert_shells(source, target, case, accept, mesh_only):
     kind = SUFFIXES.get(source.suffix.lower())
     if not kind or not source.is_absolute() or not source.is_file() or source.stat().st_size > _MAX_BYTES:
         return None
-    text = source.read_text(encoding="utf-8", errors="replace")
+    raw = source.read_bytes()
+    text = raw.decode("utf-8", errors="replace")
     if _ANSYS.search(text):
         kind = "ansys"
-    markers = {"abaqus": r"\*SHELL\s+SECTION\b|\*ELEMENT\s*,.*?TYPE\s*=\s*S[348]",
+    markers = {"abaqus": r'\*SHELL\s+SECTION\b|\*ELEMENT\s*,(?:\r?\n?[^,\r\n]*,)*\s*TYPE\s*=\s*"?S[3468]',
                "ansys": r"ET\s*,\s*\d+\s*,\s*(SHELL)?(181|281)\b",
                "nastran": r"(CTRIA3|CQUAD4|PSHELL)\b"}
     if not re.search(r"^\s*(?:" + markers[kind] + ")", text, re.I | re.M):
         return None
+    if mesh_only:
+        raise AnalysisImportError("mesh_only is not supported for shells. Supply a complete shell model.")
     if kind != "nastran" and case not in (None, 1):
         raise AnalysisImportError("Only one static shell case is supported.")
     readers = {"abaqus": _shell_inp, "calculix": _shell_inp, "ansys": _shell_cdb, "nastran": _shell_bdf}
@@ -993,12 +1114,7 @@ def _convert_shells(source, target, case, accept):
             ext, output = "cdb", _write_shell_cdb(m)
         else:
             ext, output = "inp", _write_shell_inp(m, target)
-        copy = readers[target](output)
-        copy.check()
-        if (m.elements != copy.elements or m.held != copy.held or m.pressure.keys() != copy.pressure.keys()
-                or m.forces.keys() != copy.forces.keys() or any(
-                    not np.allclose(a, b, rtol=1e-8, atol=0) for a, b in zip(m.values(), copy.values(), strict=True))):
-            raise AnalysisImportError("Shell connectivity, properties, supports or loads changed on readback.")
+        _check_shell_copy(m, readers[target](output), exact=target == "calculix")
     except AnalysisImportError:
         raise
     except (ValueError, KeyError, IndexError, HandoffError, ZeroDivisionError, OverflowError) as exc:
@@ -1008,6 +1124,15 @@ def _convert_shells(source, target, case, accept):
              "Set names, output requests, solver and diagnostic settings are not transferred."]
     if any(len(ids) == 3 for ids in m.elements.values()):
         notes.append("Thin triangular shells can give very different bending displacements across solvers.")
+        if target == "calculix":
+            try:
+                reason, question, _, _ = _s6_plan(m)
+            except ValueError as exc:
+                notes.append(f"No S6 comparison: {exc}")
+            else:
+                plan = ["S3-S6-v1", str(source), case, target, reason, question, hashlib.sha256(raw).hexdigest()]
+                digest = hashlib.sha256(json.dumps(plan).encode()).hexdigest()
+                record["s6_proposal"] = dict(reason=reason, question=question, digest=digest)
     if not m.held:
         notes.append("The source holds nothing. Add supports before you solve.")
     if not m.forces and not m.pressure:
@@ -1024,7 +1149,7 @@ def convert(source: Path, target: str, case: int | None = None,
     """``(file name, text, record)`` of the file for ``target``. Writes nothing."""
     if target not in TARGETS:
         raise AnalysisImportError(f"Use one of {', '.join(TARGETS)}.")
-    if shells := _convert_shells(source, target, case, accept):
+    if shells := _convert_shells(source, target, case, accept, mesh_only):
         return shells
     file, kind = read_file(source, case)
     if file.moving and target not in ("calculix", "nastran"):
@@ -1103,6 +1228,20 @@ def _page(name: str, record: dict[str, Any]) -> str:
         lines += ["", "## Left out", "", *(f"- {item}" for item in record["not_read"])]
     if record["warnings"]:
         lines += ["", "## Check these connections", "", *(f"- {item}" for item in record["warnings"])]
+    if "comparison" in record:
+        result = record["comparison"]
+        lines += ["", "## Approved CalculiX comparison", "", record["s6_file"] + " adds shared edge midpoints.",
+                  record["s6_proposal"]["reason"], "Approved: " + record["s6_proposal"]["question"],
+                  "", f"Normal displacement at original node {result['probe_node']} "
+                  "(largest absolute S6 response among original corners). Values use source units.", "",
+                  "| Mesh | Displacement | Support reaction | Applied force |",
+                  "|---|---:|---:|---:|"]
+        for key in ("s3", "s6"):
+            row = result[key]
+            lines.append(f"| {key.upper()} | {row['probe_displacement']:.7g} | "
+                         f"{row['reaction']:.7g} | {result['applied']:.7g} |")
+        lines += ["", f"S6 minus S3: {result['displacement_delta']:.7g}. "
+                  "This compares element orders. Check mesh convergence before relying on either result."]
     lines += ["", "## Good to know", "", *(f"- {note}" for note in record["notes"])]
     if record["target"] != "calculix":
         lines += ["", f"This file has not been opened in {TARGETS[record['target']]}. Compare supports, loads and one result before you rely on it."]
@@ -1110,23 +1249,28 @@ def _page(name: str, record: dict[str, Any]) -> str:
 
 
 def _deliver(source: Path, target: str, name: str, data: bytes, write_page: Callable[[str, dict[str, Any]], str],
-             record: dict[str, Any]) -> dict[str, Any]:
+             record: dict[str, Any], *, s6: str | None = None) -> dict[str, Any]:
     stem, number = plain_name(source).stem, 1
     folder = source.with_name(f"{stem}-for-{target}")
     while folder.exists():
         number += 1
         folder = source.with_name(f"{stem}-for-{target}-{number}")
     page_text = write_page(name, record)
+    files = {name: data}
+    if s6 is not None:
+        files[record["s6_file"]] = s6.encode("ascii")
     folder.mkdir()
     try:
-        (folder / name).write_bytes(data)
+        for filename, payload in files.items():
+            (folder / filename).write_bytes(payload)
         (folder / "README.md").write_text(page_text, encoding="utf-8")
     except OSError:
         (folder / "README.md").unlink(missing_ok=True)
-        (folder / name).unlink(missing_ok=True)
+        for filename in files:
+            (folder / filename).unlink(missing_ok=True)
         folder.rmdir()
         raise
-    return {"status": "completed", "path": str(folder), "files": [name, "README.md"], **record}
+    return {"status": "completed", "path": str(folder), "files": [*files, "README.md"], **record}
 
 
 def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
@@ -1134,6 +1278,8 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
     source, target = Path(str(inp.get("source_path") or "")), str(inp.get("target") or "")
     try:
         mesh_only = inp.get("mesh_only", False)
+        if "confirm_s6" in inp and (target != "calculix" or mesh_only or not isinstance(inp["confirm_s6"], str)):
+            raise AnalysisImportError("confirm_s6 requires a CalculiX shell proposal digest, not mesh_only.")
         if not isinstance(mesh_only, bool) or mesh_only and target not in TARGETS:
             raise AnalysisImportError("mesh_only must be a boolean for an analysis target.")
         if target == "freecad":
@@ -1155,7 +1301,17 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
                     "Nothing was written, because the file holds content that cannot be carried over: "
                     f"{'; '.join(record['not_read'])}. Show this to the user. If they agree to leave it out, call again "
                     "with accept_not_read set to this list."}
-        return _deliver(source, target, name, text.encode("ascii", errors="replace"), _page, record)
+        s6 = None
+        if "confirm_s6" in inp:
+            if inp["confirm_s6"] != record.get("s6_proposal", {}).get("digest"):
+                raise AnalysisImportError("Invalid or stale confirm_s6. Retry without it and ask for fresh approval.")
+            try:
+                s6, result = _compare_s6(text)
+            except (ValueError, KeyError, IndexError, OverflowError) as exc:
+                raise AnalysisImportError(f"S6 comparison failed. Nothing written: {exc}") from exc
+            record.update(s6_file=f"{source.stem}-S6.inp", comparison=result, opened_in_target=True)
+            del record["s6_proposal"]["digest"]
+        return _deliver(source, target, name, text.encode("ascii", errors="replace"), _page, record, s6=s6)
     except CadConvertError as exc:
         return {"status": "error", "code": exc.code, "message": str(exc), **exc.details}
     except AnalysisImportError as exc:

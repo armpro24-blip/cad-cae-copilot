@@ -367,7 +367,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "No project. File + README.md in new sibling folder. Relay warnings. "
             "Linear static/modal solids: keep mesh, material, supports, loads and bonds. "
-            "Unsupported items stop conversion (not_read). Say analysis wasn't opened in target. "
+            "Relay not_read and opened_in_target. Ask s6_proposal.question before confirming. "
             "step: checked STEP. Built-in: IGES, OpenCASCADE BREP (mm), FreeCAD. "
             "cadmpeg: FreeCAD fallback, SOLIDWORKS, Inventor, NX, CATIA V5, Fusion, some Creo. "
             "Assembly: ZIP/folder, no subdirs, only one .CATProduct + all matching single-solid .CATPart files "

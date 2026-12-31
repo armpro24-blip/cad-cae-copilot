@@ -162,6 +162,14 @@ The converter needs a fully read static solid model. Use a separate free referen
 
 Nine small conversions used three tetrahedra under a 12-unit force. All 18 solid displacement components matched MYSTRAN at output precision. The largest absolute difference across nine base reactions was 1.56e-15. MYSTRAN solved the Nastran controls directly. For Ansys and Abaqus the controls were equivalent Nastran models. The six public inputs with grounded springs or remote pilots still failed whole-file conversion, including beam models and a nonlinear case.
 
+### Compare S3 and S6 in CalculiX
+
+The first `aieng.convert_file` call with target `calculix` writes the linear file without running a solver. If `s6_proposal` is present, explain its reason and ask its question in chat. Only after the user confirms the clamped edge interpretation and both local solves, repeat the request with `confirm_s6` set to the proposal digest. A changed input or case needs a fresh proposal. Approval to omit data is separate.
+
+The screen covers a convex planar plate with a uniform section, zero offset, uniform normal pressure and a fully clamped straight side or perimeter. The minimum width to thickness ratio of 20 is a screening heuristic. The comparison accepts up to 512 triangles and source IDs through 4096. Each solve has a 20-second limit. Unsupported comparisons leave the ordinary conversion available.
+
+The new folder contains the unchanged S3 deck, a second deck with shared edge midpoints and a comparison at the same original node. Zero response or a normal force imbalance above 0.1% stops the comparison. On the [256-triangle test](#quadratic-triangle-trial), original node 153 gave 3.194161 with S3 and 420.9016 with S6. The difference calls for a refinement study before using the displacement for design.
+
 ### Experimental shell transfer: unresolved bending error
 
 **Do not rely on equivalent bending response.** Three public inputs previously refused produced decks after selecting the static load case and consenting to named omissions. The displacement check failed on the triangle. All three are separate from the fixed input set.
