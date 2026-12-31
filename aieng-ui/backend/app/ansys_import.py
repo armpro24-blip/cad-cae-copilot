@@ -1,5 +1,7 @@
 """Read a static or modal Ansys Mechanical APDL file: Workbench's ``ds.dat`` or a ``.cdb`` archive.
 
+Of several load steps one is chosen. Loads stay from step to step until they are changed or deleted.
+
 The file is a program. Only the commands these files consist of are followed; every other one that could change
 the analysis is named as not read.
 """
@@ -71,10 +73,18 @@ def _solid(kind: str, raw: list[int]) -> list[int]:
 
 
 class _Reader:
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, case: int | None = None) -> None:
         self.file = _File()
         self.lines = text.splitlines()
         self.row = 0
+        solves = [i for i, line in enumerate(self.lines) if re.match(r"\s*solve\b", line, re.I)]
+        if len(solves) > 1 and case is None or case is not None and not 1 <= case <= max(len(solves), 1):
+            raise AnalysisImportError(f"The file has load steps 1 to {max(len(solves), 1)}. Name one with file_case.")
+        self.left = case or 1  # solutions still to come, the wanted one included
+        before = self.lines[:solves[self.left - 1]] if solves else self.lines
+        times = [m[1] for line in before if (m := re.match(r"\s*time\s*,\s*([\d.eE+-]+)", line, re.I))]
+        self.end = float(times[-1]) if times else float(self.left)
+        self.post = False
         self.types: dict[str, str] = {}
         self.options: dict[tuple[str, int], str] = {}
         self.now = {"TYPE": "1", "MAT": "1", "ESYS": "0"}
@@ -87,8 +97,7 @@ class _Reader:
         self.tables: dict[str, dict[str, Any]] = {}
         self.names: dict[str, str] = {}
         self.control: list[str] = []
-        self.end_time: float | None = None
-        self.late: list[float] = []  # last time of each table that was used
+        self.pushed: dict[tuple[int, int, tuple], float] = {}  # by element, side and SFCONTROL; the last one counts
         self.pressure: dict[frozenset, float] = defaultdict(float)
         self.traction: dict[frozenset, np.ndarray] = defaultdict(lambda: np.zeros(3))
         self.force: dict[int, list[float]] = {}
@@ -125,9 +134,11 @@ class _Reader:
             if table is None or table["axes"] != ["TIME"] or not table["value"]:
                 self.file.skip("a load or support that varies over the part")
                 return 0.0
-            last = max(table["value"])
-            self.late.append(table["time"].get(last, float("nan")))
-            return table["value"][last]
+            if table["time"].keys() != table["value"].keys():
+                self.file.skip("a load or support given by an incomplete table")
+                return 0.0
+            points = sorted((table["time"][i], v) for i, v in table["value"].items())
+            return float(np.interp(self.end, *zip(*points, strict=True)))
         try:
             return float(text.upper().replace("D", "E"))
         except ValueError:
@@ -286,9 +297,12 @@ class _Reader:
             self.force.setdefault(n, [0.0, 0.0, 0.0])[_AXES[label[1]]] = value
 
     def press(self, elements: set[int], number: int, value: float) -> None:
-        if not value:
-            return
-        for e in elements:
+        self.pushed.update({(e, number, tuple(self.control)): value for e in elements})
+
+    def spread(self) -> None:
+        for (e, number, control), value in self.pushed.items():
+            if not value:
+                continue
             if e not in self.raw:
                 self.file.skip("a load on an element the file does not hold")
                 continue
@@ -308,7 +322,7 @@ class _Reader:
                     self.file.skip(f"a load on side {number} of a solid element")
                     continue
                 side = frozenset(nodes[i] for i in sides[number - 1])
-                system, part, axis = ([self.key(v) or "0" for v in self.control] + ["0"] * 3)[:3]
+                system, part, axis = ([self.key(v) or "0" for v in control] + ["0"] * 3)[:3]
                 if system == "1" and part in ("0", "1", "2"):
                     self.pull(side, axis, int(part), value)
                 elif system == "0" and part == "0":
@@ -462,6 +476,14 @@ class _Reader:
                 self.side_load({int(line[:9])}, line[9:13], line[13:17], [float(v) for v in line[17:].split()])
         elif name == "SF":
             self.surface(padded)
+        elif name in ("FDEL", "DDEL", "SFDE", "SFED"):
+            picked = self.elements if name == "SFED" else self.nodes
+            if picked is not None or any(v.strip().upper() not in ("", "ALL") for v in a) or a[0].strip() == "":
+                self.file.skip(f"{name}, which removes a part of the loads or supports")
+            elif name in ("FDEL", "DDEL"):
+                (self.force if name == "FDEL" else self.file.held).clear()
+            else:
+                self.pushed.clear()
         elif name == "ACEL":
             self.acceleration = [self.number(v) for v in padded[:3]]
         elif name == "ANTY":
@@ -495,9 +517,6 @@ class _Reader:
 
     def run(self) -> _File:
         file = self.file
-        solves = sum(bool(re.match(r"\s*solve\b", line, re.I)) for line in self.lines)
-        if solves > 1:
-            raise AnalysisImportError(f"The file solves {solves} load steps. Write one with a single step.")
         while self.row < len(self.lines):
             line = self.lines[self.row]
             self.row += 1
@@ -508,7 +527,10 @@ class _Reader:
                 if not piece or not re.match(r"[A-Za-z_/*]", piece):
                     continue
                 if re.match(r"solve\b", piece, re.I):
-                    return self.finish()
+                    self.left -= 1
+                    if not self.left:
+                        return self.finish()
+                    continue
                 if match := re.match(r"(\w+(?:\([^)]*\))?)\s*=\s*(.*)$", piece):
                     self.assign(match[1], match[2])
                     continue
@@ -517,12 +539,16 @@ class _Reader:
                 if word[0] == "*":
                     self.control_word(word[:4], piece, a)
                 elif word[0] == "/":
+                    if word[:4] in ("/POS", "/SOL", "/PRE"):
+                        self.post = word[:4] == "/POS"
                     if word[:4] == "/INP":
                         raise AnalysisImportError("The file includes other files. Write it as one file.")
                     if word[:4] == "/UNI" and a[0].strip().upper() not in ("USER", "0", ""):
                         if a[0].strip().upper() not in _UNITS:
                             raise AnalysisImportError(f"The units {a[0].strip()} are not read. Write the file in mm, m or inches.")
                         file.unit = _UNITS[a[0].strip().upper()]
+                elif self.post:
+                    continue  # looks at results only
                 elif self.depth:
                     if word[:4] not in _QUIET | _QUIET_AT_ZERO:
                         file.skip(f"{word} inside a condition or loop")
@@ -571,9 +597,7 @@ class _Reader:
         if not file.elements:
             raise AnalysisImportError(f"The file has no solid elements, only {', '.join(file.unread) or 'other ones'}.")
         file.materials = {self.names.get(k, k): v for k, v in file.materials.items()}
-        end = next((float(m[1]) for line in reversed(self.lines) if (m := re.match(r"\s*time\s*,\s*([\d.eE+-]+)", line, re.I))), None)
-        if any(end is None or not abs(t - end) < 1e-9 for t in self.late):
-            file.skip("a load that changes with time")
+        self.spread()
         inside = {n for ids in file.elements.values() for n in ids}
         if any(n not in inside and any(f) for n, f in self.force.items()):
             file.skip("a force on a remote point")
@@ -595,5 +619,5 @@ class _Reader:
         return file
 
 
-def read_ansys(text: str) -> _File:
-    return _Reader(text).run()
+def read_ansys(text: str, case: int | None = None) -> _File:
+    return _Reader(text, case).run()

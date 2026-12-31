@@ -247,7 +247,8 @@ def _load_requirements(package_path: Path) -> tuple[list[str], bool]:
                 loads.append(text)
             line = f"{case['name']}: " + (" + ".join(loads) or "No loads specified")
             for support in parse_supports(case["fix"]):
-                line += f" · {support['type']} at {support['at']}"
+                kind = f"held along {', '.join(support['axes'])} only" if "axes" in support else support["type"]
+                line += f" · {kind} at {support['at']}"
             acceptance = case.get("acceptance", {})
             for key, label, unit in (
                 ("max_displacement_mm", "Maximum displacement ≤", " mm"),

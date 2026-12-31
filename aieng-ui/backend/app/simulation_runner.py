@@ -2898,6 +2898,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             str(item.get("type") or ""),
             item.get("dof_start"),
             item.get("dof_end"),
+            (item.get("surface") or {}).get("axes"),
             item.get("value"),
             value_n,
             item.get("pressure_mpa"),

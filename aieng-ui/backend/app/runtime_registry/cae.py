@@ -435,7 +435,8 @@ def _describe_cae_setup(package_path: Path) -> list[str]:
             lines.append(
                 "held ({}, {}): {}".format(
                     bc.get("type", "fixed"),
-                    "along its surface" if bc.get("dof_start") == 0
+                    f"along {', '.join(bc['surface']['axes'])} only" if bc.get("type") == "partial" and bc.get("surface")
+                    else "along its surface" if bc.get("dof_start") == 0
                     else f"DOF {bc.get('dof_start', 1)}-{bc.get('dof_end', 3)}",
                     _render(bc.get("target")),
                 )
@@ -1935,6 +1936,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                       "dof_start": 1, "dof_end": 3, "value": 0}
                 if support["type"] == "temperature":
                     bc.update(dof_start=11, dof_end=11, value=support["temperature_c"])
+                elif support["type"] == "partial":
+                    bc.update(surface={"axes": support["axes"]}, dof_start=0, dof_end=0)
                 elif support["type"] != "fixed":
                     _intent.follow_surface(bc, faces_by_id[fid])
                 boundary_conditions.append(bc)
@@ -2198,6 +2201,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             *(
                 ("fixed (all DOF 1-3): " if support["type"] == "fixed" else
                  f"temperature {support['temperature_c']:g} °C: " if support["type"] == "temperature" else
+                 f"held along {', '.join(support['axes'])} only: " if support["type"] == "partial" else
                  f"{support['type']}: ")
                 + "; ".join(_intent.describe_face(faces_by_id[fid], body_names)
                             for fid in support["hit"]["face_ids"] if fid in faces_by_id)

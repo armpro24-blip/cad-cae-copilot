@@ -105,6 +105,7 @@ _SUPPORT_PROPERTIES = {
             "free to turn, held radially and axially."
         ),
     },
+    "axes": {"type": "string", "description": "Instead of type: model axes the face cannot move along, e.g. xz."},
     "temperature_c": {
         "type": "number",
         "description": "Instead of type: holds the face at this temperature (thermal or thermal_structural).",
@@ -2272,7 +2273,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         ),
         "properties": {
             "project_id": {"type": "string"},
-            "file_case": {"type": "integer", "description": "Subcase of a Nastran from_file with several."},
+            "file_case": {"type": "integer", "description": "Subcase or step of a from_file with several."},
             "accept_not_read": {
                 "type": "array", "items": {"type": "string"},
                 "description": "from_file.not_read of the refused call, once the user agreed to leave it out.",

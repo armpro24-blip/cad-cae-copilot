@@ -39,7 +39,8 @@ def load(archive: Any) -> dict[str, Any] | None:
 
 
 def describe(origin: dict[str, Any]) -> list[str]:
-    case = f", subcase {origin['file_case']}" if "file_case" in origin else ""
+    word = "subcase" if origin.get("format") == "nastran" else "step"
+    case = f", {word} {origin['file_case']}" if "file_case" in origin else ""
     lines = [f"read from: {origin.get('file')} ({str(origin.get('format')).capitalize()}{case}), "
              f"units {origin.get('units')}"]
     if origin.get("replaced_by_caller"):

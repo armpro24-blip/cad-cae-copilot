@@ -124,8 +124,10 @@ def _global_axes(rows: list[list[str]]) -> bool:
     return ax > 0 and ay == az == bz == 0 and by > 0
 
 
-def _read_abaqus(text: str) -> _File:
+def _read_abaqus(text: str, case: int | None = None) -> _File:
+    """The state at the end of step ``case``. Only one step needs no ``case``."""
     file = _File()
+    wanted = case or 1
     parts: dict[str, dict] = {}
 
     def scope() -> dict:
@@ -135,8 +137,9 @@ def _read_abaqus(text: str) -> _File:
     here, place = root, ""
     surfaces: dict[str, list[tuple[str, str]]] = {}
     material: dict[str, float] = {}
-    steps = 0
-    late: list[tuple[str, dict, list]] = []
+    steps: list[str] = []
+    alone: set[int] = set()  # steps whose loads end with them (linear perturbation)
+    late: list[tuple[int, str, dict, list]] = []
 
     def add_instance(name: str, part: dict, rows: list) -> None:
         file.nodes.update({(name, n): p for n, p in _placed(part["nodes"], rows).items()})
@@ -159,6 +162,8 @@ def _read_abaqus(text: str) -> _File:
 
     instance: tuple[str, str, list] | None = None
     for name, options, rows in _abaqus_cards(text):
+        if name != "STEP" and (len(steps) > wanted or len(steps) in alone - {wanted}):
+            continue
         if name == "INCLUDE":
             raise AnalysisImportError("The file includes other files. Write it as one file.")
         if name == "PART":
@@ -236,19 +241,26 @@ def _read_abaqus(text: str) -> _File:
         elif name == "PLASTIC":
             material["yield"] = float(rows[0][0])
         elif name == "STEP":
-            steps += 1
+            steps.append(options.get("NAME", ""))
+            if "PERTURBATION" in options:
+                alone.add(len(steps))
+            if len(steps) > wanted or len(steps) in alone - {wanted}:
+                continue
             if options.get("NLGEOM") == "YES" or "NLGEOM" in options and not options["NLGEOM"]:
                 file.skip("large deflection (NLGEOM): the analysis here is linear")
         elif name == "FREQUENCY":
-            file.modes = int(float(rows[0][0])) if rows and rows[0][0] else 10
+            alone.add(len(steps))
+            if len(steps) == wanted:
+                file.modes = int(float(rows[0][0])) if rows and rows[0][0] else 10
         elif name in ("BOUNDARY", "CLOAD", "DLOAD", "DSLOAD"):
-            late.append((name, options, rows))
+            late.append((len(steps), name, options, rows))
         elif name == "TRANSFORM" and options.get("TYPE", "R") == "R" and _global_axes(rows):
             pass
         elif name not in _IGNORED:
             file.skip(f"*{name}")
-    if steps > 1:
-        raise AnalysisImportError(f"The file has {steps} steps. Save it with the one step you want.")
+    if len(steps) > 1 and case is None or case is not None and not 1 <= case <= len(steps):
+        listed = ", ".join(f"{i} ({title})" if title else str(i) for i, title in enumerate(steps, 1)) or "none"
+        raise AnalysisImportError(f"The file has these steps: {listed}. Name one with file_case.")
     # A flat file is one unnamed instance. An assembly's own sets already name their instance.
     flat = {**root, "nset": {}, "elset": {}}
     add_instance("", flat, [])
@@ -267,11 +279,33 @@ def _read_abaqus(text: str) -> _File:
             found |= {file.side(e, int(side[1])) for e in members("elset", where)}
         return found
 
-    for name, options, rows in late:
+    # A later step keeps what it does not restate, replaces what it does and drops everything with OP=NEW.
+    spread: list[tuple[str, int, Any, str, Any]] = []  # keyword, step, what it acts on, kind, value
+    force_steps: list[int] = []
+    cleared: set[tuple[int, str]] = set()
+
+    def spread_load(name: str, step: int, target: Any, kind: str, value: Any) -> None:
+        spread[:] = [e for e in spread if not (e[0] == name and e[1] < step and e[2] == target)]
+        spread.append((name, step, target, kind, value))
+
+    for step, name, options, rows in late:
+        if step in alone - {wanted} or name != "BOUNDARY" and wanted in alone and step != wanted:
+            continue
+        if options.get("OP") == "NEW" and (step, name) not in cleared:
+            cleared.add((step, name))
+            if name == "BOUNDARY":
+                file.held.clear()
+            elif name == "CLOAD":
+                file.forces.clear()
+                force_steps.clear()
+            else:
+                if any(e[0] != name for e in spread):
+                    file.skip(f"*{name} with OP=NEW after loads given with the other keyword")
+                spread[:] = [e for e in spread if e[0] != name]
         if options.get("AMPLITUDE"):
             file.skip(f"*{name} with an amplitude")
         # FOLLOWER only matters with large deflection, which is reported on its own.
-        if "TYPE" in options or "LOAD CASE" in options or options.get("OP") == "NEW":
+        if "TYPE" in options or "LOAD CASE" in options:
             file.skip(f"*{name} with options {', '.join(sorted(options))}")
         pressed: dict[float, dict[frozenset, float]] = defaultdict(dict)  # often one row per element
         for row in rows:
@@ -299,13 +333,17 @@ def _read_abaqus(text: str) -> _File:
                 group = {n: [0.0, 0.0, 0.0] for n in members("nset", row[0])}
                 for force in group.values():
                     force[axis - 1] = float(row[2])
-                if row[0].isdigit() and file.forces and getattr(file, "loose", False):
+                for old_step, old_group in zip(force_steps, file.forces, strict=True):
+                    for n in group.keys() & old_group.keys() if old_step < step else ():
+                        old_group[n][axis - 1] = 0.0
+                if row[0].isdigit() and force_steps and force_steps[-1] == step and getattr(file, "loose", False):
                     for n, force in group.items():  # node by node: one load
                         old = file.forces[-1].setdefault(n, [0.0, 0.0, 0.0])
                         old[axis - 1] += force[axis - 1]
                     continue
                 file.loose = row[0].isdigit()
                 file.forces.append(group)
+                force_steps.append(step)
             else:
                 kind = row[1].upper()
                 size = float(row[2] or 0)
@@ -313,21 +351,34 @@ def _read_abaqus(text: str) -> _File:
                     if row[0] and members("elset", row[0]) != file.elements.keys():
                         file.skip("gravity on only a part of the model")
                     direction = np.array([float(v or 0) for v in (row[3:6] + ["", ""])[:3]])
-                    file.gravity.append((direction / np.linalg.norm(direction) * size).tolist())
+                    direction /= np.linalg.norm(direction)
+                    if any(e[1] < step and e[3] == "gravity" and np.dot(e[4], direction) < (1 - 1e-9) * np.linalg.norm(e[4])
+                           for e in spread):
+                        file.skip("gravity that changes its direction in a later step")
+                    spread_load(name, step, "GRAV", "gravity", (direction * size).tolist())
                 elif name == "DLOAD" and re.fullmatch(r"P\d", kind):
                     found = {file.side(e, int(kind[1])): size for e in members("elset", row[0])}
+                    for by, old_step, _, old_kind, old in spread:
+                        if by == name and old_step < step and old_kind == "pressure":
+                            for side in found:
+                                old.pop(side, None)
                     if found.keys() & pressed[size].keys():
-                        file.pressures.append(found)  # twice on the same sides: both act
+                        spread_load(name, step, object(), "pressure", found)  # twice on the same sides: both act
                     else:
                         pressed[size].update(found)
                 elif name == "DSLOAD" and kind == "P":
-                    file.pressures.append(dict.fromkeys(sides(row[0]), size))
+                    spread_load(name, step, (row[0], kind), "pressure", dict.fromkeys(sides(row[0]), size))
                 elif name == "DSLOAD" and kind == "TRVEC":
                     direction = np.array([float(v or 0) for v in row[3:6]])
-                    file.tractions.append((sides(row[0]), (direction / np.linalg.norm(direction) * size).tolist()))
+                    spread_load(name, step, (row[0], kind), "traction",
+                                (sides(row[0]), (direction / np.linalg.norm(direction) * size).tolist()))
                 else:
                     file.skip(f"*{name} {kind}")
-        file.pressures += pressed.values()
+        for found in pressed.values():
+            spread_load(name, step, object(), "pressure", found)
+    for _, _, _, kind, value in spread:
+        {"gravity": file.gravity, "pressure": file.pressures, "traction": file.tractions}[kind].append(value)
+    file.pressures = [p for p in file.pressures if p]
     return file
 
 
@@ -629,21 +680,28 @@ def _supports(part: _Part, held: set[tuple[Any, int]]) -> tuple[list[dict], list
         fix.append({"at": _pointer(fixed), "type": "fixed"})
     done = {(n, i) for pieces in fixed.values() for k in pieces for n in part.nodes(k) for i in range(3)}
     normal = {face["id"]: face["plane"] for face in part.faces}
-    sliding = []
-    for axis, nodes in enumerate(by_axis):
-        if not any((n, axis) not in done for n in nodes):
-            continue
-        whole, _ = part.cover(sides(nodes))
-        for name, pieces in whole.items():
-            if name not in fixed and normal[name] is not None and abs(normal[name][axis]) > 1 - 1e-6:
-                sliding.append(name)
-                done |= {(n, axis) for k in pieces for n in part.nodes(k)}
-    if sliding:
-        fix.append({"at": _pointer(sliding), "type": "sliding"})
+    whole = [part.cover(sides(nodes))[0] if any((n, axis) not in done for n in nodes) else {}
+             for axis, nodes in enumerate(by_axis)]
+    along: dict[str, set[int]] = defaultdict(set)
+    # Faces held across themselves come first. They often hold every node of a thin neighbour too.
+    for across in (True, False):
+        for axis in range(3):
+            for name, pieces in whole[axis].items():
+                nodes = {(n, axis) for k in pieces for n in part.nodes(k)}
+                is_normal = normal[name] is not None and abs(normal[name][axis]) > 1 - 1e-6
+                if name not in fixed and is_normal == across and nodes - done:
+                    along[name].add(axis)
+                    done |= nodes
+    groups: dict[str, list[str]] = defaultdict(list)
+    for name, axes in along.items():
+        is_normal = normal[name] is not None and abs(normal[name][min(axes)]) > 1 - 1e-6
+        groups["" if len(axes) == 1 and is_normal else "".join("xyz"[i] for i in sorted(axes))].append(name)
+    for axes, names in groups.items():
+        fix.append({"at": _pointer(names), "axes": axes} if axes else {"at": _pointer(names), "type": "sliding"})
     if rest := {n for n, i in held - done}:
         middle = np.mean([part.at[n] for n in rest], axis=0)
-        unread.append(f"supports on {len(rest)} nodes near {np.round(middle, 2).tolist()} mm: they hold an edge, a point, "
-                      "a part of a face or a direction along it. Only whole faces can be held here")
+        unread.append(f"supports on {len(rest)} nodes near {np.round(middle, 2).tolist()} mm: they hold an edge, a point "
+                      "or a part of a face. Only whole faces can be held here")
     return fix, unread
 
 
@@ -816,15 +874,13 @@ def read_analysis(package: Path, source: Path, case: int | None = None) -> dict[
     text = source.read_text(encoding="utf-8", errors="replace")
     if _ANSYS.search(text):
         kind = "ansys"
-    if case is not None and kind != "nastran":
-        raise AnalysisImportError("file_case chooses a subcase of a Nastran file. Other files need a single step.")
     try:
         if kind == "ansys":
             from .ansys_import import read_ansys
 
-            file = read_ansys(text)
+            file = read_ansys(text, case)
         else:
-            file = _read_abaqus(text) if kind == "abaqus" else _read_nastran(text, case)
+            file = (_read_abaqus if kind == "abaqus" else _read_nastran)(text, case)
     except AnalysisImportError:
         raise
     except (ValueError, KeyError, IndexError, TypeError) as exc:
