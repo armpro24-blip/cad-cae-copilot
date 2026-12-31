@@ -157,7 +157,9 @@ Top, P, 250000.
         assert any(targets) and targets == [e.get("target") for e in said[key]]
         for ours, theirs in zip(stored[key], said[key], strict=True):
             for number in numbers:
-                assert ours.get(number) == pytest.approx(theirs.get(number), rel=1e-6)
+                assert (number in ours) == (number in theirs)
+                if theirs.get(number) is not None:
+                    assert ours[number] == pytest.approx(theirs[number], rel=1e-6)
 
 
 def test_nastran_bricks_with_case_control(beam, tmp_path) -> None:
