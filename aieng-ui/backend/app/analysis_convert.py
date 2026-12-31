@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ import numpy as np
 
 from .analysis_import import (
     _CORNERS, _EDGES, _SIDES, AnalysisImportError, _File, _read_abaqus, _read_nastran, read_file)
+from .cad_convert import CadConvertError, page, plain_name, to_step
 from .mesh_links import independent, side_shape
 from .software_handoff import HandoffError, _nastran_deck
 
@@ -348,25 +350,36 @@ def _page(name: str, record: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _deliver(source: Path, target: str, name: str, data: bytes, write_page: Callable[[str, dict[str, Any]], str],
+             record: dict[str, Any]) -> dict[str, Any]:
+    stem, number = plain_name(source).stem, 1
+    folder = source.with_name(f"{stem}-for-{target}")
+    while folder.exists():
+        number += 1
+        folder = source.with_name(f"{stem}-for-{target}-{number}")
+    folder.mkdir()
+    (folder / name).write_bytes(data)
+    (folder / "README.md").write_text(write_page(name, record), encoding="utf-8")
+    return {"status": "completed", "path": str(folder), "files": [name, "README.md"], **record}
+
+
 def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
     """Write the converted file and its page into a new folder beside the source."""
     source, target = Path(str(inp.get("source_path") or "")), str(inp.get("target") or "")
     try:
+        if target == "step":
+            data, record = to_step(source)
+            return _deliver(source, target, f"{plain_name(source).stem}.step", data, page, record)
         name, text, record = convert(source, target, inp.get("file_case"), inp.get("accept_not_read"))
         if not text:
             return {"status": "needs_user_input", "code": "not_read", **record, "message":
                     "Nothing was written, because the file holds content that cannot be carried over: "
                     f"{'; '.join(record['not_read'])}. Show this to the user. If they agree to leave it out, call again "
                     "with accept_not_read set to this list."}
-        folder, number = source.with_name(f"{source.stem}-for-{target}"), 1
-        while folder.exists():
-            number += 1
-            folder = source.with_name(f"{source.stem}-for-{target}-{number}")
-        folder.mkdir()
-        (folder / name).write_text(text, encoding="ascii", errors="replace", newline="\n")
-        (folder / "README.md").write_text(_page(name, record), encoding="utf-8")
+        return _deliver(source, target, name, text.encode("ascii", errors="replace"), _page, record)
+    except CadConvertError as exc:
+        return {"status": "error", "code": exc.code, "message": str(exc)}
     except AnalysisImportError as exc:
         return {"status": "error", "code": "not_converted", "message": str(exc).replace("from_file must be", "source_path must be")}
     except OSError as exc:
         return {"status": "error", "code": "not_written", "message": str(exc)}
-    return {"status": "completed", "path": str(folder), "files": [name, "README.md"], **record}

@@ -45,6 +45,30 @@ Ansys documents [which commands its External Model system imports](https://ansys
 - Step parameters are ignored. A modal analysis must be connected to a Modal system by hand.
 - A flat file is required, because [parts and assemblies are not supported](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/wb_sim/ds_external_model_import_files.html). Our export is flat.
 
+## From native CAD files to STEP
+
+`aieng.convert_file` with the target `step` turns a native part into a STEP file. [cadmpeg](https://github.com/cadmpeg/cadmpeg) (Apache-2.0) reads the part. It is a separate program that users install when they need it. OpenCASCADE then checks the written file:
+
+- The file must hold closed, valid solids, and every face must be drawable. A solid that fails is repaired once.
+- SolidWorks and CATIA store the shape they drew in their files. The solid must match it.
+- The size, the volume, and pairs of solids that touch, overlap or almost touch are listed.
+
+A file that fails is refused. On 2026-12-31, version 0.7.19 gave these results:
+
+| Files | Delivered |
+|---|---|
+| 66 public SolidWorks parts | 62 |
+| NIST test parts from SolidWorks 2018, 11 files | 11 |
+| NIST test parts from NX 1980, 11 files | 11 |
+| NIST test parts from Inventor 2021, 11 files | 11 |
+| NIST test parts from CATIA V5, 14 files | 10 |
+| NIST test parts from Creo 4 and 10, 22 files | 12 |
+| Public files from Inventor, Fusion and CATIA, 55 files | 49 |
+
+The delivered SolidWorks parts agree with the STEP files of their authors, except five. For these five, the stored shape and a second reader, [sldprt2step](https://github.com/BlinkingSun/sldprt2step), confirm the cadmpeg result. The four refused SolidWorks parts lack geometry or differ from the stored shape.
+
+Three refused CATIA parts have the right volume, but Gmsh cannot mesh them.
+
 ## From one analysis program to another
 
 `aieng.convert_file` rewrites an Abaqus, CalculiX, Nastran or Ansys file for one of the other programs. It keeps the mesh, so it needs no CAD part and no solve. The written file is read back and compared with the source before it is delivered.
@@ -80,7 +104,7 @@ Not tested: opening a converted file in Abaqus, Ansys or a commercial Nastran.
 
 ## Reading files from other programs
 
-Geometry: IGES, BREP and FreeCAD files are turned into STEP by `aieng.convert`. Files saved by SolidWorks, Inventor, Fusion, NX, Creo and CATIA are refused with the menu path to STEP. For SolidWorks parts, [sldprt2step](https://github.com/BlinkingSun/sldprt2step) (Apache-2.0) offers a reader in plain Python that has not been tested here. This search found no usable open reader for the other five.
+Geometry: IGES, BREP and FreeCAD files are turned into STEP by `aieng.convert`. Files saved by SolidWorks, Inventor, Fusion, NX, Creo and CATIA are refused with the menu path to STEP. `aieng.convert_file` with the target `step` reads these files directly, as described below.
 
 Analysis: `cae.setup_static` with `from_file` reads the material, supports and loads of an Abaqus or CalculiX `.inp`, a Nastran `.bdf` or an Ansys `ds.dat` or `.cdb` onto the faces of the imported part.
 

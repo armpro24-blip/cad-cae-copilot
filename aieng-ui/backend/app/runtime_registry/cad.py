@@ -364,7 +364,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         description=(
             "Rewrite an analysis file for another program without a project: same mesh, material, supports, loads and bonds "
             "(linear static or modal, solid elements). Writes the file and README.md into a new folder beside the "
-            "source. Content it cannot carry stops it and is named in not_read. Never opened in the target: say so, and pass on warnings."
+            "source. Content it cannot carry stops it and is named in not_read. Never opened in the target: say so, and pass on warnings. "
+            "target step: a native CAD part (SOLIDWORKS, Inventor, NX, CATIA V5, Fusion, FreeCAD, some Creo) to a checked STEP file."
         ),
         input_schema=_schema("aieng.convert_file"),
     )
