@@ -1039,16 +1039,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["source_path", "target"],
         "properties": {
-            "source_path": {"type": "string", "description": "Absolute path. Abaqus/CalculiX .inp, Nastran .bdf/.dat/.nas, "
-                                                              "Ansys ds.dat/.cdb. For step: .igs .iges .brep .brp .FCStd "
-                                                              ".sldprt .ipt .prt .CATPart .f3d, or a ZIP or directory containing "
-                                                              "one flat .CATProduct and all its .CATPart files (V5R20 SP0 HF0). "
-                                                              "For freecad: .step .stp."},
+            "source_path": {"type": "string", "description": "Absolute. Abaqus/CalculiX .inp, Nastran .bdf/.dat/.nas, "
+                                                              "Ansys ds.dat/.cdb. step: .igs .iges .brep .brp .FCStd "
+                                                              ".sldprt .ipt .prt .CATPart .f3d or assembly. freecad: .step .stp."},
             "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad", "flat"]},
-            "k_factor": {"type": "number", "description": "flat only: the workshop's K factor, 0 to 1. Default 0.5."},
-            "file_case": {"type": "integer", "description": "Subcase or step of a file with several."},
+            "k_factor": {"type": "number", "description": "flat only: ask workshop. 0–1, default 0.5."},
+            "file_case": {"type": "integer", "description": "Select subcase or step."},
+            "mesh_only": {"type": "boolean", "description": "Missing material only. Get user consent in chat first. Not solvable as is."},
             "accept_not_read": {"type": "array", "items": {"type": "string"},
-                                "description": "not_read of the refused call, once the user agreed to leave it out."},
+                                "description": "Retry with not_read only if user approves omissions."},
         },
         "additionalProperties": False,
     },
