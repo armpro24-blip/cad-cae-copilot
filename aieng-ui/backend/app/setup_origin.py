@@ -14,14 +14,12 @@ _READ_FIELDS = ("material", "fix", "load")
 
 def record(source: Path, read: dict[str, Any], case: int | None, given: dict[str, Any]) -> dict[str, Any]:
     """``read`` is what ``read_analysis`` returned; ``given`` are the values the caller put in place of the file's."""
-    from .analysis_import import SUFFIXES
-
     with source.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return {
         "file": source.name,  # the folder may name a person or a customer
         "sha256": digest,
-        "format": SUFFIXES[source.suffix.lower()],
+        "format": read["format"],
         **({"file_case": case} if case is not None else {}),
         "units": read["units"],
         "notes": read["notes"],

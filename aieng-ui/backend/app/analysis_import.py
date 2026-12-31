@@ -1,4 +1,4 @@
-"""Read the material, supports and loads of an Abaqus, CalculiX or Nastran file onto a part's own faces."""
+"""Read the material, supports and loads of an Abaqus, CalculiX, Nastran or Ansys file onto a part's own faces."""
 from __future__ import annotations
 
 import math
@@ -11,21 +11,24 @@ from typing import Any
 
 import numpy as np
 
-SUFFIXES = {".inp": "abaqus", ".bdf": "nastran", ".dat": "nastran", ".nas": "nastran"}
+SUFFIXES = {".inp": "abaqus", ".bdf": "nastran", ".dat": "nastran", ".nas": "nastran", ".cdb": "ansys"}
+_ANSYS = re.compile(r"^\s*(/prep7|nblock\s*,|/com\s*,\s*ansys)", re.I | re.M)
 _MAX_BYTES = 200_000_000
 # Corner nodes of each side, in Abaqus's side order, and the edges its mid-side nodes follow.
 _SIDES = {
     4: ((0, 1, 2), (0, 3, 1), (1, 3, 2), (2, 3, 0)),
+    5: ((0, 1, 2, 3), (0, 4, 1), (1, 4, 2), (2, 4, 3), (3, 4, 0)),
     6: ((0, 1, 2), (3, 5, 4), (0, 3, 4, 1), (1, 4, 5, 2), (2, 5, 3, 0)),
     8: ((0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)),
 }
 _EDGES = {
     4: ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)),
+    5: ((0, 1), (1, 2), (2, 3), (3, 0), (0, 4), (1, 4), (2, 4), (3, 4)),
     6: ((0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3), (0, 3), (1, 4), (2, 5)),
     8: ((0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)),
 }
 _MAX_POINTS = 12  # more loaded nodes than this are a line or a patch
-_CORNERS = {4: 4, 10: 4, 6: 6, 15: 6, 8: 8, 20: 8}
+_CORNERS = {4: 4, 10: 4, 5: 5, 13: 5, 6: 6, 15: 6, 8: 8, 20: 8}
 # length in mm, stress in MPa, force in N, density in kg/m3, and the modulus range that fits the length unit
 _UNITS = (
     ("mm, N, MPa, t", 1.0, 1.0, 1.0, 1e12, (0.1, 1.3e6)),
@@ -52,6 +55,7 @@ class _File:
         self.tractions: list[tuple[set[frozenset], list[float]]] = []  # sides, force per area
         self.gravity: list[list[float]] = []
         self.modes = 0
+        self.unit: str | None = None  # the units, where the file names them
         self.unread: list[str] = []
 
     def skip(self, what: str) -> None:
@@ -722,7 +726,7 @@ def _bind(file: _File, solid: Any, topology: dict[str, Any]) -> dict[str, Any]:
     box = solid.bounding_box()
     low, high = np.array(tuple(box.min)), np.array(tuple(box.max))
     size = float((high - low).max())
-    fitting = [u for u in _UNITS if max(np.abs(points.min(0) * u[1] - low).max(), np.abs(points.max(0) * u[1] - high).max())
+    fitting = [u for u in _UNITS if file.unit in (None, u[0]) and max(np.abs(points.min(0) * u[1] - low).max(), np.abs(points.max(0) * u[1] - high).max())
                < 5e-3 * size]
     if not fitting:
         raise AnalysisImportError(
@@ -804,15 +808,23 @@ def read_analysis(package: Path, source: Path, case: int | None = None) -> dict[
 
     kind = SUFFIXES.get(source.suffix.lower())
     if kind is None or not source.is_absolute() or not source.is_file():
-        raise AnalysisImportError("from_file must be the absolute path of an Abaqus or CalculiX .inp file or a Nastran "
-                                  ".bdf, .dat or .nas file. Save an Ansys or SolidWorks study in one of these.")
-    if case is not None and kind != "nastran":
-        raise AnalysisImportError("file_case chooses a subcase of a Nastran file. An Abaqus file needs a single step.")
+        raise AnalysisImportError("from_file must be the absolute path of an Abaqus or CalculiX .inp file, a "
+                                  "Nastran .bdf, .dat or .nas file, or Ansys's ds.dat or .cdb. Save a SolidWorks study in "
+                                  "one of these.")
     if source.stat().st_size > _MAX_BYTES:
         raise AnalysisImportError("The file is larger than 200 MB.")
     text = source.read_text(encoding="utf-8", errors="replace")
+    if _ANSYS.search(text):
+        kind = "ansys"
+    if case is not None and kind != "nastran":
+        raise AnalysisImportError("file_case chooses a subcase of a Nastran file. Other files need a single step.")
     try:
-        file = _read_abaqus(text) if kind == "abaqus" else _read_nastran(text, case)
+        if kind == "ansys":
+            from .ansys_import import read_ansys
+
+            file = read_ansys(text)
+        else:
+            file = _read_abaqus(text) if kind == "abaqus" else _read_nastran(text, case)
     except AnalysisImportError:
         raise
     except (ValueError, KeyError, IndexError, TypeError) as exc:
@@ -826,4 +838,4 @@ def read_analysis(package: Path, source: Path, case: int | None = None) -> dict[
         step.write_bytes(archive.read(member))
         topology = json.loads(archive.read("geometry/topology_map.json"))
         solid = import_step(step)
-    return _bind(file, solid, topology)
+    return {**_bind(file, solid, topology), "format": kind}

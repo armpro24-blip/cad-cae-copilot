@@ -48,7 +48,7 @@ Ansys documents [which commands its External Model system imports](https://ansys
 
 Geometry: IGES, BREP and FreeCAD files are turned into STEP by `aieng.convert`. SolidWorks, Inventor, Fusion, NX, Creo and CATIA have no open reader for their native files, so these are refused with the menu path to STEP.
 
-Analysis: `cae.setup_static` with `from_file` reads the material, supports and loads of an Abaqus or CalculiX `.inp` or a Nastran `.bdf` onto the faces of the imported part.
+Analysis: `cae.setup_static` with `from_file` reads the material, supports and loads of an Abaqus or CalculiX `.inp`, a Nastran `.bdf` or an Ansys `ds.dat` or `.cdb` onto the faces of the imported part.
 
 - Six setups were exported to Abaqus and Nastran, read back and written again for CalculiX on the same mesh. Supports were identical and nodal forces agreed to 1e-8 in 11 of 12 cases. The twelfth is gravity with pressure in Nastran, which our export writes as forces on nodes. It is refused.
 - Two hand-written files use other layouts: an Abaqus/CAE assembly in metres and a Nastran model with bricks and case control.
@@ -81,4 +81,15 @@ The last file uses 186 linear tetrahedra, which are too stiff in bending. Beam t
 
 Forces on up to twelve single nodes are kept as forces on points. Files with large deflection, contact, several Abaqus steps or shells are refused or named as not read. A face held in only some directions along itself is named as well.
 
-Not tested: files whose original CAD part is available, and files written by HyperMesh.
+Ansys files were tested with 37 public files from GitHub: 18 solver inputs from Workbench projects (`dp0/SYS*/MECH/ds.dat`) and 19 `.cdb` archives. 21 hold solid elements in a single static or modal step and were read. 16 were refused, mostly because they hold only shells, beams or plane elements. The comparison is the same as above, with CalculiX solving both meshes.
+
+| File | Load | Largest displacement, file's mesh | Workbench |
+|---|---|---|---|
+| `ansys/example-data` `engineeringData/ds.dat`, a square plate | pressure | 0.015 mm | 0.015 mm |
+| `gulzarali19/FEA_2D` `ds.dat`, an L-shaped plate | force | 0.234 mm | 0.233 mm |
+| `Raph81477/Slicer` `cbeam.dat`, a channel | force | 0.238 mm | 0.236 mm |
+| `K-Eckert15/ARES` `ds.dat`, a ring | force | 0.809 mm | 0.816 mm |
+
+Loads on an edge, loads that vary over a face, turned coordinate systems, contact, shells and beams are named as not read. Files with several load steps are refused.
+
+Not tested: a comparison with results computed by Ansys, files whose original CAD part is available, and files written by HyperMesh.
