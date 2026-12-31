@@ -136,12 +136,12 @@ If several like features fit and none is selected, ask which.
   wrong constant or a clamped value); `topology_changed` (a part appeared or
   disappeared).
 - One part: `cad.replace_part {label, code}` / `cad.remove_part {label}`.
+- User says how it is made ("we mill it"): pass `made_by` with the next edit.
 - Undo: `cad.undo {expected_revision_id}` (`revision_id` in
   `aieng.agent_context`; `redo: true` reapplies). Older: `cad.restore_snapshot`.
 - Geometry changes invalidate CAE results: re-analyse per the CAE contract.
 
-**Before calling a part done:** `cad.critique {process: cnc|sheet_metal|
-casting|fdm|sla|metal_print}` for manufacturability, `cad.design_review` for it + symmetry +
+**Before calling a part done:** `cad.design_review` for manufacturability, symmetry and
 fixes, `cad.validate_targets` against a `cad.author_brief`, `cad.diagnose` for a
 `ready` / `needs_repair` verdict.
 
@@ -1030,8 +1030,22 @@ CNC aluminium is the default):
 - Through-holes prefer multiples of standard drill sizes for CNC/sheet metal; additive processes skip this check.
 - Avoid undercuts unless the user explicitly asks for them (machinable from one side).
 - No sealed cavity in a milled, cast, sheet, resin-printed or metal-printed part. An edit that
-  creates one is reported in its `critique_diff` as `closed_cavity`. Tell the
-  user, and ask how the part is made if they have not said.
+  creates one is reported in its `critique_diff` as `closed_cavity`. Tell the user.
+
+**Say once how the part is made (`made_by`).** When the user says "we mill it" or
+"we print it", pass `made_by {process}` with the next `cad.execute_build123d` or
+`cad.edit_parameter`. It is stored beside the package, so undo and rebuilds keep
+it. From then on:
+- every edit's `critique_diff`, and a rewrite with `mode: "replace"`, uses that
+  process and names it in `process`; so does `cad.critique` when you pass none;
+- for `cnc` with `tool_diameter_mm` (the smallest cutter used) and `directions`,
+  each edit also returns `cutter_access`. If every sampled point was reachable
+  before the edit and one is not now, the finding `cutter_access` names the
+  point. A round hole no wider than the cutter that runs along a direction
+  counts as drilled and is not checked, including what lies above its mouth.
+  `unknown` means not judged, for example above 40000 triangles or for a very detailed shape;
+- without a record CNC milling is assumed. `ask_how_made` appears only when an
+  edit adds a finding that 3D printing would judge differently: ask then.
 
 `cad.critique` accepts `process: cnc | sheet_metal | casting | fdm | sla |
 metal_print` (laser powder bed). Each pack changes

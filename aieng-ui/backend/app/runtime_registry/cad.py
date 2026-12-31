@@ -13,6 +13,7 @@ from .. import operation_receipt as _receipt
 from fastapi import HTTPException
 
 from ..legacy_app_symbols import sync_main_symbols
+from ..made_by import remember
 
 LOGGER = logging.getLogger("app.app_factory")
 
@@ -96,6 +97,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         project_id = inp.get("project_id")
         if not project_id:
             return {"status": "error", "code": "missing_project_id", "message": "project_id is required."}
+        if refused := remember(active_settings, inp):
+            return refused
         result = _cg.execute_build123d_code(active_settings, project_id, inp)
         if result.get("written_artifacts"):
             _record_cad_snapshot(result, project_id, "cad.execute_build123d")
@@ -768,6 +771,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         ):
             return {"status": "error", "code": "invalid_request",
                     "message": "Pass expected_revision_id as the decimal string returned by cad.get_source."}
+        if refused := remember(active_settings, inp):
+            return refused
         result = _cg.edit_build123d_parameter(
             expected_revision_id=expected,
             settings=active_settings,

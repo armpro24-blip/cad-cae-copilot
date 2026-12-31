@@ -3789,20 +3789,6 @@ def test_write_last_edit_diff_noop_when_both_none(tmp_path: Path) -> None:
         assert _LAST_EDIT_DIFF_MEMBER not in zf.namelist()
 
 
-def test_append_mode_critique_diff_only_for_append_with_prior() -> None:
-    from app.cad_generation import _append_mode_critique_diff
-
-    prior = _CLOSE_TWO_PART
-    after = _FAR_TWO_PART
-    # append with a prior model -> a diff is produced (new floating part -> fail)
-    diff = _append_mode_critique_diff("append", prior, {}, after, {})
-    assert diff is not None and diff["verdict"] == "fail"
-    # replace mode -> no before-model to diff -> None
-    assert _append_mode_critique_diff("replace", prior, {}, after, {}) is None
-    # append with no prior topology (first build) -> None
-    assert _append_mode_critique_diff("append", {}, {}, after, {}) is None
-
-
 # -- design-rule assertions (require)  marker parser --------------------------
 
 def test_extract_design_rule_violation_finds_marker() -> None:

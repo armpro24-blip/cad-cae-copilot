@@ -79,6 +79,9 @@ on:
       - "aieng-ui/backend/app/cad_generation.py"
       - "aieng-ui/backend/tests/test_package_conformance_ratchet.py"
       - "aieng-ui/backend/tests/test_load_case_requirement.py"
+      - "aieng-ui/backend/app/cnc_access.py"
+      - "aieng-ui/backend/app/made_by.py"
+      - "aieng-ui/backend/tests/test_made_by.py"
       - "aieng/src/aieng/package.py"
   push:
     branches: [main]
@@ -156,6 +159,9 @@ on:
       - "aieng-ui/backend/app/cad_generation.py"
       - "aieng-ui/backend/tests/test_package_conformance_ratchet.py"
       - "aieng-ui/backend/tests/test_load_case_requirement.py"
+      - "aieng-ui/backend/app/cnc_access.py"
+      - "aieng-ui/backend/app/made_by.py"
+      - "aieng-ui/backend/tests/test_made_by.py"
       - "aieng/src/aieng/package.py"
 
 # Candidate required gate (originally #373, now closed). It auto-runs for
@@ -257,4 +263,4 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.suite != 'mcp-diagnostic' }}
         run: |
           python scripts/restore_solver_archives.py --check
-          pytest aieng-ui/backend/tests/test_package_conformance_ratchet.py                  aieng-ui/backend/tests/test_load_case_requirement.py -q -rs
+          pytest aieng-ui/backend/tests/test_package_conformance_ratchet.py                  aieng-ui/backend/tests/test_load_case_requirement.py aieng-ui/backend/tests/test_made_by.py -q -rs
