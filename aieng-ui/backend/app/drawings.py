@@ -1,6 +1,7 @@
 """A project's workshop drawing: made from the current geometry, remade when that changes."""
 from __future__ import annotations
 
+import csv
 import json
 import logging
 import os
@@ -19,7 +20,7 @@ from .project_io import get_project, project_dir, resolve_project_path
 
 LOGGER = logging.getLogger(__name__)
 OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "threads",
-           "fits", "notes", "parts_list")
+           "fits", "notes", "parts_list", "hole_table")
 _TIMEOUT_S = 180
 
 
@@ -120,6 +121,12 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
             lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
             raise DrawingError(lines[-1].removeprefix("ValueError: ") if lines else "The drawing process failed.")
         record = {"options": options, "shown": shown, **json.loads((work / "result.json").read_text("utf-8"))}
+        if rows := record.get("hole_table"):
+            # Excel reads a CSV as UTF-8 only with the leading mark.
+            with (folder / "holes.csv").open("w", encoding="utf-8-sig", newline="") as out:
+                table = csv.DictWriter(out, fieldnames=list(rows[0]))
+                table.writeheader()
+                table.writerows(rows)
         (work / "drawing.json").write_text(json.dumps(record, indent=2), "utf-8")
         # The record goes last: until it is there, the old one still marks the files as out of date.
         for name in ("drawing.dxf", "drawing.pdf", "drawing.json"):
@@ -130,7 +137,8 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
             except PermissionError as exc:
                 staged.unlink(missing_ok=True)
                 raise DrawingError(f"{name} is open in another program; close it and try again.") from exc
-    return {**record, "pdf_path": str(folder / "drawing.pdf"), "dxf_path": str(folder / "drawing.dxf")}
+    return {**record, "pdf_path": str(folder / "drawing.pdf"), "dxf_path": str(folder / "drawing.dxf"),
+            **({"csv_path": str(folder / "holes.csv")} if record.get("hole_table") else {})}
 
 
 def current(settings: Any, project_id: str) -> dict[str, Any]:

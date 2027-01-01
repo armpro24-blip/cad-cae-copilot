@@ -407,12 +407,12 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         drawing = {k: v for k, v in made.items() if k not in ("options", "shown")}
         if wanted:
             placed = [place(Path(made[key]).read_bytes(), wanted.with_suffix(suffix))
-                      for key, suffix in (("pdf_path", ".pdf"), ("dxf_path", ".dxf"))]
+                      for key, suffix in (("pdf_path", ".pdf"), ("dxf_path", ".dxf"), ("csv_path", ".csv")) if key in made]
             failed = next((p for p in placed if "user_files" not in p), None)
             return {"status": "completed", "drawing": drawing,
                     **(failed or {"user_files": [path for p in placed for path in p["user_files"]]})}
         return {"status": "completed", "drawing": drawing,
-                **copies(active_settings, inp["project_id"], [made["pdf_path"], made["dxf_path"]], prefix=True)}
+                **copies(active_settings, inp["project_id"], [made[key] for key in ("pdf_path", "dxf_path", "csv_path") if key in made], prefix=True)}
 
     from .. import drawings as _drawings
 

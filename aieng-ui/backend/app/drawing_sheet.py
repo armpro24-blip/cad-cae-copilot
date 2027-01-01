@@ -29,6 +29,7 @@ PARTS_ONLY = "holes, radii and shapes of the single parts"
 MAX_ROUNDS = 40  # cylindrical walls of an assembly that are still sized on its sheet
 PART_ROW, BALLOON = 5.5, 4.0  # paper mm: height of a parts-list row, radius of an item number
 PART_COLUMNS = (("Item", 11), ("Qty", 11), ("Part", 63), ("Size (mm)", 43), ("Material", 32), ("kg each", 20))
+HOLE_COLUMNS = (("Hole", 16), ("View", 16), ("X", 24), ("Y", 24), ("Size (mm)", 100))
 FONT = "DejaVuSans.ttf"  # ships with matplotlib, so every machine draws the same sheet
 CJK_FONTS = ("msyh.ttc", "NotoSansCJK-Regular.ttc", "NotoSansSC-Regular.otf", "simhei.ttf", "PingFang.ttc",
              "wqy-microhei.ttc")
@@ -107,6 +108,8 @@ class View:
     x_dims: list[float] = field(default_factory=list)
     y_dims: list[float] = field(default_factory=list)
     callouts: list[Callout] = field(default_factory=list)
+    holes: list[dict] = field(default_factory=list)  # with a hole table: label, point, r, x, y, size
+    corner: tuple = ()  # and the corner that X and Y start from
     lo: tuple = ()
     hi: tuple = ()
     at: tuple = (0.0, 0.0)
@@ -253,7 +256,7 @@ def _diameter(diameter: float, concave: bool, fits: list[dict]) -> str:
     return text
 
 
-def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict] = ()) -> tuple[list[tuple[list[Round], str]], int]:
+def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict] = ()) -> tuple[list[tuple[list[Round], str, int]], int]:
     """Coaxial, touching concave rounds as one hole with its callout text."""
     from build123d import Face, GeomType, Plane, section
 
@@ -366,7 +369,10 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
             for cone in (r for r in stack if r.is_cone and r.r > drill.r + TOL):
                 angle = 2 * math.degrees(math.atan2(abs(cone.r_hi - cone.r_lo), cone.hi - cone.lo))
                 text += f", CSK %%c{_num(2 * cone.r)} x {_num(angle)}%%d"
-            holes.append((stack, text))
+            # Which way it opens where that matters: along its axis, against it, or 0 for a plain through hole.
+            mouth = 0 if open_lo and open_hi and len(stack) == 1 else (
+                1 if (stack[-1].r_hi > drill.r + TOL if open_lo and open_hi else open_hi) else -1)
+            holes.append((stack, text, mouth))
     return holes, unclear
 
 
@@ -429,7 +435,7 @@ def _bolt_circle(points: list[tuple], centres: set[tuple], view: View, square_to
 
 
 def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: list[dict] = (),
-                outlines: list[tuple] = ()) -> list[str]:
+                outlines: list[tuple] = (), corner: str | None = None) -> list[str]:
     """Put every dimension in one view; return what carries no dimension.
 
     ``outlines`` are the boxes of an assembly's parts: then only where each part starts and ends is given,
@@ -439,13 +445,13 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     if bare:
         rounds = []
     holes, unclear = _holes(shape, rounds, threads, fits)
-    drilled = [min(r.r for r in stack if not r.is_cone) for stack, _ in holes]
+    drilled = [min(r.r for r in stack if not r.is_cone) for stack, *_ in holes]
     for wanted in threads:
         if not _thread_fits(wanted, drilled):
             sizes = ", ".join(sorted({_num(2 * r) for r in drilled})) or "none"
             raise ValueError(f"No hole fits {wanted['thread']} at {_num(wanted['hole_diameter_mm'])} mm. Hole diameters here: {sizes}. "
                              "Give the drilled diameter, which is smaller than the thread.")
-    in_hole = {id(r) for stack, _ in holes for r in stack}
+    in_hole = {id(r) for stack, *_ in holes for r in stack}
     sized = [(2 * r.r, r.concave) for r in rounds if not r.is_cone
              and (id(r) in in_hole if r.concave else r.turn >= 2 * math.pi * 0.99)]
     for fit in fits:
@@ -473,7 +479,10 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     missing = []
 
     specs: dict[tuple, list[tuple[Round, str]]] = defaultdict(list)
-    for stack, text in holes:
+    if corner:
+        _number_holes(holes, views, corner)
+    for stack, text, mouth in [] if corner else holes:
+        text += _far(by_axis[stack[0].axis], mouth)
         specs[stack[0].axis, text].append((min((r for r in stack if not r.is_cone), key=lambda r: r.r), text))
     cones = 0
     # Seen from the side: text -> where each chamfer or fillet sits along and away from its axis.
@@ -555,6 +564,34 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         if count:
             missing.append(f"{count} {what}")
     return missing
+
+
+def _far(view: View, mouth: int) -> str:
+    return ", FROM FAR SIDE" if mouth * view.direction[view.axis] > 0 else ""
+
+
+def _number_holes(holes: list[tuple], views: list[View], corner: str) -> None:
+    """Letter for each size, number for each hole, and its place from the corner as that view shows it."""
+    letters = iter("ABCDEFGHJKLMNPQRSTUVWXYZ")
+    for view in views:
+        view.corner = (view.lo[0] if corner.endswith("left") else view.hi[0],
+                       view.lo[1] if corner.startswith("lower") else view.hi[1])
+        sizes = defaultdict(list)
+        for stack, text, mouth in holes:
+            if stack[0].axis == view.axis:
+                far = _far(view, mouth)
+                sizes[text + far].append((stack, bool(far)))
+        for size, group in sizes.items():
+            letter = next(letters, None)
+            if letter is None:
+                raise ValueError("The part has more than 24 kinds of holes. Draw it without hole_table.")
+            at = [(view.flat(stack[0].centre), stack, far) for stack, far in group]
+            at.sort(key=lambda h: (round(h[0][0] - view.corner[0], 3), round(h[0][1] - view.corner[1], 3)))
+            for i, ((u, v), stack, far) in enumerate(at, 1):
+                view.holes.append({
+                    "hole": f"{letter}{i}", "view": view.name, "x_mm": round(u - view.corner[0], 3) + 0.0,
+                    "y_mm": round(v - view.corner[1], 3) + 0.0, "size": size, "from_far_side": far,
+                    "point": (u, v), "r": max(r.r for r in stack)})
 
 
 def _text_width(text: str) -> float:
@@ -645,6 +682,8 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     box = (tuple(bounds.min), tuple(bounds.max))
     centre = tuple((a + b) / 2 for a, b in zip(*box))
     parts = info.get("parts") or []
+    if parts and info.get("hole_table"):
+        raise ValueError("Use parts_list for an assembly or hole_table for one part, not both.")
     third_angle = info.get("projection") == "third_angle"
     views = [View("front", *FRONT), View("top", *TOP), View("side", *(FROM_RIGHT if third_angle else FROM_LEFT))]
     reach = 10 * max(b - a for a, b in zip(*box))
@@ -659,11 +698,23 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         eye = tuple(c - reach * d for c, d in zip(centre, view.direction))
         projected.append(shape.project_to_viewport(eye, view.up, centre))
     missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [],
-                          [b for part in parts for b in part["boxes"]])
+                          [b for part in parts for b in part["boxes"]], info.get("hole_table"))
+    holes = [hole for view in views for hole in view.holes]
+    if info.get("hole_table") and not holes:
+        raise ValueError("The part has no hole along X, Y or Z to list. Leave hole_table out.")
+    columns, rows = PART_COLUMNS, [
+        (i, p["quantity"], p["name"], " x ".join(f"{s:g}" for s in p["size_mm"]), p["material"],
+         "" if p["weight_kg"] is None else f"{p['weight_kg']:.3g}") for i, p in enumerate(parts, 1)]
+    if holes:
+        columns, rows = HOLE_COLUMNS, [
+            (h["hole"], h["view"], _place(h["x_mm"]), _place(h["y_mm"]), h["size"]) for h in reversed(holes)]
+    table = PART_ROW * (len(rows) + 1) if rows else 0.0
     sheet = info.get("sheet") or "A3"
     lines = [line for note in info.get("notes") or [] for line in textwrap.wrap(note, 80)]
+    if holes:
+        lines.append(f"Holes: X to the right and Y up from the {info['hole_table'].replace('_', ' ')} corner of each view.")
     lines += ["Without a dimension on this sheet:", *missing] if missing else []
-    scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + _table_height(parts))
+    scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + table)
     k = 1 / scale
 
     exporter = ExportDXF()
@@ -766,6 +817,18 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             if width:
                 dim.dimension.get_geometry_block().add_line((line, y), (line, y - width * k))
             measured[view.name].append(offset)
+        for hole in view.holes:
+            (cx, cy), arm = view.place(hole["point"]), hole["r"] + 2 * k
+            msp.add_line((cx - arm, cy), (cx + arm, cy), dxfattribs={"layer": "CENTRE"})
+            msp.add_line((cx, cy - arm), (cx, cy + arm), dxfattribs={"layer": "CENTRE"})
+            off = hole["r"] * 0.71 + 0.8 * k
+            text((cx + off, cy + off), hole["hole"], 2.5, layer="DIMENSIONS")
+        if view.holes:
+            cx, cy = view.place(view.corner)
+            msp.add_circle((cx, cy), 1.5 * k, dxfattribs=on)
+            for dx, dy, name in ((9, 0, "X"), (0, 9, "Y")):
+                msp.add_leader([(cx + dx * k, cy + dy * k), (cx, cy)], dimstyle="WORKSHOP", dxfattribs=on)
+                text((cx + (dx + 0.8) * k, cy + (dy + 0.8) * k), name, 2.5, layer="DIMENSIONS")
         spots = []
         for callout in view.callouts:
             points = [view.place(view.flat(tuple(
@@ -807,8 +870,8 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         msp.add_circle(spot, BALLOON * k, dxfattribs=on)
         msp.add_text(str(item), height=TEXT * k, dxfattribs={"layer": "DIMENSIONS", "style": "NOTE"}).set_placement(
             spot, align=TextEntityAlignment.MIDDLE_CENTER)
-    _parts_table(msp, text, sheet, k, parts)
-    _title_block(msp, text, sheet, k, info, scale, third_angle, lines, _table_height(parts))
+    _table(msp, text, sheet, k, columns, rows)
+    _title_block(msp, text, sheet, k, info, scale, third_angle, lines, table)
     doc.saveas(dxf)
     _write_pdf(doc, pdf, SHEETS[sheet], k)
     return {
@@ -821,12 +884,14 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         "not_dimensioned": missing,
         **({"parts_list": [{"item": i, "name": p["name"], "quantity": p["quantity"]} for i, p in enumerate(parts, 1)]}
            if parts else {}),
+        **({"hole_table": [{**{key: h[key] for key in ("hole", "view", "x_mm", "y_mm", "from_far_side")},
+                            "size": h["size"].replace("%%c", "Ø").replace("%%d", "°")} for h in holes]} if holes else {}),
         "warnings": warnings,
     }
 
 
-def _table_height(parts: list[dict]) -> float:
-    return PART_ROW * (len(parts) + 1) if parts else 0.0
+def _place(value: float) -> str:
+    return f"{value:.3f}".rstrip("0").rstrip(".")
 
 
 def _balloons(shape, parts: list[dict], eye, centre, on_sheet, aside: float, middle, picture, k: float) -> list[tuple]:
@@ -873,20 +938,18 @@ def _balloons(shape, parts: list[dict], eye, centre, on_sheet, aside: float, mid
     return sorted(placed)
 
 
-def _parts_table(msp, text, sheet: str, k: float, parts: list[dict]) -> None:
-    """The parts list on top of the title block, item 1 at the bottom as ISO 7573 has it."""
-    if not parts:
+def _table(msp, text, sheet: str, k: float, columns: tuple, rows: list[tuple]) -> None:
+    """A table on top of the title block, first row at the bottom as ISO 7573 has it for a parts list."""
+    if not rows:
         return
     on = {"layer": "SHEET"}
     left, bottom, row = (SHEETS[sheet][0] - FRAME - TITLE_W) * k, (FRAME + TITLE_H) * k, PART_ROW * k
-    height = _table_height(parts) * k
+    height = (len(rows) + 1) * row
     msp.add_lwpolyline([(left, bottom), (left, bottom + height), (left + TITLE_W * k, bottom + height)], dxfattribs=on)
-    rows = [(str(i), str(p["quantity"]), p["name"], " x ".join(f"{s:g}" for s in p["size_mm"]), p["material"],
-             "" if p["weight_kg"] is None else f"{p['weight_kg']:.3g}") for i, p in enumerate(parts, 1)]
-    for i, cells in enumerate([*rows, [name for name, _ in PART_COLUMNS]]):
+    for i, cells in enumerate([*rows, [name for name, _ in columns]]):
         x, y = left, bottom + i * row
         msp.add_line((left, y), (left + TITLE_W * k, y), dxfattribs=on)
-        for value, (_, wide) in zip(cells, PART_COLUMNS):
+        for value, (_, wide) in zip(cells, columns):
             if x > left:
                 msp.add_line((x, y), (x, y + row), dxfattribs=on)
             value = str(value or "-")
