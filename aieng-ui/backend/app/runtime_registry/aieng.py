@@ -1407,9 +1407,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 pdf_error = str(exc)
         placed: dict[str, Any] = {}
         if wanted and inp["format"] == "html":
-            placed = place(html_text.encode("utf-8"), wanted)
+            placed = place(html_text.encode("utf-8"), wanted, project_dir(active_settings, project_id))
         elif wanted and pdf_path:
-            placed = place(Path(pdf_path).read_bytes(), wanted)
+            placed = place(Path(pdf_path).read_bytes(), wanted, project_dir(active_settings, project_id))
         include_html = bool(inp.get("include_html") or inp.get("includeHtml")) or written is None
         analysis = result.get("analysis") if isinstance(result.get("analysis"), dict) else {}
         margin = analysis.get("margin") if isinstance(analysis.get("margin"), dict) else None
