@@ -141,6 +141,45 @@ def test_nested_repeated_group_and_distinct_identical_definitions(assembly):
     assert _split(out / "P001.step", empty)["problems"]
 
 
+def test_split_explicit_si_dimensions(assembly):
+    source, out = assembly
+    baseline = source.parent / "baseline"
+    baseline.mkdir()
+    expected = _split(source, baseline)
+    data = source.read_bytes().replace(b"NAMED_UNIT(*)", b"NAMED_UNIT(#9001)", 1)
+    data = data.replace(b"NAMED_UNIT(*)", b"NAMED_UNIT(#9002)", 2)
+    source.write_bytes(data.replace(b"DATA;", b"DATA;\n#9001=DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n"
+                                    b"#9002=DIMENSIONAL_EXPONENTS(0.,0.,0.,0.,0.,0.,0.);"))
+    expected["warnings"] = ["Explicit STEP SI dimensions were verified against the standard units."]
+    assert _split(source, out) == expected
+    assert "Unresolved" in _run("--envelope", source, source.parent / "envelope.step")["problems"][0]
+
+    # A separate bad record must still block the entire delivery.
+    source.write_bytes(source.read_bytes().replace(b"ITEM_DEFINED_TRANSFORMATION('','',",
+                                                  b"ITEM_DEFINED_TRANSFORMATION(42,$,", 1))
+    empty = source.parent / "empty"
+    empty.mkdir()
+    assert "Unresolved" in _split(source, empty)["problems"][0]
+    assert not list(empty.iterdir())
+
+
+@pytest.mark.parametrize(("dimensions", "unit"), [
+    (b"0.,0.,0.,0.,0.,0.,0.", b".METRE."),
+    (b"1.,0.,0.,0.,0.,0.,1.", b".METRE."),
+    (b"1.,0.,0.,0.,0.,0.,0.", b".RADIAN."),
+    (b"1.,0.,0.,0.,0.,0.,0.", b".UNKNOWN."),
+    (None, b".METRE."),
+])
+def test_split_invalid_si_dimensions(assembly, dimensions, unit):
+    source, out = assembly
+    data = source.read_bytes().replace(b"NAMED_UNIT(*)", b"NAMED_UNIT(#9001)", 1)
+    if dimensions:
+        data = data.replace(b"DATA;", b"DATA;\n#9001=DIMENSIONAL_EXPONENTS(" + dimensions + b");")
+    source.write_bytes(data.replace(b".METRE.", unit, 1))
+    assert _split(source, out)["problems"]
+    assert not list(out.iterdir())
+
+
 def test_split_omitted_relationship_names(assembly):
     source, out = assembly
     baseline = source.parent / "baseline"
