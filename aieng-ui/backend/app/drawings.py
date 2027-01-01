@@ -19,7 +19,7 @@ from .project_io import get_project, project_dir, resolve_project_path
 
 LOGGER = logging.getLogger(__name__)
 OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "threads",
-           "fits", "notes")
+           "fits", "notes", "parts_list")
 _TIMEOUT_S = 180
 
 
@@ -51,12 +51,36 @@ def _source(settings: Any, project_id: str, options: dict[str, Any]) -> tuple[Pa
             setup = read("simulation/cae_imports/parsed_materials.json").get("materials") or []
             materials = {m["name"] for m in setup if isinstance(m, dict) and m.get("name")}
         crc = zf.getinfo(member).CRC
+        topology = read("geometry/topology_map.json")
     shown = {
         "title": project.get("name") or project_id,
         "material": ", ".join(sorted(materials)) or None,
         **{k: v for k, v in options.items() if k in OPTIONS and v},
     }
+    if options.get("parts_list"):
+        shown["parts"] = _parts(settings, project_id, options.get("material"), topology)
     return package, member, {"geometry": f"{member}:{crc:08x}", "revision": _package_geometry_revision(package), **shown}
+
+
+def _parts(settings: Any, project_id: str, material: str | None, topology: dict[str, Any]) -> list[dict[str, Any]]:
+    """The rows of ``generate_bom`` in its order, each with the boxes that tell its solids apart."""
+    from .standards_bridge import generate_bom
+
+    listed = generate_bom(settings, project_id, None, material=material)
+    if listed["status"] != "ok" and material:  # a material outside the library has no density
+        listed = generate_bom(settings, project_id, None)
+    solids = [e for e in topology.get("entities") or []
+              if e.get("type") == "solid" and not e.get("assembly") and e.get("bounding_box")]
+    parts = []
+    for item in listed.get("items") or []:
+        bodies = item.get("bodies") or [item["part_name"]]
+        boxes = [e["bounding_box"] for e in solids if e.get("id") in bodies or e.get("name") in bodies]
+        parts.append({"quantity": item["quantity"], "name": item["part_name"], "size_mm": item.get("size_mm") or [],
+                      "material": item.get("material") or material, "weight_kg": item.get("unit_weight_kg"),
+                      "boxes": boxes})
+    if not any(part["boxes"] for part in parts):
+        raise DrawingError("The model names no separate parts to list. Leave parts_list out.")
+    return parts
 
 
 def _folder(settings: Any, project_id: str) -> Path:

@@ -25,6 +25,10 @@ TEXT, ROW, MAX_ROWS = 3.5, 8.0, 8  # paper mm, paper mm, dimensions per view sid
 FIRST = 8.0  # paper mm from the outline to the first dimension line
 TITLE_W, TITLE_H = 180.0, 40.0
 FRAME, FRAME_LEFT = 10.0, 20.0
+PARTS_ONLY = "holes, radii and shapes of the single parts"
+MAX_ROUNDS = 40  # cylindrical walls of an assembly that are still sized on its sheet
+PART_ROW, BALLOON = 5.5, 4.0  # paper mm: height of a parts-list row, radius of an item number
+PART_COLUMNS = (("Item", 11), ("Qty", 11), ("Part", 63), ("Size (mm)", 43), ("Material", 32), ("kg each", 20))
 FONT = "DejaVuSans.ttf"  # ships with matplotlib, so every machine draws the same sheet
 CJK_FONTS = ("msyh.ttc", "NotoSansCJK-Regular.ttc", "NotoSansSC-Regular.otf", "simhei.ttf", "PingFang.ttc",
              "wqy-microhei.ttc")
@@ -424,9 +428,16 @@ def _bolt_circle(points: list[tuple], centres: set[tuple], view: View, square_to
     return None
 
 
-def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: list[dict] = ()) -> list[str]:
-    """Put every dimension in one view; return what carries no dimension."""
+def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: list[dict] = (),
+                outlines: list[tuple] = ()) -> list[str]:
+    """Put every dimension in one view; return what carries no dimension.
+
+    ``outlines`` are the boxes of an assembly's parts: then only where each part starts and ends is given,
+    and holes and radii only while there are few; they belong on the drawings of the parts."""
     rounds, freeform = _rounds(shape)
+    bare = len(rounds) > MAX_ROUNDS and bool(outlines) and not threads and not fits
+    if bare:
+        rounds = []
     holes, unclear = _holes(shape, rounds, threads, fits)
     drilled = [min(r.r for r in stack if not r.is_cone) for stack, _ in holes]
     for wanted in threads:
@@ -447,6 +458,9 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
                              f"Shaft diameters here: {listed['Shaft']}. Hole diameters here: {listed['Hole']}. "
                              "Hole classes are written in capitals (H7), shaft classes in small letters (k5).")
     levels, slanted = _levels(shape, rounds, box)
+    if outlines:
+        levels = [{o: a for o, a in level.items() if any(
+            abs(o - (b[i + side] - box[0][i])) < 0.01 for b in outlines for side in (0, 3))} for i, level in enumerate(levels)]
     # The straight sides of a slot follow from its end radius and position.
     for r in rounds:
         if r.concave and math.pi * 0.99 <= r.turn <= math.pi * 1.01:
@@ -464,7 +478,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     cones = 0
     # Seen from the side: text -> where each chamfer or fillet sits along and away from its axis.
     breaks: dict[tuple, list[tuple[float, float]]] = defaultdict(list)
-    for axis, centre, along, away, radius, faces in _shoulder_radii(shape):
+    for axis, centre, along, away, radius, faces in [] if bare else _shoulder_radii(shape):
         breaks[axis, centre, f"R{_num(radius)}"].append((along, away))
         freeform -= faces
     for r in rounds:
@@ -523,7 +537,9 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         ranked = sorted(spots) + sorted(steps, key=lambda o: -steps[o])
         room = MAX_ROWS - len(wanted)
         kept = list(dict.fromkeys(ranked))
-        if len(kept) > room:
+        if outlines and len(kept) > room:
+            kept = []
+        elif len(kept) > room:
             missing.append(f"{len(kept) - room} position(s) along {'XYZ'[axis]} in the {view.name} view")
         return sorted(wanted | set(kept[:room]))
 
@@ -531,6 +547,8 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     side.x_dims, side.y_dims = offsets(side, True, True), offsets(side, False, False)
     top.x_dims, top.y_dims = offsets(top, True, False), offsets(top, False, False)
 
+    if bare:
+        return [PARTS_ONLY]
     for count, what in ((slanted, "slanted flat face(s)"), (cones, "conical face(s)"),
                         (freeform, "free-form, spherical, toroidal or tilted round face(s)"),
                         (unclear, "enclosed or irregular hole(s)")):
@@ -626,6 +644,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     bounds = shape.bounding_box()
     box = (tuple(bounds.min), tuple(bounds.max))
     centre = tuple((a + b) / 2 for a, b in zip(*box))
+    parts = info.get("parts") or []
     third_angle = info.get("projection") == "third_angle"
     views = [View("front", *FRONT), View("top", *TOP), View("side", *(FROM_RIGHT if third_angle else FROM_LEFT))]
     reach = 10 * max(b - a for a, b in zip(*box))
@@ -639,11 +658,12 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         view.hi = tuple(max(p[i] for p in flat) for i in (0, 1))
         eye = tuple(c - reach * d for c, d in zip(centre, view.direction))
         projected.append(shape.project_to_viewport(eye, view.up, centre))
-    missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [])
+    missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [],
+                          [b for part in parts for b in part["boxes"]])
     sheet = info.get("sheet") or "A3"
     lines = [line for note in info.get("notes") or [] for line in textwrap.wrap(note, 80)]
     lines += ["Without a dimension on this sheet:", *missing] if missing else []
-    scale, picture = _layout(views, sheet, third_angle, 3.6 * len(lines) + 4 if lines else 2)
+    scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + _table_height(parts))
     k = 1 / scale
 
     exporter = ExportDXF()
@@ -652,23 +672,28 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     exporter.add_layer("PICTURE", line_weight=0.25)
     for view, (visible, hidden) in zip(views, projected):
         move = Location((view.at[0] - view.lo[0], view.at[1] - view.lo[1], 0))
-        for layer, edges in (("VISIBLE", visible), ("HIDDEN", hidden)):
+        # Inside a machine, hidden lines cover each other.
+        for layer, edges in (("VISIBLE", visible), ("HIDDEN", [] if missing == [PARTS_ONLY] else hidden)):
             for edge in edges:
                 exporter.add_shape(edge.moved(move), layer=layer)
-    seen, _ = shape.project_to_viewport(
-        tuple(c + reach * d for c, d in zip(centre, (-1, -1, 0.8) if not third_angle else (1, -1, 0.8))),
-        (0, 0, 1), centre)
+    eye = tuple(c + reach * d for c, d in zip(centre, (-1, -1, 0.8) if not third_angle else (1, -1, 0.8)))
+    seen, _ = shape.project_to_viewport(eye, (0, 0, 1), centre)
     from build123d import Compound
 
     iso = Compound(children=list(seen))
     ib = iso.bounding_box()
     pad = 8 * k
-    fit = min((picture[2] - picture[0] - 2 * pad) / ib.size.X, (picture[3] - picture[1] - 2 * pad) / ib.size.Y, 1.0)
+    beside = 4 * BALLOON * k if parts else 0  # the item numbers stand left and right of the picture
+    balloons = []
+    fit = min((picture[2] - picture[0] - 2 * (pad + beside)) / ib.size.X, (picture[3] - picture[1] - 2 * pad) / ib.size.Y, 1.0)
     if fit * scale * max(ib.size.X, ib.size.Y) > 15:  # smaller than this it shows nothing
         iso = iso.moved(Location((-ib.center().X, -ib.center().Y, 0))).scale(fit)
         mid = Location(((picture[0] + picture[2]) / 2, (picture[1] + picture[3]) / 2, 0))
         for edge in iso.moved(mid).edges():
             exporter.add_shape(edge, layer="PICTURE")
+        balloons = _balloons(shape, parts, eye, centre, lambda u, v: (
+            mid.position.X + (u - ib.center().X) * fit, mid.position.Y + (v - ib.center().Y) * fit),
+            ib.size.X * fit / 2 + 3 * BALLOON * k, mid.position, picture, k)
     with tempfile.TemporaryDirectory() as folder:
         raw = Path(folder) / "views.dxf"
         exporter.write(str(raw))
@@ -679,8 +704,11 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     _use_bundled_font()
     doc.styles.add("NOTE", font=FONT)
     words = " ".join(str(info.get(key) or "") for key in
-                     ("title", "drawing_number", "material", "general_tolerance", "drawn_by")) + " ".join(lines)
+                     ("title", "drawing_number", "material", "general_tolerance", "drawn_by")) + " ".join(lines) + " ".join(
+        f"{part['name']}{part['material'] or ''}" for part in parts)
     warnings, other = [], None
+    if unseen := [str(i) for i, _ in enumerate(parts, 1) if i not in {item for item, *_ in balloons}]:
+        warnings.append(f"No item number in the picture, because the part is hidden or the picture too small: {', '.join(unseen)}.")
     if any(ord(c) > 0x2E7F for c in words):
         from ezdxf.fonts import fonts
 
@@ -770,7 +798,17 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             msp.add_leader([rim, (elbow, level), (end, level)], dimstyle="WORKSHOP", dxfattribs=on)
             text((elbow + k, level + 0.8 * k), callout.text, layer="DIMENSIONS")
 
-    _title_block(msp, text, sheet, k, info, scale, third_angle, lines)
+    from ezdxf.enums import TextEntityAlignment
+
+    for item, tip, spot in balloons:
+        turn = math.atan2(tip[1] - spot[1], tip[0] - spot[0])
+        rim = (spot[0] + BALLOON * k * math.cos(turn), spot[1] + BALLOON * k * math.sin(turn))
+        msp.add_leader([tip, rim], dimstyle="WORKSHOP", dxfattribs=on)
+        msp.add_circle(spot, BALLOON * k, dxfattribs=on)
+        msp.add_text(str(item), height=TEXT * k, dxfattribs={"layer": "DIMENSIONS", "style": "NOTE"}).set_placement(
+            spot, align=TextEntityAlignment.MIDDLE_CENTER)
+    _parts_table(msp, text, sheet, k, parts)
+    _title_block(msp, text, sheet, k, info, scale, third_angle, lines, _table_height(parts))
     doc.saveas(dxf)
     _write_pdf(doc, pdf, SHEETS[sheet], k)
     return {
@@ -781,11 +819,82 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         "dimensions_mm": dict(measured),
         "callouts": [c.text.replace("%%c", "Ø").replace("%%d", "°") for v in views for c in v.callouts],
         "not_dimensioned": missing,
+        **({"parts_list": [{"item": i, "name": p["name"], "quantity": p["quantity"]} for i, p in enumerate(parts, 1)]}
+           if parts else {}),
         "warnings": warnings,
     }
 
 
-def _title_block(msp, text, sheet, k, info, scale, third_angle, lines) -> None:
+def _table_height(parts: list[dict]) -> float:
+    return PART_ROW * (len(parts) + 1) if parts else 0.0
+
+
+def _balloons(shape, parts: list[dict], eye, centre, on_sheet, aside: float, middle, picture, k: float) -> list[tuple]:
+    """Item number, the point it names, and its place beside the picture. Parts that nobody sees get none."""
+    from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+
+    towards = [c - e for c, e in zip(centre, eye)]
+    far = math.hypot(*towards)
+    towards = [t / far for t in towards]
+    right = _cross(towards, (0, 0, 1))
+    right = [r / math.hypot(*right) for r in right]
+    up = _cross(right, towards)
+    sight = IntCurvesFace_ShapeIntersector()
+    sight.Load(shape.wrapped, 1e-4)
+    bodies = []
+    for solid in shape.solids():
+        b = solid.bounding_box()
+        bodies.append((solid, (*b.min, *b.max)))
+
+    def seen(solid):
+        for face in sorted(solid.faces(), key=lambda f: -f.area)[:12]:
+            for uv in ((0.5, 0.5), (0.25, 0.25), (0.75, 0.75), (0.25, 0.75), (0.75, 0.25)):
+                p = tuple(face.position_at(*uv))
+                depth = _dot([a - c for a, c in zip(p, centre)], towards)
+                start = [a - t * (far + depth) for a, t in zip(p, towards)]
+                sight.PerformNearest(gp_Lin(gp_Pnt(*start), gp_Dir(*towards)), 0, 4 * far)
+                if sight.NbPnt() and abs(sight.WParameter(1) - far - depth) < 1e-2:
+                    return p
+        return None
+
+    found = []
+    for item, part in enumerate(parts, 1):
+        mine = [s for s, own in bodies if any(max(abs(a - b) for a, b in zip(own, box)) < 0.05 for box in part["boxes"])]
+        if point := next((p for p in map(seen, mine[:6]) if p), None):
+            d = [a - c for a, c in zip(point, centre)]
+            found.append((item, on_sheet(_dot(d, right), _dot(d, up))))
+    placed = []
+    for side in (-1, 1):
+        group, x = [f for f in found if (f[1][0] > middle.X) == (side > 0)], middle.X + side * aside
+        step = min(4 * BALLOON * k, (picture[3] - picture[1]) / max(len(group), 1))
+        for i, (item, tip) in enumerate(sorted(group, key=lambda f: -f[1][1])):
+            placed.append((item, tip, (x, middle.Y + ((len(group) - 1) / 2 - i) * step)))
+    return sorted(placed)
+
+
+def _parts_table(msp, text, sheet: str, k: float, parts: list[dict]) -> None:
+    """The parts list on top of the title block, item 1 at the bottom as ISO 7573 has it."""
+    if not parts:
+        return
+    on = {"layer": "SHEET"}
+    left, bottom, row = (SHEETS[sheet][0] - FRAME - TITLE_W) * k, (FRAME + TITLE_H) * k, PART_ROW * k
+    height = _table_height(parts) * k
+    msp.add_lwpolyline([(left, bottom), (left, bottom + height), (left + TITLE_W * k, bottom + height)], dxfattribs=on)
+    rows = [(str(i), str(p["quantity"]), p["name"], " x ".join(f"{s:g}" for s in p["size_mm"]), p["material"],
+             "" if p["weight_kg"] is None else f"{p['weight_kg']:.3g}") for i, p in enumerate(parts, 1)]
+    for i, cells in enumerate([*rows, [name for name, _ in PART_COLUMNS]]):
+        x, y = left, bottom + i * row
+        msp.add_line((left, y), (left + TITLE_W * k, y), dxfattribs=on)
+        for value, (_, wide) in zip(cells, PART_COLUMNS):
+            if x > left:
+                msp.add_line((x, y), (x, y + row), dxfattribs=on)
+            value = str(value or "-")
+            text((x + 1.5 * k, y + 1.6 * k), value, min(2.5, TEXT * (wide - 3) / max(_text_width(value), 1)))
+            x += wide * k
+
+
+def _title_block(msp, text, sheet, k, info, scale, third_angle, lines, above: float = 0.0) -> None:
     """Frame and ISO 7200 fields in the lower right corner."""
     width, height = SHEETS[sheet]
     on = {"layer": "SHEET"}
@@ -824,7 +933,7 @@ def _title_block(msp, text, sheet, k, info, scale, third_angle, lines) -> None:
     for radius in (1.5, 3):
         msp.add_circle((end, cy), radius * k, dxfattribs=on)
     for i, line in enumerate(reversed(lines)):
-        text((left, y0 + (TITLE_H + 2 + 3.6 * i) * k), line, 2.5)
+        text((left, y0 + (TITLE_H + above + 2 + 3.6 * i) * k), line, 2.5)
 
 
 def _write_pdf(doc, path: Path, size: tuple[float, float], k: float) -> None:
@@ -837,18 +946,62 @@ def _write_pdf(doc, path: Path, size: tuple[float, float], k: float) -> None:
     from ezdxf.npshapes import to_matplotlib_path
     from matplotlib.figure import Figure
     from matplotlib.patches import PathPatch
+    from matplotlib.path import Path as Outline
 
     class Backend(MatplotlibBackend):
+        """Writes all lines of one pen as one path, without add_patch: it measures every line to
+        find the limits of the axes, which are the sheet. That took 98 s for a gear motor."""
+
+        def __init__(self, ax):
+            super().__init__(ax)
+            self.pens = defaultdict(lambda: ([], []))
+
+        def _stroke(self, properties, cap, points, codes):
+            into = self.pens[properties.color, self.get_lineweight(properties), cap]
+            into[0].extend(points)
+            into[1].extend(codes)
+
+        def draw_line(self, start, end, properties):
+            self._stroke(properties, "projecting", ((start.x, start.y), (end.x, end.y)), (Outline.MOVETO, Outline.LINETO))
+
+        def draw_solid_lines(self, lines, properties):
+            # A curved dash comes as many short pieces: join them, without points that no print shows.
+            points, codes, tail = [], [], None
+            for start, end in lines:
+                if start.isclose(end):
+                    continue
+                if tail is None or not start.isclose(tail):
+                    points += [(start.x, start.y), (end.x, end.y)]
+                    codes += [Outline.MOVETO, Outline.LINETO]
+                elif codes[-2] == Outline.LINETO and math.dist(points[-2], (end.x, end.y)) < 0.05 * k:
+                    points[-1] = (end.x, end.y)
+                else:
+                    points.append((end.x, end.y))
+                    codes.append(Outline.LINETO)
+                tail = end
+            self._stroke(properties, "butt", points, codes)
+
+        def draw_path(self, path, properties):
+            outline = to_matplotlib_path([path])
+            self._stroke(properties, "butt", outline.vertices, outline.codes)
+
+        def write_lines(self):
+            for (color, width, cap), (points, codes) in self.pens.items():
+                self.ax.add_artist(PathPatch(Outline(points, codes), fill=False, color=color, linewidth=width,
+                                             capstyle=cap, zorder=0))
+
         def draw_filled_paths(self, paths, properties):
             # ezdxf guesses which outlines are holes and fills half of the diameter sign.
             # Font outlines already wind the right way for a PDF fill.
-            self.ax.add_patch(PathPatch(to_matplotlib_path(paths, detect_holes=False), color=properties.color,
-                                        linewidth=0, fill=True, zorder=self._get_z()))
+            self.ax.add_artist(PathPatch(to_matplotlib_path(paths, detect_holes=False), color=properties.color,
+                                         linewidth=0, fill=True, zorder=self._get_z()))
 
     figure = Figure(figsize=(size[0] / 25.4, size[1] / 25.4))
     axes = figure.add_axes((0, 0, 1, 1))
     config = Configuration(background_policy=BackgroundPolicy.WHITE, color_policy=ColorPolicy.BLACK)
-    Frontend(RenderContext(doc), Backend(axes), config=config).draw_layout(doc.modelspace(), finalize=False)
+    backend = Backend(axes)
+    Frontend(RenderContext(doc), backend, config=config).draw_layout(doc.modelspace(), finalize=False)
+    backend.write_lines()
     # Exactly one sheet, so printing at 100 % is true to scale.
     axes.set_axis_off()
     axes.set_aspect("auto")

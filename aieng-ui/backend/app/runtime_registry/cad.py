@@ -394,12 +394,24 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
     def _tool_cad_generate_drawing(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         from .. import drawings
+        from ..beside_original import place, wanted_file
 
+        try:
+            wanted = wanted_file(inp["output_path"], (".pdf",)) if inp.get("output_path") else None
+        except ValueError as exc:
+            return {"status": "error", "code": "invalid_output_path", "message": str(exc)}
         try:
             made = drawings.generate(active_settings, str(inp.get("project_id") or ""), inp)
         except drawings.DrawingError as exc:
             return {"status": "error", "code": "drawing_failed", "message": str(exc)}
-        return {"status": "completed", "drawing": {k: v for k, v in made.items() if k not in ("options", "shown")},
+        drawing = {k: v for k, v in made.items() if k not in ("options", "shown")}
+        if wanted:
+            placed = [place(Path(made[key]).read_bytes(), wanted.with_suffix(suffix))
+                      for key, suffix in (("pdf_path", ".pdf"), ("dxf_path", ".dxf"))]
+            failed = next((p for p in placed if "user_files" not in p), None)
+            return {"status": "completed", "drawing": drawing,
+                    **(failed or {"user_files": [path for p in placed for path in p["user_files"]]})}
+        return {"status": "completed", "drawing": drawing,
                 **copies(active_settings, inp["project_id"], [made["pdf_path"], made["dxf_path"]], prefix=True)}
 
     from .. import drawings as _drawings

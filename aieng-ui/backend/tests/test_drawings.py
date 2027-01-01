@@ -335,3 +335,41 @@ def test_report_pdf(workbench, monkeypatch, tmp_path) -> None:
     assert report["format"] == "html" and Path(report["report_path"]).exists()
     assert "Chrome" in report["warnings"][0]
     assert workbench.get(f"/api/projects/{project_id}/report.pdf").status_code == 503
+
+
+FRAME = """
+from build123d import *
+def tube(x, y, z):
+    return Box(x, y, z) - Box(x - 6 if x == 40 else x, y - 6 if y == 40 else y, z - 6 if z == 40 else z)
+legs = [Pos(x, 0, 100) * tube(40, 40, 200) for x in (-130, 130)]
+for i, leg in enumerate(legs, 1):
+    leg.label = f"leg_{i}"
+rail = Pos(0, 0, 180) * tube(220, 40, 40)
+rail.label = "rail"
+pin = Pos(0, 0, 180) * Box(20, 20, 20)
+pin.label = "pin"
+result = Compound(children=[*legs, rail, pin])
+result.label = "frame"
+"""
+
+
+def test_an_assembly_sheet_lists_its_parts_with_item_numbers(workbench, tmp_path) -> None:
+    """A welder asked for a parts list and got a sheet without one, full of inner tube walls."""
+    project_id = _project(FRAME, "Frame")
+    wanted = tmp_path / "welder" / "frame A.pdf"
+    made = runtime.invoke_tool("cad.generate_drawing", {
+        "project_id": project_id, "parts_list": True, "material": "S235", "output_path": str(wanted)})
+    assert made["user_files"] == [str(wanted), str(wanted.with_suffix(".dxf"))]
+    drawing = made["drawing"]
+    assert [(p["item"], p["name"], p["quantity"]) for p in drawing["parts_list"]] == [
+        (1, "leg", 2), (2, "rail", 1), (3, "pin", 1)]
+    sizes, texts = _sheet(str(wanted.with_suffix(".dxf")))
+    assert {"leg", "40 x 40 x 200", "rail", "220 x 40 x 40", "S235"} <= set(texts)
+    # Where parts start and end, not the 3 mm walls. The pin inside the rail is not seen, and the sheet's maker is told.
+    assert {300.0, 260.0, 40.0, 200.0, 160.0} <= set(sizes) and not {3.0, 37.0, 197.0} & set(sizes)
+    assert [w for w in drawing["warnings"] if w.endswith(": 3.")]
+    numbered = [t for t in ezdxf.readfile(wanted.with_suffix(".dxf")).modelspace().query("TEXT[layer=='DIMENSIONS']")]
+    assert sorted(t.dxf.text for t in numbered) == ["1", "2"]
+
+    refused = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "output_path": "frame.pdf"})
+    assert refused["code"] == "invalid_output_path"

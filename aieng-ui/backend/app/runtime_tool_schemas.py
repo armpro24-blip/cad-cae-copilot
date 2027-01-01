@@ -1093,6 +1093,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
             },
             "notes": {"type": "array", "items": {"type": "string"}, "description": "Sheet text, e.g. Raised face Ra 3.2"},
+            "parts_list": {"type": "boolean", "description": "Assembly: parts table with item numbers on the picture."},
+            "output_path": {"type": "string", "description": "The user's full path, .pdf. The DXF goes beside it."},
             "fits": {
                 "type": "array",
                 "description": "Tolerance of a diameter. Roughness goes in notes.",
