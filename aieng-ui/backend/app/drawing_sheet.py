@@ -537,6 +537,13 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                     holes.append((stacks[i], f"{_thread(2 * one.r, threads)}{_diameter(2 * one.r, True, fits)} THRU ONE WALL", way))
                 else:
                     unclear += 1
+        if (len(stacks) > 1 and not interrupted and not all(r.complete for s in stacks for r in s) and all(len(s) == 1 and not s[0].is_cone for s in stacks)
+                and max(s[0].r for s in stacks) - min(s[0].r for s in stacks) < TOL and clear(*outside)):
+            # The pin hole of a fork made from a round bar: its ends lie on the round, so no wall is whole.
+            one = stacks[0][0]
+            holes.append(([s[0] for s in stacks], f"{_thread(2 * one.r, threads)}{_diameter(2 * one.r, True, fits)} THRU "
+                          f"{'BOTH' if len(stacks) == 2 else 'ALL'} WALLS", 0))
+            continue
         for i, stack in enumerate(stacks):
             if i in interrupted:
                 continue
@@ -563,10 +570,10 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                 open_ends = [clear(lo - 0.05, outside[1]), clear(outside[0], hi + 0.05)]
                 if look_through():
                     holes.append((stack, through(stack), 0))
-                elif len(stacks) == len(stack) == len(bores) == 1 and any(open_ends):
+                elif len(stack) == len(bores) == 1 and (i == len(stacks) - 1 and open_ends[0] or i == 0 and open_ends[1]):
                     one = bores[0]
                     holes.append((stack, f"{_thread(2 * one.r, threads)}{_diameter(2 * one.r, True, fits)} THRU ONE WALL",
-                                  1 if open_ends[0] else -1))
+                                  1 if i == len(stacks) - 1 and open_ends[0] else -1))
                 elif crossed := into_cross_hole(stack):
                     holes.append((stack, *crossed))
                 else:
@@ -1540,7 +1547,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         rows = [(i, n, *(_or_note(v, wide, name, spelled, i) for v, (name, wide) in zip(rest, columns[2:]))) for i, n, *rest in rows]
     spelled_out = [f"{label}{' of item ' if items else ''}{', '.join(map(str, items))}: {value}" for value, (label, items) in spelled.items()]
     lines = [line for note in [*(info.get("notes") or []), *spelled_out]
-             for line in textwrap.wrap(note, 80)]
+             for line in _wrapped(note)]
     if holes:
         lines.append(f"Holes: X to the right and Y up from the {info['hole_table'].replace('_', ' ')} corner of each view.")
     if any("°" in (p.get("saw") or "") for p in parts):
@@ -1549,7 +1556,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         lines.append(f"Quantity: {info['part']['quantity']}")
     if welds:
         lines.append("Welds, length in all: " + ", ".join(f"{kind} {_num(total)} mm" for kind, total in weld_total.items())
-                     + ". Symbols: number of places, throat a, length of each.")
+                     + ". Symbols: places, throat a, length of each.")
     for view in views:
         if view.to_middles:
             lines.append(f"Sizes along {view.to_middles} in the {view.name} view go to the middle of the parts.")
@@ -1628,6 +1635,11 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         f"{part['name']}{part['material'] or ''}" for part in parts) + " ".join(
         str(cell) for row in info.get("size_table") or [] for cell in row)
     warnings, cjk = [], None
+    broken = {name: 2 * r.r for r in _rounds(shape)[0] if r.concave and not r.is_cone and r.turn < 0.98 * math.tau
+              and (name := _thread(2 * r.r, info.get("threads") or []))} if info.get("threads") else {}
+    for name, drill in broken.items():
+        warnings.append(f"{name.split(',')[0]} breaks out of the part: its %%c{_num(drill)} hole is open along the side. "
+                        "Tell the user; it needs a thicker part or a smaller thread.".replace("%%c", "Ø"))
     if no_length:
         warnings.append(f"Not in the weld list, because these parts do not touch on a flat face: {', '.join(no_length)}.")
     if unseen := [str(i) for i, _ in enumerate(parts, 1) if i not in {item for item, *_ in balloons}]:
@@ -1883,6 +1895,11 @@ def _squared(solid):
     if second is None or all(max(map(abs, n)) > 1 - 1e-9 for n in (first, second)):
         return solid
     return Plane((0, 0, 0), x_dir=Vector(*_cross(first, second)), z_dir=Vector(*first)).to_local_coords(solid)
+
+
+def _wrapped(note: str) -> list[str]:
+    """Lines as wide as the title block; a Chinese character takes the room of almost two letters."""
+    return textwrap.wrap(note, 50 if sum(ord(c) > 0x2E7F for c in note) > len(note) / 3 else 80)
 
 
 def _place(value: float) -> str:
