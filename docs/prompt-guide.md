@@ -17,6 +17,7 @@ Chinese works as well as English — say it however you normally would.
 
 Use the [full MCP setup](../INSTALL.md) for comparison and conversion. Give the agent the file paths.
 
+- **Open a native part:** “Convert bracket.SLDPRT to STEP and flag anything I should check before machining.” `aieng.convert_file` with target `step` needs the optional cadmpeg converter for SOLIDWORKS parts. Check dimensions against the drawing. STEP carries geometry, not the feature history.
 - **Review a revision:** “Compare A.step with B.step. List hole changes and shifts in millimetres. Save a PDF for the supplier.” Check the indicated locations against your mating parts before deciding whether the new version fits.
 - **Split an assembly:** “Pack one STEP per part definition, quantities and assembly positions into a ZIP.” Keep the manifest with the parts. Repeated instances share a file. [Assembly requirements and limits](software_handoff_research.md#split-a-step-assembly-for-supplier-review).
 - **Issue a drawing:** “Make a third-angle PDF and DXF for this bracket, revision B. Flag missing dimensions.” These are [drawing views](three-view.md), not laser cutting paths.
@@ -301,6 +302,18 @@ block. Change the model afterwards and the drawing is redrawn. Anything it could
 not dimension is listed on the sheet; have someone check it before it goes to a
 workshop.
 
+### How far does the flange move during heating and cooling?
+
+> Start at 20 °C. Heat the inlet face to 80 °C over 60 seconds, then cool it
+> back to 20 °C over 120 seconds. Use 2-second steps. Show the largest
+> sampled axial movement relative to the mount and when it occurs.
+
+Confirm the axis, supports, temperature sets and material properties first.
+Use `cae.apply_setup_patch` to set `thermal_structural` with `thermal_cycle`,
+then `cae.run_simulation_pipeline` after approval. Use linear ramps with
+breakpoints on the time grid and at most 100 increments. Compare signed
+displacements at matching times. Samples cannot rule out a peak between steps.
+
 ## 5. Optimize the size
 
 The optimizer runs the real solver on eligible candidates:
@@ -402,11 +415,22 @@ while it is still cheap:
 Ask *"这个装配现在有什么问题?"* at any point and you get the refused joints and
 blocking interfaces by name.
 
-**The honest boundary here is wider than elsewhere.** Assembly connections are
+Assembly connections defined this way are
 **simplified proxies**: no nonlinear contact, no bolt preload, no friction. What
 the workbench verifies is that the joints are geometrically possible and
 correctly bound — not that the assembly's stresses are right. Treat an assembly
 result as a layout and load-path check, not as a qualified analysis.
+
+### Does the gap close under a prescribed movement?
+
+> In this millimetre STEP assembly, hold the lower block fixed and move the
+> upper block down 0.1 mm. Show where the faces engage, the gaps and reactions.
+
+For this separate solve, use `cae.analyze_step` with `contact` and
+`mesh_size_mm`. Confirm each solid's material and restraints, the search gap
+and penalty stiffness before approval. Only planar, frictionless contact is
+supported. Prescribe displacements, not forces. Optional bolt preload models
+locked contraction of one Z-axis through-bolt with integral head and nut.
 
 ### Can the ring reach the groove?
 
@@ -549,10 +573,8 @@ remaining gap. The workbench reports sampled motion during the cycle.
 ## What it is not
 
 Linear static, modal, linear buckling, steady-state thermal and one-way
-steady or transient thermal stress. No fatigue, no contact, no bolt preload, no
-temperature-dependent properties. (This line used to say "no buckling", which
-contradicted the CAE guide's analysis-type table — a cold-start agent trial
-reported it could not tell which document stated the real boundary.)
+steady or transient thermal stress. Contact and bolt preload are limited to
+the STEP workflow above. No fatigue or temperature-dependent properties.
 Heuristic manufacturability rules, not certification. Every output is review
 material for a qualified engineer — the workbench is explicit about this in its
 own responses, and so should you be when passing results on.

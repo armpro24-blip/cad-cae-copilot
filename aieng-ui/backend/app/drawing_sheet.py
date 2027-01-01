@@ -48,7 +48,6 @@ TOL = 1e-3
 FRONT, TOP = ((0, 1, 0), (0, 0, 1)), ((0, 0, -1), (0, 1, 0))
 FROM_LEFT, FROM_RIGHT = ((1, 0, 0), (0, 0, 1)), ((-1, 0, 0), (0, 0, 1))
 OPPOSITE = {"front": "VIEW FROM BEHIND", "top": "VIEW FROM BELOW", "side": "VIEW FROM THE OTHER SIDE"}
-K_FACTOR = 0.5  # as in sheet_metal.py
 
 
 def _cross(a, b):
@@ -1733,7 +1732,10 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     import ezdxf
     from build123d import Axis, ExportDXF, LineType, Location, import_step
 
+    from .sheet_metal import resolve_k_factor
+
     global _inch
+    k_factor = resolve_k_factor(info.get("k_factor"))
     _inch = info.get("units") == "inch"
     unit = "in" if _inch else "mm"
     if _inch and (info.get("inspection") or info.get("welds")):
@@ -1780,7 +1782,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         raise ValueError("hole_table is for one part. Leave it out: the views then give the holes that are seen from outside.")
     bent = plate = None
     if len(solids) == 1 and not parts and not info.get("section") and not machine:
-        bent = _flat_pattern(step, shape, info.get("k_factor") or K_FACTOR, bool(info.get("part")))
+        bent = _flat_pattern(step, shape, k_factor, bool(info.get("part")))
         if bent and not bent[0]["bends"]:
             bent, plate = None, bent[0]["sheet"]
     missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [], outlines, info.get("hole_table"),
@@ -2400,6 +2402,7 @@ def _write_pdf(doc, path: Path, size: tuple[float, float], k: float) -> None:
 
 
 if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).parent))  # the supplier pack runs this with -I, which leaves the folder out
+    sys.path.insert(0, str(Path(__file__).parents[1]))  # restore package imports even under -I
+    __package__ = "app"
     _step, _dxf, _pdf, _info, _result = map(Path, sys.argv[1:6])
     _result.write_text(json.dumps(draw(_step, _dxf, _pdf, json.loads(_info.read_text("utf-8")))), "utf-8")

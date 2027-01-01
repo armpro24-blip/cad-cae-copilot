@@ -151,12 +151,10 @@ def empty_receiver(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def receive_project(tmp_path, empty_receiver):
-    from pathlib import Path
-
+def receive_project(tmp_path, empty_receiver, solver_archive):
     call, project = empty_receiver
     source = tmp_path / "received.aieng"
-    fork = Path(__file__).resolve().parents[3] / "scripts/bench/agent_ab/transfer_fork/fork.aieng"
+    fork = solver_archive("fork.aieng")
     source.write_bytes(fork.read_bytes())
     return call, project, source
 

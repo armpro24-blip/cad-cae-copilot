@@ -45,6 +45,20 @@ def test_missing_mcp_config_warns_with_fix(tmp_path) -> None:
     assert report["overall"] == "warn"
 
 
+def test_non_utf8_config_does_not_block_diagnostics_or_other_clients(tmp_path) -> None:
+    (tmp_path / ".mcp.json").write_text("{}", encoding="utf-16")
+    report = run_doctor(root=tmp_path, backend_url=None, tool_count=0, http_get=_ok_health)
+    text = format_report(report)
+    assert "[WARN] mcp_config" in text and ".mcp.json" in text and "UTF-8" in text
+    assert "[FAIL] tools" in text
+
+    (tmp_path / ".cursor").mkdir()
+    (tmp_path / ".cursor" / "mcp.json").write_text('{"aieng-workbench": {}}', encoding="utf-8")
+    report = run_doctor(root=tmp_path, backend_url=None, tool_count=5, http_get=_ok_health)
+    assert report["overall"] == "ok"
+    assert ".cursor/mcp.json" in format_report(report)
+
+
 def test_unreachable_backend_fails_with_fix(tmp_path) -> None:
     (tmp_path / ".mcp.json").write_text("aieng-workbench", encoding="utf-8")
     report = run_doctor(root=tmp_path, backend_url="http://127.0.0.1:8000", tool_count=74, http_get=_boom)

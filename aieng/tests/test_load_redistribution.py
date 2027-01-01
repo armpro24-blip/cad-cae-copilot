@@ -1,16 +1,12 @@
-from pathlib import Path
-
 import pytest
 
 from aieng.simulation.load_envelope import review_load_envelope
 
-PACKAGE = (Path(__file__).resolve().parents[2] /
-           "scripts/bench/agent_ab/transfer_fork/ribbed.aieng")
 FINE = ["run_007", "run_008"]
 
 
-def review(force, ids):
-    return review_load_envelope(PACKAGE, component="Uz", limit_mm=.120,
+def review(ribbed, force, ids):
+    return review_load_envelope(ribbed, component="Uz", limit_mm=.120,
                                 run_ids=ids, redistribute_force_n=force)
 
 
@@ -19,8 +15,8 @@ def review(force, ids):
     (90, "pass", .117629, .114136),
     (100, "fail", .130699, .126817),
 ])
-def test_whole_load_on_either_tip(load, status, plus, minus):
-    result = review([0, 0, -load], FINE)
+def test_whole_load_on_either_tip(ribbed, load, status, plus, minus):
+    result = review(ribbed, [0, 0, -load], FINE)
     assert "min_share_fraction" not in result
     assert result["status"] == status
     expected = {"LOAD_001": plus, "LOAD_002": minus}
@@ -42,8 +38,8 @@ def test_whole_load_on_either_tip(load, status, plus, minus):
     assert governing["bernstein_upper_bound"] == pytest.approx(plus, abs=.0000005)
 
 
-def bounded(share, ids=FINE):
-    return review_load_envelope(PACKAGE, component="Uz", limit_mm=.120, run_ids=ids,
+def bounded(ribbed, share, ids=FINE):
+    return review_load_envelope(ribbed, component="Uz", limit_mm=.120, run_ids=ids,
                                 redistribute_force_n=[0, 0, -100], min_share_fraction=share)
 
 
@@ -52,8 +48,8 @@ def bounded(share, ids=FINE):
     (.05, "fail", .124772278, .121013921),
     (.1, "pass", .118845778, .115210492),
 ])
-def test_minimum_share(share, status, plus, minus):
-    result = bounded(share)
+def test_minimum_share(ribbed, share, status, plus, minus):
+    result = bounded(ribbed, share)
     assert result["status"] == status
     assert result["min_share_fraction"] == share
     assert f"each face at least {share}" in result["scope"]
@@ -69,8 +65,8 @@ def test_minimum_share(share, status, plus, minus):
             assert endpoint["governing"][metric] == pytest.approx(expected[loaded], abs=.0000005)
 
 
-def test_equal_split():
-    first, second = bounded(.5)["endpoints"]
+def test_equal_split(ribbed):
+    first, second = bounded(ribbed, .5)["endpoints"]
     assert first["loaded_nset"] != second["loaded_nset"]
     assert first["fractions_by_nset"] == second["fractions_by_nset"] == {
         "LOAD_001": .5, "LOAD_002": .5
@@ -78,22 +74,22 @@ def test_equal_split():
     assert first["coefficients"] == second["coefficients"]
 
 
-def test_minimum_share_with_missing_basis():
-    result = bounded(.1, ["run_007", "run_999"])
+def test_minimum_share_with_missing_basis(ribbed):
+    result = bounded(ribbed, .1, ["run_007", "run_999"])
     assert result["status"] == "insufficient_evidence"
     assert result["min_share_fraction"] == .1
     assert "each face at least 0.1" in result["scope"]
 
 
 @pytest.mark.parametrize("share", [None, False, "0.1", -.001, .501, float("nan"), float("inf")])
-def test_invalid_share(share):
+def test_invalid_share(ribbed, share):
     with pytest.raises(ValueError, match="min_share_fraction"):
-        bounded(share)
+        bounded(ribbed, share)
 
 
-def test_share_requires_redistribution():
+def test_share_requires_redistribution(ribbed):
     with pytest.raises(ValueError, match="redistribute_force_n"):
-        review_load_envelope(PACKAGE, component="Uz", limit_mm=.120, run_ids=FINE,
+        review_load_envelope(ribbed, component="Uz", limit_mm=.120, run_ids=FINE,
                              min_share_fraction=0)
 
 
@@ -102,8 +98,8 @@ def test_share_requires_redistribution():
     ([0, -90, 0], FINE),  # wrong axis
     ([0, 0, -90], ["run_007", "run_999"]),  # missing basis run
 ])
-def test_unsupported_basis(force, ids):
-    result = review(force, ids)
+def test_unsupported_basis(ribbed, force, ids):
+    result = review(ribbed, force, ids)
     assert result["status"] == "insufficient_evidence"
     assert result["reason"]
 
@@ -120,6 +116,6 @@ def test_unsupported_basis(force, ids):
     ([0, 0, "-90"], FINE),
     ([0, 0, float("inf")], FINE),
 ])
-def test_invalid_redistribution_request(force, ids):
+def test_invalid_redistribution_request(ribbed, force, ids):
     with pytest.raises(ValueError):
-        review(force, ids)
+        review(ribbed, force, ids)

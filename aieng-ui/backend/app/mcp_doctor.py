@@ -40,6 +40,7 @@ _STATUS_ICON = {"ok": "OK", "warn": "WARN", "fail": "FAIL", "skipped": "SKIP"}
 
 def _check_mcp_config(root: Path) -> dict[str, Any]:
     found: list[str] = []
+    non_utf8: list[str] = []
     for rel in MCP_CONFIG_CANDIDATES:
         path = root / rel
         if not path.is_file():
@@ -47,6 +48,8 @@ def _check_mcp_config(root: Path) -> dict[str, Any]:
         try:
             if SERVER_KEY in path.read_text(encoding="utf-8"):
                 found.append(rel)
+        except UnicodeDecodeError:
+            non_utf8.append(rel)
         except OSError:
             continue
     if found:
@@ -55,6 +58,13 @@ def _check_mcp_config(root: Path) -> dict[str, Any]:
             "status": "ok",
             "detail": f"'{SERVER_KEY}' referenced in {', '.join(found)}",
             "fix": None,
+        }
+    if non_utf8:
+        return {
+            "name": "mcp_config",
+            "status": "warn",
+            "detail": f"Could not read as UTF-8: {', '.join(non_utf8)}",
+            "fix": "If this is your client config, save it as UTF-8 and rerun --doctor.",
         }
     return {
         "name": "mcp_config",

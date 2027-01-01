@@ -810,13 +810,13 @@ def test_report_generate_returns_the_html_inline_when_asked(tmp_path: Path) -> N
     assert _digest(pkg_path) == before   # never written into the package
 
 
-def test_report_selected_loaded_faces(tmp_path: Path) -> None:
+def test_report_selected_loaded_faces(tmp_path: Path, solver_archive) -> None:
     from app.runtime import invoke_tool
 
     settings = _make_settings(tmp_path)
     create_app(settings)
     project_id, package = _make_project(settings)
-    package.write_bytes((_WORKSPACE_ROOT / "scripts/bench/agent_ab/transfer_fork/redistributed.aieng").read_bytes())
+    package.write_bytes(solver_archive("redistributed.aieng").read_bytes())
     before = _digest(package)
     output = invoke_tool("report.generate", {
         "project_id": project_id, "include_html": True,
@@ -845,13 +845,13 @@ def test_report_selected_loaded_faces(tmp_path: Path) -> None:
             assert str(face["sampled_max"]) in section and str(face["bernstein_upper_bound"]) in section
 
 
-def test_report_required_load_cases(tmp_path: Path) -> None:
+def test_report_required_load_cases(tmp_path: Path, solver_archive) -> None:
     from app.runtime import invoke_tool
 
     settings = _make_settings(tmp_path)
     create_app(settings)
     project_id, package = _make_project(settings)
-    package.write_bytes((_WORKSPACE_ROOT / "scripts/bench/agent_ab/transfer_fork/redistributed.aieng").read_bytes())
+    package.write_bytes(solver_archive("redistributed.aieng").read_bytes())
     case = {"face_014": [0, 0, -70], "face_015": [0, 0, -20]}
     reverse = {"face_014": [0, 0, 70], "face_015": [0, 0, 20]}
 
@@ -1054,12 +1054,12 @@ def test_the_report_states_what_a_reviewer_needs_to_judge_the_numbers(tmp_path: 
     assert str(pkg_path) not in " ".join(out["report"]["warnings"])
 
 
-def test_archived_static_readings_keep_missing_link_target_note(tmp_path: Path) -> None:
+def test_archived_static_readings_keep_missing_link_target_note(tmp_path: Path, solver_archive) -> None:
     from app.cae_load_cases import FORMAT_VERSION, acceptance_to_design_targets
 
     settings = _make_settings(tmp_path)
     project_id, package = _make_project(settings)
-    package.write_bytes((_WORKSPACE_ROOT / "scripts/bench/agent_ab/transfer_fork/fork.aieng").read_bytes())
+    package.write_bytes(solver_archive("fork.aieng").read_bytes())
     case = {
         "name": "load_case_001", "analysis_type": "static", "material": "Al", "fix": "-X",
         "load": {"at": "end face", "force_n": 90, "direction": "-Z"},

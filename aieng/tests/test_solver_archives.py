@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -65,3 +66,25 @@ def test_reject_linked_destination(tree):
     except OSError as exc:
         pytest.skip(str(exc))
     assert b"Unsafe link" in run(folder, "--from-dir", folder).stderr
+
+
+def test_lookup_requires_local_history(tree, monkeypatch):
+    paths, folder = tree
+    monkeypatch.setenv("GIT_DIR", str(folder / "absent"))
+    script = folder.parent / "scripts/restore_solver_archives.py"
+    lookup = runpy.run_path(str(script))["archive_lookup"](folder.parent)
+    with pytest.raises(ValueError, match="git fetch --unshallow.*--from-dir"):
+        lookup(paths[0].name)
+    assert not paths[0].exists()
+
+
+def test_lookup_rejects_corrupt_staged_archive(tree):
+    paths, folder = tree
+    path = paths[0]
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"x" * len(path.name))
+    script = folder.parent / "scripts/restore_solver_archives.py"
+    lookup = runpy.run_path(str(script))["archive_lookup"](folder.parent)
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        lookup(path.name)
+    assert path.read_bytes() == b"x" * len(path.name)

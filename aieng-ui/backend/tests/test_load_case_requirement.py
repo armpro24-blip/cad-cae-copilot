@@ -201,7 +201,7 @@ def test_acceptance_criteria_land_in_the_existing_design_targets(workbench) -> N
 
 
 @pytest.mark.parametrize("fixture", ["legacy", "legacy_swapped_step", "linked"])
-def test_fork_displacement_requires_matching_load_case(workbench, fixture) -> None:
+def test_fork_displacement_requires_matching_load_case(workbench, fixture, solver_archive) -> None:
     from hashlib import sha256
     from unittest.mock import patch
 
@@ -211,7 +211,7 @@ def test_fork_displacement_requires_matching_load_case(workbench, fixture) -> No
     from aieng.cae_result_summary import compare_design_targets_for_package
     from app.simulation_runner import _write_members_to_package
 
-    fork = _WORKSPACE_ROOT / "scripts/bench/agent_ab/transfer_fork/fork.aieng"
+    fork = solver_archive("fork.aieng")
     project_id = _tool("aieng.create_project", {"name": "fork"})["id"]
     project = {"project_id": project_id}
     received = _tool("aieng.convert", {**project, "source_path": str(fork)})

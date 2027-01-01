@@ -1,6 +1,7 @@
 """Verify solver archives and restore missing files offline, never replacing files."""
 
 import argparse
+from functools import cache
 import hashlib
 import json
 import os
@@ -64,12 +65,47 @@ def source(relative: str, folder: Path | None) -> bytes:
         if not regular(path):
             raise ValueError(f"Missing source: {path}")
         return path.read_bytes()
-    return subprocess.check_output(
-        ["git", "--no-lazy-fetch", "--no-replace-objects", "cat-file", "blob",
-         f"{COMMIT}:{relative}"],
-        cwd=ROOT,
-        env={**os.environ, "GIT_ALLOW_PROTOCOL": ""},
-    )
+    try:
+        return subprocess.check_output(
+            ["git", "--no-lazy-fetch", "--no-replace-objects", "cat-file", "blob",
+             f"{COMMIT}:{relative}"],
+            cwd=ROOT,
+            env={**os.environ, "GIT_ALLOW_PROTOCOL": ""},
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError(
+            f"Cannot read {relative} from local Git history ({COMMIT}). "
+            "For a shallow clone run 'git fetch --unshallow', or stage the release "
+            "assets with 'python scripts/restore_solver_archives.py --from-dir DIRECTORY' "
+            "(see scripts/bench/README.md)."
+        ) from exc
+
+
+def verify(item: dict, content: bytes) -> None:
+    """Reject wrong archive bytes regardless of source."""
+    if len(content) != item["size"] or hashlib.sha256(content).hexdigest() != item["sha256"]:
+        raise ValueError(f"Size or SHA-256 mismatch: {item['path']}")
+
+
+def archive_lookup(directory: Path):
+    """Resolve requested archives once per test session, outside the checkout if missing."""
+    entries = {Path(item["path"]).name: item for item in manifest()}
+
+    @cache
+    def resolve(name: str) -> Path:
+        item = entries[name]
+        path = ROOT / item["path"]
+        if regular(path):
+            verify(item, path.read_bytes())
+            return path
+        content = source(item["path"], None)
+        verify(item, content)
+        path = directory / name
+        with path.open("xb") as output:
+            output.write(content)
+        return path
+
+    return resolve
 
 
 def main() -> None:
@@ -91,14 +127,13 @@ def main() -> None:
             else:
                 content = source(relative, args.from_dir)
                 pending[path] = content
-            if len(content) != item["size"] or hashlib.sha256(content).hexdigest() != item["sha256"]:
-                raise ValueError(f"Size or SHA-256 mismatch: {relative}")
+            verify(item, content)
 
         for path, content in pending.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as output:
                 output.write(content)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))
     print(f"Verified {len(PATHS)} solver archives; restored {len(pending)}.")
 
