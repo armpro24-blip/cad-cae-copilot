@@ -4,15 +4,13 @@
 
 ### 把 STEP 文件交给 AI 助手，改零件、做仿真、出图交付。
 
-**自行车曲柄减重后，还能承受骑手的重量吗？**
+**只有三视图，能改孔距再出图吗？**
 
-<a href="https://armpro24-blip.github.io/cad-cae-copilot/">
-  <img src="docs/assets/images/crank.zh.webp" width="100%" alt="从 STEP 文件打开一根自行车曲柄，重 219 克。开槽后 170 克，人踩上去 1500 N 时应力达到 667 MPa，超过材料的屈服强度 276 MPa，会永久变形。要求“撑住，但要轻”后给出两种做法：用铣床把两面各铣低 2 mm，185 克，应力 218 MPa；用金属 3D 打印做成空心，166 克，应力 185 MPa，这种材料的屈服强度是 228 MPa。两种都撑住了。"/>
-</a>
+<img src="docs/assets/images/drawing-demo.zh.webp" width="100%" alt="从 DXF 三视图重建安装板，把两个孔各向外移 5 毫米，再生成新图纸。"/>
 
-<sub>松开踏板后，曲柄还能恢复原状吗？红色区域的应力超过了材料的屈服强度，说明那里可能留下永久变形。动画把变形放大了 6 倍。铣削件用 Al 6061-T6，打印件用 AlSi10Mg。[计算记录](scripts/bench/demo/README.md)只覆盖一次踩踏，不能据此判断疲劳寿命。对话为演示编写。</sub>
+<sub>把孔距从 40 改到 50 毫米。用新图纸重新建模，核对两个孔的位置。[支持的 DXF 图纸](docs/three-view.md)</sub>
 
-**[在浏览器里看演示（英文）](https://armpro24-blip.github.io/cad-cae-copilot/)** · [快速开始](#快速开始) · [可以怎么说](docs/prompt-guide.md) · [English](README.md)
+**[在浏览器里查看曲柄（英文）](https://armpro24-blip.github.io/cad-cae-copilot/)** · [快速开始](#快速开始) · [可以怎么说](docs/prompt-guide.md) · [English](README.md)
 
 </div>
 
@@ -62,21 +60,27 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 
 [工作台练习](docs/exercises.md#中文) · [仿真安装](INSTALL.md) · [完整文档](docs/README.md) · [参与贡献](CONTRIBUTING.md)
 
-## 工程演示 · 点击播放（每段 14 秒）
+## 更多工程演示
 
-| [从三视图重建零件](docs/assets/images/drawing-demo.zh.webp) | [拆件发给供应商](docs/assets/images/parts-demo.zh.webp) | [换软件，结果差多少？](docs/assets/images/transfer-demo.zh.webp) |
-| :---: | :---: | :---: |
-| [![从三视图重建零件](docs/assets/images/drawing-demo.png)](docs/assets/images/drawing-demo.zh.webp) | [![拆件发给供应商](docs/assets/images/parts-demo.png)](docs/assets/images/parts-demo.zh.webp) | [![换软件，结果差多少？](docs/assets/images/transfer-demo.png)](docs/assets/images/transfer-demo.zh.webp) |
-| 改孔距，再出图 | 10 件只发 4 份文件 | 对比钢杆伸长量 |
+**把夹具发给供应商，哪些零件只需发一次？**
 
-<details>
-<summary>案例条件与实测结果</summary>
+<img src="docs/assets/images/parts-demo.zh.webp" width="100%" alt="夹具拆成底板、盖板、套筒和销。10 件只需 4 份 STEP，另附数量和装配位置。"/>
 
-- [三视图](docs/three-view.md)：从工作台标注完整的 DXF 重建 100 × 50 × 12 mm 安装板。两个直径 10 mm 的通孔各外移 5 mm。用新图再重建，孔距为 50 mm。这里只核对安装板，不代表已验证整台电机。
-- [拆件](docs/software_handoff_research.md)：一块底板、一块盖板、四个套筒、四根销。重新打开全部四份 STEP，各自体积与原件一致。爆炸图用于说明装配关系。
-- [换软件复算](docs/software_handoff_research.md#convert-a-file)：把钢杆左端固定，向右拉 1,000 N。先用 CalculiX 计算，再转成 Nastran 文件交给 MYSTRAN 复算。右端同一点（节点 17）的轴向位移分别为 1.952827 和 1.962887 微米，相差 0.52%。这个差值只适用于本例：钢杆 40 × 10 × 10 mm，网格含 4 个六面体单元，右端 4 个节点各受 250 N。
+<sub>[拆件](docs/software_handoff_research.md)：一块底板、一块盖板、四个套筒、四根销。重新打开全部四份 STEP，各自体积与原件一致。爆炸图用于说明装配关系。</sub>
 
-</details>
+**自行车曲柄减重后，还能承受骑手的重量吗？**
+
+<a href="https://armpro24-blip.github.io/cad-cae-copilot/">
+  <img src="docs/assets/images/crank.zh.webp" width="100%" alt="从 STEP 文件打开一根自行车曲柄，重 219 克。开槽后 170 克，人踩上去 1500 N 时应力达到 667 MPa，超过材料的屈服强度 276 MPa，会永久变形。要求“撑住，但要轻”后给出两种做法：用铣床把两面各铣低 2 mm，185 克，应力 218 MPa；用金属 3D 打印做成空心，166 克，应力 185 MPa，这种材料的屈服强度是 228 MPa。两种都撑住了。"/>
+</a>
+
+<sub>松开踏板后，曲柄还能恢复原状吗？红色区域的应力超过了材料的屈服强度，说明那里可能留下永久变形。动画把变形放大了 6 倍。铣削件用 Al 6061-T6，打印件用 AlSi10Mg。[计算记录](scripts/bench/demo/README.md)只覆盖一次踩踏，不能据此判断疲劳寿命。对话为演示编写。</sub>
+
+**换个仿真软件，算出的钢杆伸长量差多少？**
+
+<img src="docs/assets/images/transfer-demo.zh.webp" width="100%" alt="将 CalculiX 算例转成 Nastran 文件，用 MYSTRAN 复算。右端同一点的位移相差 0.52%。"/>
+
+<sub>[换软件复算](docs/software_handoff_research.md#convert-a-file)：把钢杆左端固定，向右拉 1,000 N。先用 CalculiX 计算，再转成 Nastran 文件交给 MYSTRAN 复算。右端同一点（节点 17）的轴向位移分别为 1.952827 和 1.962887 微米，相差 0.52%。这个差值只适用于本例：钢杆 40 × 10 × 10 mm，网格含 4 个六面体单元，右端 4 个节点各受 250 N。</sub>
 
 ## 不是只看截图
 
