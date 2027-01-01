@@ -1732,7 +1732,8 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         across = views[0] if cut is not views[0] else views[1]
         across.first = (FIRST, FIRST + 5) if abs(across.up[cut.axis]) > 0.5 else (FIRST + 5, FIRST)
     columns, rows = PART_COLUMNS, [
-        (i, p["quantity"], p["name"], not _inch and p.get("saw") or " x ".join(_len(s) if _inch else f"{s:g}" for s in p["size_mm"]), p["material"],
+        (i, p["quantity"], p["name"], not _inch and p.get("saw") or ("Ø" if p.get("round_mm") else "") + " x ".join(
+            _len(s) if _inch else f"{s:g}" for s in p.get("round_mm") or p["size_mm"]), p["material"],
          "" if p["weight_kg"] is None else f"{p['weight_kg']:.3g}") for i, p in enumerate(parts, 1)]
     if holes:
         columns, rows = HOLE_COLUMNS, _hole_rows(holes)[::-1]
