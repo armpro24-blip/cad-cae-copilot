@@ -5,6 +5,8 @@ import sys
 
 import numpy as np
 import pytest
+
+pytest.importorskip("OCP")
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Trsf
 from OCP.IFSelect import IFSelect_RetDone
