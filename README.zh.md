@@ -26,6 +26,10 @@
 
 首次运行会下载依赖。此项检查无需注册服务或重启助手。若文件保密，请先确认助手的数据处理方式。
 
+<img src="docs/assets/images/motor.zh.webp" width="100%" alt="两版电机外形尺寸相同。新版的轴向右偏了 1 毫米，碰到两侧外壳。助手在报告里标出了两处干涉。"/>
+
+<sub>演示用的是 [Adafruit 3777 电机](https://github.com/adafruit/Adafruit_CAD_Parts/tree/0be074c1c4855bdb660f1d18809d5897756d6f3c/3777%20TT%20Motor)。我们特意把轴移了 1 毫米，模拟一次改版。 [模型许可](docs/assets/images/motor-LICENSE.txt)</sub>
+
 <details>
 <summary>手边没有 STEP？用公开滑板试改孔径</summary>
 

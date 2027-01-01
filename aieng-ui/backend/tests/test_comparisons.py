@@ -245,6 +245,8 @@ def test_local_step_handoff(step, tmp_path, capsys, monkeypatch):
     page = Path(answer["user_files"][0]).read_text(encoding="utf-8")
     assert "new &amp; revised" in page and "6.6" in page and "7 mm" in page
     assert "Fit not fully verified" in page and "Static interference" in page
+    assert "<b>Revision</b>new &amp; revised" in page and "<b>Units</b>mm" in page
+    assert answer["recommendation"] in page
     assert str(tmp_path) not in page
     with pytest.raises(SystemExit):
         main(["--approval-mode", "block", *args])

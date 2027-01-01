@@ -26,6 +26,10 @@ Put copies of the old and new STEP files in one folder as A.step and B.step. Ask
 
 First use downloads dependencies. This review needs no server registration or restart. Check your agent's data policy before using confidential files.
 
+<img src="docs/assets/images/motor.webp" width="100%" alt="Both motors have the same outside dimensions. The shaft moved 1 mm to the right and hits both sides of the case. The report marks both overlaps."/>
+
+<sub>We moved the shaft 1 mm in a copy of the [Adafruit 3777 motor](https://github.com/adafruit/Adafruit_CAD_Parts/tree/0be074c1c4855bdb660f1d18809d5897756d6f3c/3777%20TT%20Motor) for this demo. [Model license](docs/assets/images/motor-LICENSE.txt)</sub>
+
 <details>
 <summary>No STEP files? Try a hole edit on the sample plate</summary>
 
