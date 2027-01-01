@@ -278,15 +278,36 @@ def _bore_checks(holes, label):
     return [{"check": f"{label} {key} (mm)", "value": value} for key, value in values.items()]
 
 
+def _rectangular_patterns(sites):
+    """Report unambiguous groups of four complete cylindrical walls, not thread sizes."""
+    groups = {}
+    for axis, diameter, low, high, center in sites:
+        groups.setdefault((axis, diameter, low, high), set()).add(center)
+    for (axis, diameter, low, high), centers in sorted(groups.items()):
+        if len(centers) != 4:
+            continue
+        u, v = (sorted(set(coords)) for coords in zip(*centers))
+        if len(u) != 2 or len(v) != 2:
+            continue
+        normal = "XYZ"[axis]
+        a, b = "XYZ".replace(normal, "")
+        label = f"STEP four bore walls {normal}={low:g}..{high:g}, diameter {diameter:g} mm"
+        for direction, (start, end) in ((a, u), (b, v)):
+            yield {"check": f"{label} centre {direction} (mm)", "value": (start + end) / 2}
+            yield {"check": f"{label} pitch {direction} (mm)", "value": end - start}
+
+
 def _local_bores(solid: Path, record: dict) -> None:
-    """Only complete Z walls spanning the stock, not blind or interrupted bores."""
+    """Keep through-stock Z checks separate from patterns of possibly blind walls."""
     from .step_bore import _sites, solid_faces
     from .step_check import _integrated_volume
 
     shape = cad_import._read_brep(solid)
     record["part"]["volume_mm3"] = round(_integrated_volume(shape), 6)
     faces = solid_faces([shape])
-    holes = sorted((*xy, diameter) for axis, diameter, low, high, xy in _sites(faces)
+    sites = _sites(faces)
+    record["checks"].extend(_rectangular_patterns(sites))
+    holes = sorted((*xy, diameter) for axis, diameter, low, high, xy in sites
                    if axis == 2 and abs(high - low - record["part"]["size_mm"][2]) <= 1e-4)
     if 0 < len(holes) <= 32:
         record["checks"].extend(_bore_checks(holes, "STEP"))

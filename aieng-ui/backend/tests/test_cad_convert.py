@@ -420,6 +420,32 @@ def test_freecad_requires_checked_step(tmp_path, monkeypatch):
     assert not any("Reopened" in c["check"] for c in said["checks"])
 
 
+def test_rectangular_bore_walls_require_four_matching_corners():
+    sites = {(0, 4., -1., 6., (y, z)) for y in (-9, 15) for z in (4, 17)}
+    checks = list(cad_convert._rectangular_patterns(sites))
+    assert [row["value"] for row in checks] == [3, 24, 10.5, 13]
+    assert "X=-1..6" in checks[0]["check"] and "pitch Z" in checks[-1]["check"]
+    sites.remove((0, 4., -1., 6., (15, 17)))
+    for other in ((), ((0, 4., -1., 6., (14, 17)),), ((0, 4., 1., 6., (15, 17)),)):
+        assert not list(cad_convert._rectangular_patterns(sites.union(other)))
+
+
+def test_step_blind_pattern_is_not_a_through_bore(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREECAD_CMD", str(tmp_path / "missing"))
+    source = tmp_path / "fixture.step"
+    plate = b3d.Box(50, 30, 12)
+    for x in (-12, 12):
+        for y in (-7, 7):
+            plate -= b3d.Pos(x, y, 5) * b3d.Cylinder(2, 6)
+    b3d.export_step(plate, source)
+    result = convert_file({"source_path": str(source), "target": "freecad"})
+    checks = {c["check"]: c["value"] for c in result["checks"]}
+    assert result["target"] == "step"
+    assert checks["STEP four bore walls Z=2..6, diameter 4 mm pitch X (mm)"] == 24
+    assert checks["STEP four bore walls Z=2..6, diameter 4 mm pitch Y (mm)"] == 14
+    assert not any(key.startswith("STEP bore ") for key in checks)
+
+
 def test_offline_through_bores_are_measured_on_step_only(tmp_path, monkeypatch):
     monkeypatch.setenv("FREECAD_CMD", str(tmp_path / "missing"))
     source = tmp_path / "angled.step"
