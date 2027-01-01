@@ -8,13 +8,53 @@ Install the CAD/CAE Copilot MCP server by following
 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
-The install is finished when the doctor in step 4 reports the analysis stack and
-the solver as OK and the server is registered with the user's agent client. No
+For STEP review, start with [First STEP job](#first-step-job). No permanent registration is required when the agent can start a temporary MCP session.
+
+For a full simulation install, the doctor in step 4 must report the analysis stack and
+the solver as OK. Register the server with the user's agent client. No
 API key is needed: the workbench runs on the user's machine and the agent brings
 its own model.
 
 Ask the user before anything that needs administrator rights (`sudo`, a system
 package manager). None of the steps below edit a shell profile.
+
+## First STEP job
+
+For a STEP-only request, use this route instead of the full simulation setup.
+If the client already lists `aieng_compare_files`, `cad_validate_targets` and
+`report_generate`, start the job directly. Otherwise check uv as in steps 1–2.
+Ask before installing software. No solver or model API key is needed for this job.
+
+Run the CAD check once:
+
+```bash
+uvx --python 3.12 --from "aieng-workbench-mcp[cad] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --cad-tool-surface --doctor
+```
+
+Require tools and the CAD stack to pass. A skipped solver and a missing client
+registration are expected here. For a temporary stdio session, repeat the same
+command with `--data-dir <new-absolute-directory>` in place of `--doctor`.
+Use the client's built-in MCP support or the Python MCP SDK (`ClientSession` and
+`stdio_client`) if available. Keep the default approval checks. If your client
+requires registration, use
+step 5 with the CAD command above, keep `--cad-tool-surface`, omit `--doctor`
+and restart once. Resume the original request instead of the beam exercise.
+Do not register a permanent server just for a temporary trial.
+
+For two STEP revisions:
+
+1. Call `aieng_compare_files` with absolute `old_path`, `new_path` and a fresh
+   HTML `output_path`. This checks geometry, not fit.
+2. For interference checks, import the revisions in separate scratch projects.
+   Identify the affected bodies from each model. Compare their nominal overlaps
+   with the other bodies using `cad_validate_targets`. Keep unresolved pairs
+   visible. An unchanged bounding box does not establish clearance.
+3. Save the fit evidence with `report_generate` in HTML. Use the same ordered
+   targets and matching acceptance ID for the reviewed revision. Return the
+   report paths, disposition and limits. Never overwrite the inputs.
+
+If no files are supplied and the user wants a sample, use the sample plate in
+the [quick start](README.md#quick-start). Stop here for CAD-only requests.
 
 ## 1. Check what is already there
 

@@ -52,6 +52,8 @@ CAD_MCP_TOOLS = _CAD_CORE | {
     "cad.undo",
     "cad.export_step",
     "cad.generate_drawing",
+    "aieng.compare_files",
+    "report.generate",
     "aieng.export_handoff",
 }
 
