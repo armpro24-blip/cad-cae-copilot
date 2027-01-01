@@ -2989,6 +2989,7 @@ def normalize_cae_bindings(package_path: Path) -> dict[str, Any]:
             item.get("pressure_mpa"),
             tuple(direction) if isinstance(direction, list) else None,
             item.get("torque_n_m"),
+            item.get("mass_kg"),
             item.get("total_force_n") if total is None else None,
             str(item.get("point_mm")),
         )

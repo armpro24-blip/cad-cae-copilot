@@ -1411,7 +1411,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             written, write_error = None, f"{type(exc).__name__}: {exc}"
         pdf_path = pdf_error = None
         if inp.get("format") == "pdf" and written:
-            from ..html_pdf import PdfUnavailable, html_to_pdf
+            from ..html_pdf import PdfUnavailable, html_to_pdf, pages
 
             try:
                 report_file.with_suffix(".pdf").write_bytes(html_to_pdf(html_text))
@@ -1434,7 +1434,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "project_id": project_id,
             "format": "pdf" if pdf_path else "html",
             "report_path": written,
-            **({"pdf_path": pdf_path} if pdf_path else {}),
+            **({"pdf_path": pdf_path, "pdf_pages": pages(Path(pdf_path).read_bytes())} if pdf_path else {}),
             **placed,
             "report_relpath": f"reports/{report_file.name}" if written else None,
             "html_bytes": len(html_text.encode("utf-8")),

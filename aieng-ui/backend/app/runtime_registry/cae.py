@@ -985,6 +985,7 @@ def _validate_mesh_reuse(package: Path, run_id: str) -> dict[str, Any] | None:
     import zipfile
 
     from aieng.simulation import GEOMETRY_STEP_MEMBERS
+    from aieng.simulation.deck_generator import without_added_masses
     from aieng.simulation.parse_once import parse_once
     from ..simulation_runner import (CANONICAL_MESH_INP_PATH, MESH_METADATA_PATH, _filter_mesh_to_solid,
                                      jacobian_solvable)
@@ -1013,7 +1014,7 @@ def _validate_mesh_reuse(package: Path, run_id: str) -> dict[str, Any] | None:
     nodes, blocks = parse_once(_filter_mesh_to_solid, mesh.decode())
     if (not nodes or not blocks or meta["element_type"] != expected
             or any(t != expected or not rows for t, rows in blocks)
-            or (nodes, blocks) != _filter_mesh_to_solid(deck.decode())):
+            or (nodes, blocks) != _filter_mesh_to_solid(without_added_masses(deck.decode()))):
         raise ValueError(f"Deck nodes, {expected} type or solid connectivity do not match the checked mesh.")
     return {
         "element_type": expected, "element_order": order, "target_size_mm": meta["target_size_mm"],
@@ -1819,6 +1820,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         try:
             supports = _intent.parse_supports(fix_intent) if fix_intent not in (None, "", []) else []
             _intent.check_thermal(normalize_analysis_type(solver_settings), supports, load_kinds, inp.get("reference_temperature_c"))
+            _intent.check_masses(normalize_analysis_type(solver_settings), load_kinds)
         except _intent.SetupSpecError as exc:
             return exc.refusal()
         for support in supports:
@@ -2089,6 +2091,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "torque": {"torque_n_m": load["size"]},
                 "pressure": {"pressure_mpa": load["size"]},
                 "heat": {"power_w": load["size"]},
+                "mass": {"mass_kg": load["size"]},
                 "convection": {"film_w_m2k": load["size"], "ambient_c": load.get("ambient_c")},
             }.get(load["kind"], {"total_force_n": load["size"]})}
             if load["point"]:

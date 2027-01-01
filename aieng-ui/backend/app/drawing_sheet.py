@@ -162,7 +162,7 @@ class Size:
         """The text of the dimension entity; <> is the length it measures."""
         if self.steps > 1:
             return f"{self.steps}x {_len(self.long / self.steps)} (= <>)"
-        return self.text if self.tolerance else "<>"
+        return self.text if self.tolerance or self.count > 1 else "<>"
 
 
 def _in_rows(places: set[float], room: int) -> tuple[set[float], list[Size]]:
@@ -206,6 +206,7 @@ class View:
     tags: dict[tuple[str, Size], int] = field(default_factory=dict)  # numbers of the x and y dimensions
     to_middles: str = ""  # the axis along which the sizes go to the middle of the parts
     first: tuple = (FIRST, FIRST)  # paper mm to the first dimension line below and to the left
+    axes: list[tuple] = field(default_factory=list)  # both ends of the axis of a turned part
 
     @property
     def right(self):
@@ -293,7 +294,9 @@ def _slots(rounds: list[Round]) -> list[tuple[Round, Round]]:
         def faces(other: Round) -> bool:
             way = [b - a for a, b in zip(one.centre, other.centre)]
             return (other.axis == one.axis and sum(abs(d) > TOL for d in way) == 1
-                    and all(abs(a - b) < TOL for a, b in ((one.r, other.r), (one.lo, other.lo), (one.hi, other.hi)))
+                    and abs(one.r - other.r) < TOL and min(one.hi, other.hi) > max(one.lo, other.lo)
+                    # The floor is level; on a round shaft the mouth of each end may reach another step.
+                    and (abs(one.lo - other.lo) < TOL or abs(one.hi - other.hi) < TOL)
                     and all(_dot(way, [0.0 if i == one.axis else (m - c) * sign for i, (m, c) in enumerate(zip(r.mark, r.centre))]) < 0
                             for r, sign in ((one, 1), (other, -1))))
 
@@ -385,7 +388,7 @@ def _outside_threads(threads: list[dict], rounds: list[Round]) -> dict[float, st
 def _fit_applies(fit: dict, diameter: float, concave: bool) -> bool:
     """ISO 286 writes hole classes in capitals (H7) and shaft classes in small letters (k5)."""
     letter = fit["tolerance"][:1]
-    return abs(fit["diameter_mm"] - diameter) < 0.01 and (not letter.isalpha() or letter.isupper() == concave)
+    return bool(letter) and abs(fit["diameter_mm"] - diameter) < 0.01 and (not letter.isalpha() or letter.isupper() == concave)
 
 
 def _diameter(diameter: float, concave: bool, fits: list[dict]) -> str:
@@ -809,7 +812,7 @@ def _bolt_circle(points: list[tuple], centres: set[tuple], view: View, square_to
 
 def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: list[dict] = (),
                 outlines: list[tuple] = (), corner: str | None = None, seen_rims: set[tuple] | None = None,
-                sheet: dict | None = None, rows: int = MAX_ROWS) -> list[str]:
+                sheet: dict | None = None) -> list[str]:
     """Put every dimension in one view; return what carries no dimension.
 
     ``outlines`` are the boxes of an assembly's parts: then only where each part starts and ends is given,
@@ -865,6 +868,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
             raise ValueError(f"No diameter on this drawing takes {fit['tolerance']} at {_num(fit['diameter_mm'])} mm. "
                              f"Shaft diameters here: {listed['Shaft']}. Hole diameters here: {listed['Hole']}. "
                              "Hole classes are written in capitals (H7), shaft classes in small letters (k5).")
+    fits = [fit for fit in fits if fit["tolerance"]]
     levels, slanted = _levels(shape, rounds, box, bool(outlines))
     size = [b - a for a, b in zip(*box)]
     # A round part's own axis is its datum; giving its distance from the edge repeats the radius.
@@ -873,6 +877,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         if not r.concave and r.turn >= 2 * math.pi * 0.99
         and all(abs(2 * r.r - size[i]) < TOL for i in range(3) if i != r.axis)
     }
+    rows = 12 if not outlines and any(size[axis] >= 2 * max(s for i, s in enumerate(size) if i != axis) for axis, _ in round_centres) else MAX_ROWS
     flats = [] if outlines else _flats_on_shaft(shape, rounds, box, round_centres)
     toleranced = [_length(fit, [
         {0.0, round(size[i], 3), *levels[i], *(o for axis, s in flats if axis == i for o in (s.lo, s.hi)), *(round(r.centre[i] - box[0][i], 3) for r in rounds if r.axis != i and r.turn > math.pi * 0.99)}
@@ -941,6 +946,20 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
             specs[r.axis, f"R{_len(r.r)}"].append((r, ""))
 
     centres: dict[int, set] = defaultdict(set)
+    turned = {(r.axis, r.centre): [q for q in rounds if (q.axis, q.centre) == (r.axis, r.centre) and not q.concave and not q.is_cone]
+              for r in rounds if (r.axis, r.centre) in round_centres and not outlines}
+    for (axis, centre), stack in turned.items():
+        ends = [tuple(box[side][axis] if i == axis else c for i, c in enumerate(centre)) for side in (0, 1)]
+        for view in views:
+            if view.axis != axis:
+                view.axes.append(tuple(ends))
+        # As on any turning drawing the diameters stand on the long view; the widest stays on the end view.
+        widest = max((r.r for r in stack), default=0.0)
+        seats = {key: group for key, group in specs.items() if key[0] == axis and all(r in stack and r.r < widest - TOL for r, _ in group)}
+        if len(seats) > 1:
+            for key, group in seats.items():
+                breaks[axis, centre, key[1]] += [(_seen_at(shape, r, side if axis == front.axis else front), r.r) for r, _ in group]
+                del specs[key]
     for (axis, text), group in specs.items():
         view = by_axis[axis]
         points = sorted({r.centre for r, _ in group})
@@ -969,6 +988,13 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         count = f"{len(marks)}x " if len(marks) > 1 else ""
         view.callouts.append(Callout(count + text, [mark], 0.0, mark))
 
+    def _home(s: Size, axis: int) -> View:
+        """The view that shows both holes round, else the one that gives the lengths."""
+        at = [{r.axis for r in rounds if r.axis != axis and r.turn > math.pi * 0.99 and abs(r.centre[axis] - box[0][axis] - end) < 0.006}
+              for end in (s.lo, s.hi)]
+        both = at[0] & at[1]
+        return by_axis[min(both)] if both else front if axis != front.axis else side
+
     def offsets(view: View, horizontal: bool, flat: bool) -> list[Size]:
         direction = view.right if horizontal else view.up
         axis = max(range(3), key=lambda i: abs(direction[i]))
@@ -982,7 +1008,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         ranked = sorted(spots) + sorted(steps, key=lambda o: -steps[o])
         room = rows - len(wanted)
         kept = list(dict.fromkeys(ranked))
-        own = [(s, pairs) for i, s, pairs in toleranced if i == axis and flat]
+        own = [(s, pairs) for i, s, pairs in toleranced if i == axis and _home(s, axis) is view]
         evenly: list[Size] = []
         if len(kept) > room and not own:
             single, evenly = _in_rows(set(kept), room)
@@ -1038,6 +1064,18 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     return missing
 
 
+def _seen_at(shape, r: Round, view: View) -> float:
+    """Where along a step of a shaft its outline is really there, and no keyway."""
+    out = view.up if abs(view.right[r.axis]) > 0.5 else view.right
+    from build123d import Vector
+
+    def gap(part: float) -> float:
+        along = r.lo + part * (r.hi - r.lo)
+        return shape.distance_to(Vector(*(along if i == r.axis else r.centre[i] + r.r * out[i] for i in range(3))))
+
+    return r.lo + next((p for p in (0.5, 0.9, 0.1, 0.97, 0.03) if gap(p) < TOL), 0.5) * (r.hi - r.lo)
+
+
 def _rim(view: str, at: tuple[float, float], radius: float) -> tuple:
     return view, *(round(x * 10) for x in (*at, radius))
 
@@ -1087,7 +1125,7 @@ def _length(fit: dict, places: list[set[float]], facing: set[tuple[int, float, b
         return axis, Size(lo, hi, fit["tolerance"], len(found)), [(a, b) for _, a, b in found]
     if not found:
         raise ValueError(f"No diameter and no distance between flat steps or hole centres{f' along {named}' if named else ''} "
-                         f"is {_num(long)} mm, so {fit['tolerance']} has no place.")
+                         f"is {_num(long)} mm, so {fit['tolerance'] or 'it'} has no place.")
     where = "; ".join(f"{'XYZ'[i]} {_num(a)} to {_num(b)}" for i, a, b in found[:6])
     raise ValueError(f"{_num(long)} mm stands more than once: {where} (mm from the low end). "
                      f"{'Add axis to that entry of fits. ' if len({i for i, *_ in found}) > 1 else ''}Or write the tolerance in notes, naming the place.")
@@ -1280,7 +1318,7 @@ def _other_side(shape, views: list[View], projected: list, box, reach: float) ->
     if best is None:
         return None
     _, other, edges, rims = best
-    _fill_views(shape, [other if v.name == other.name else replace(v, callouts=[], holes=[]) for v in views], box,
+    _fill_views(shape, [other if v.name == other.name else replace(v, callouts=[], holes=[], axes=[]) for v in views], box,
                 outlines=[(*box[0], *box[1])], seen_rims=rims)
     return other, edges
 
@@ -1624,6 +1662,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         box = _extent(shape)
         swap = {"X": "Z", "Z": "X"}
         info = {**info, "fits": [{**fit, "axis": swap.get(fit["axis"], fit["axis"])} if fit.get("axis") else fit for fit in info.get("fits") or []]}
+    info = {**info, "fits": [{"tolerance": "", **fit} for fit in info.get("fits") or []]}
     centre = tuple((a + b) / 2 for a, b in zip(*box))
     parts = info.get("parts") or []
     if parts and info.get("hole_table"):
@@ -1657,7 +1696,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             bent, plate = None, bent[0]["sheet"]
     missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [], outlines, info.get("hole_table"),
                           set().union(*(_circles(v.name, visible) for v, (visible, _) in zip(views, projected))) if machine else None,
-                          bent and bent[0], 12 if lying else MAX_ROWS)
+                          bent and bent[0])
     welds, no_length = _weld_callouts(shape, parts, info["welds"], views) if info.get("welds") else ([], [])
     weld_total = {kind: round(sum(w["total_mm"] for w in welds if w["kind"] == kind), 1) for kind in ("fillet", "butt") if any(
         w["kind"] == kind for w in welds)}
@@ -1932,6 +1971,10 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
                 quarter.add_line(at, a)
                 quarter.add_arc(at, r, start, start + 90)
                 quarter.add_line(b, at)
+        for ends in view.axes:
+            a, b = (view.place(view.flat(tuple(centre[i] if i == view.axis else c for i, c in enumerate(p)))) for p in ends)
+            run = tuple((q - p) / math.dist(a, b) * 3 * k for p, q in zip(a, b))
+            msp.add_line((a[0] - run[0], a[1] - run[1]), (b[0] + run[0], b[1] + run[1]), dxfattribs={"layer": "CENTRE"})
         spots = []
         for callout in view.callouts:
             points = [view.place(view.flat(tuple(

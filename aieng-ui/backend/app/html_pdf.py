@@ -34,7 +34,7 @@ def find_browser() -> str | None:
         (p for p in map(os.path.expandvars, _PATHS) if Path(p).is_file()), None)
 
 
-def _pages(pdf: bytes) -> int:
+def pages(pdf: bytes) -> int:
     return len(re.findall(rb"/Type\s*/Page\b", pdf))
 
 
@@ -43,9 +43,9 @@ def html_to_pdf(html: str) -> bytes:
 
     A text that could be one page may be printed smaller than a long one, down to about 8 pt."""
     pdf = _printed(html)
-    for zoom in {2: (.88, .8), 3: (.88,), 4: (.88,)}.get(_pages(pdf), ()):
+    for zoom in {2: (.88, .8), 3: (.88,), 4: (.88,)}.get(pages(pdf), ()):
         smaller = _printed(html.replace("</head>", f"<style>@media print {{ body {{ zoom: {zoom} }} }}</style></head>", 1))
-        if 0 < _pages(smaller) < _pages(pdf):
+        if 0 < pages(smaller) < pages(pdf):
             return smaller
     return pdf
 

@@ -117,7 +117,7 @@ _LOAD_PROPERTIES = {
     "force_n": {
         "type": "number",
         "description": (
-            "Nonzero total N across faces, never per node. For uniform total force use force_n, not N divided by CAD area."
+            "Nonzero total N across faces, never per node or per area."
         ),
     },
     "direction": {
@@ -126,23 +126,24 @@ _LOAD_PROPERTIES = {
         ),
     },
     "type": {
-        "type": "string", "enum": ["force", "pressure", "gravity", "torque", "remote_force", "point_force", "bearing", "heat", "convection"],
+        "type": "string", "enum": ["force", "pressure", "gravity", "torque", "remote_force", "point_force", "bearing", "mass", "heat", "convection"],
         "description": (
-            "Only for bearing (pin force_n in a bore), point_force (at point_mm on the face) or gravity; else inferred."
+            "For bearing (pin in a bore), point_force (at point_mm on the face), gravity; else inferred."
         ),
     },
-    "torque_n_m": {"type": "number", "description": "Total torque in N·m on the face(s)."},
-    "pressure_mpa": {"type": "number", "description": "Normal pressure in MPa; positive pushes inward. Resultant depends on meshed area."},
+    "torque_n_m": {"type": "number", "description": "Total N·m on the face(s)."},
+    "mass_kg": {"type": "number", "description": "Equipment carried by the faces, centre at point_mm. Don't model it as a part."},
+    "pressure_mpa": {"type": "number", "description": "MPa, positive pushes inward. Resultant depends on meshed area."},
     "point_mm": {
         "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
-        "description": "Remote force adds moment; point_force acts there. Model coordinates fixed through edits.",
+        "description": "Where force or mass acts, model coordinates, fixed through edits.",
     },
     "power_w": {"type": "number", "description": "Thermal: total heat in W into the face(s)."},
     "film_w_m2k": {"type": "number", "description": "Thermal: convection, W/(m²·K), with ambient_c. Without at: every other free face."},
     "ambient_c": {"type": "number"},
     "acceleration_g": {
         "type": "number",
-        "description": "Multiples of 9.80665 m/s² (default 1), opposite machine acceleration.",
+        "description": "Default 1. Opposite to machine acceleration.",
     },
 }
 
@@ -1129,15 +1130,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "output_path": {"type": "string", "description": "The user's full path, .pdf. The DXF goes beside it."},
             "fits": {
                 "type": "array",
-                "description": "Tolerance of a diameter, width or length (as diameter_mm).",
+                "description": "Tolerance of a diameter, width, length or hole distance (as diameter_mm).",
                 "items": {
                     "type": "object",
-                    "required": ["diameter_mm", "tolerance"],
+                    "required": ["diameter_mm"],
                     "properties": {
                         "diameter_mm": {"type": "number"},
                         "tolerance": {"type": "string",
                                       "pattern": "^([A-Za-z]{1,2}[0-9]{1,2}|[±+-][0-9.±+/ -]{1,19})$",
-                                      "description": "Shaft k5, hole H7, ±0.02, +0.14/0"},
+                                      "description": "k5, H7, ±0.02, +0.14/0. None: a length only."},
                         "axis": {"type": "string", "enum": ["X", "Y", "Z"], "description": "Of a length."},
                     },
                     "additionalProperties": False,
@@ -2408,7 +2409,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": ["static", "modal", "frequency", "buckling", "buckle", "thermal", "heat_transfer", "thermal_structural", "thermal_stress"],
                 "description": (
-                    "Static default. Buckling needs a load. Modal needs density, fix, no load. thermal: fix as "
+                    "Static default. Buckling needs a load. Modal: density, fix, at most mass_kg. thermal: fix as "
                     "{at,temperature_c} and/or load {at,power_w}, {film_w_m2k,ambient_c}. thermal_structural: those plus a support."
                 ),
             },

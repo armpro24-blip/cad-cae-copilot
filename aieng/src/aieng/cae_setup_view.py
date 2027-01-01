@@ -280,7 +280,7 @@ def synthesize_setup_from_parsed(zf: zipfile.ZipFile) -> dict[str, Any] | None:
             loads.append({
                 **{k: load[k] for k in (
                     "type", "direction", "acceleration_mm_s2", "torque_n_m",
-                    "total_force_n", "point_mm", "load_group", "power_w", "film_w_m2k", "ambient_c") if k in load},
+                    "total_force_n", "mass_kg", "point_mm", "load_group", "power_w", "film_w_m2k", "ambient_c") if k in load},
                 "target_feature": feature_id, "value_n": 0.0,
             })
             continue

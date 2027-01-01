@@ -103,6 +103,21 @@ def test_solids_of_an_assembly_are_followed(step):
     assert _said(answer) == [("solid_moved", [90], 1), ("solid_added", [5, 5, 5], 1)]
 
 
+def test_the_part_that_moved_is_named_and_not_the_ones_that_stayed(step):
+    """The moved part has most of the surfaces. The file was aligned on it, and the others were reported as moved."""
+    def build(z):
+        block = b3d.Pos(0, 0, -40) * b3d.Box(150, 100, 20)
+        return b3d.Compound(children=[block, b3d.Pos(0, 0, z) * _plate()])
+
+    answer = step_diff.compare(step("pair", lambda: build(0)), step("pair_moved", lambda: build(-12.5)))
+    assert answer["placed"] is None and _said(answer) == [("solid_moved", [12.5], 1)]
+    assert answer["changes"][0]["by"] == [0, 0, -12.5]
+    # When everything moved, that is said with the distance, so nobody takes it for the move of one part.
+    far = step("pair_far", lambda: b3d.Pos(0, 0, 30) * build(0))
+    said = file_compare.tell_agent(Path(far).parent / "kept", {"old_path": step("pair", None), "new_path": far})
+    assert said["same_shape"] and "lies 0, 0, 30 mm" in said["placed_first"]["meaning"]
+
+
 def test_inches_read_as_millimetres_and_unrelated_parts_are_noticed(step):
     assert step_diff.compare(step("old", _plate), step("inch", lambda: b3d.scale(_plate(), 25.4)))["scale"] == pytest.approx(25.4)
     assert step_diff.compare(step("old", _plate), step("ball", lambda: b3d.Sphere(20)))["kept"] < 0.05

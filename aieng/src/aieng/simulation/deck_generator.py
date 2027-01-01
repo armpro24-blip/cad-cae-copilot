@@ -934,6 +934,15 @@ def _resultant_entry(load: dict[str, Any]) -> dict[str, Any]:
     sharing ``group`` are the faces of ONE load, so each states the whole of it.
     """
     kind = load["type"]
+    if kind == "mass":
+        try:
+            size, point = float(load["mass_kg"]), [float(c) for c in load["point_mm"]]
+        except (KeyError, TypeError, ValueError):
+            size, point = math.nan, []
+        if not (math.isfinite(size) and size > 0 and len(point) == 3 and all(map(math.isfinite, point))):
+            raise MissingSetupError(f"mass load '{load.get('id', 'unknown')}' needs a positive mass_kg and point_mm as three numbers.")
+        return {"id": load.get("id", "unknown"), "target": load.get("target"), "kind": kind, "value": size / 1000,
+                "point": point, "group": load.get("load_group") or load.get("id", "unknown")}
     field, scale = {
         "gravity": ("acceleration_mm_s2", 1.0),
         "torque": ("torque_n_m", 1000.0),
@@ -965,6 +974,50 @@ def _resultant_entry(load: dict[str, Any]) -> dict[str, Any]:
     if kind in ("remote_force", "point_force"):
         entry["point"] = vector_of("point_mm")
     return entry
+
+
+_MASS_SECTION = ("** --- Added masses ---", "** --- End of added masses ---")
+
+
+def without_added_masses(deck: str) -> str:
+    """The deck with the nodes and elements of the part only."""
+    before, start, rest = deck.partition(_MASS_SECTION[0])
+    return before + rest.partition(_MASS_SECTION[1])[2] if start else deck
+
+
+def _masses(
+    loads: list[dict[str, Any]], analysis_type: str, surfaces: _LoadSurfaces,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """``loads`` without the added masses, and the model cards that stand for them.
+
+    In a modal analysis a mass vibrates with the part. Otherwise it acts through its weight, which is a remote force.
+    """
+    masses = [ld for ld in loads if ld.get("kind") == "mass"]
+    rest = [ld for ld in loads if ld.get("kind") != "mass"]
+    if not masses:
+        return loads, []
+    if analysis_type != "modal":
+        gravity = [ld for ld in rest if ld.get("kind") == "gravity"]
+        if not gravity:
+            raise MissingSetupError("An added mass acts through its weight here. Add a gravity load, or use analysis_type modal.")
+        pull = [sum(ld["vector"][i] for ld in gravity) for i in range(3)]
+        return rest + [{**m, "kind": "remote_force", "vector": [m["value"] * c for c in pull]} for m in masses], []
+    from aieng.simulation.surface_loads import added_mass_cards
+
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for mass in masses:
+        groups.setdefault(mass["group"], []).append(mass)
+    node, element = max(surfaces.nodes, default=0) + 1, surfaces.last_element + 1
+    cards = [_MASS_SECTION[0]]
+    for number, members in enumerate(groups.values(), start=1):
+        facets = list(dict.fromkeys(f for m in members for f in surfaces.facets(str(m["target"]))))
+        try:
+            cards += added_mass_cards(facets, surfaces.nodes, members[0]["value"], members[0]["point"],
+                                      f"ADDED_MASS_{number}", node, element)
+        except ValueError as exc:
+            raise DeckGenerationError(f"mass load '{members[0]['group']}': {exc}") from exc
+        node, element = node + 4, element + 1
+    return rest, [*cards, _MASS_SECTION[1], ""]
 
 
 def _refuse_unsupported_loads(loads: list[dict[str, Any]]) -> None:
@@ -1063,6 +1116,20 @@ def _count_nset_nodes(source_deck_text: str) -> dict[str, int]:
     return counts
 
 
+def _last_element(deck: str) -> int:
+    """The highest element number of a deck, whatever the element type."""
+    last, reading, goes_on = 0, False, False
+    for line in deck.splitlines():
+        if line.startswith("*"):
+            if not line.startswith("**"):
+                reading, goes_on = _keyword_head(line) == "*ELEMENT", False
+        elif reading and line.strip():
+            if not goes_on:
+                last = max(last, int(line.split(",")[0]))
+            goes_on = line.rstrip().endswith(",")
+    return last
+
+
 class _LoadSurfaces:
     """How a load on a node set reaches the nodes: by the faces that set covers.
 
@@ -1088,6 +1155,7 @@ class _LoadSurfaces:
         solids = {_element_type(line) for line in source_deck_text.splitlines() if _keyword_head(line) == "*ELEMENT"}
         others = {kind for kind in solids if kind.startswith("C3D")} - {"C3D4", "C3D10"}
         self.elements: list[Any] = [] if others else elements
+        self.last_element = _last_element(source_deck_text)
         self._facets: dict[str, list[Any]] = {}
 
     def facets(self, target: str) -> list[Any]:
@@ -1469,6 +1537,9 @@ def _assemble_deck(
             lines.append("")
     else:
         lines.append("** WARNING: No material definitions available.")
+
+    loads, mass_cards = _masses(loads, analysis_type, surfaces)
+    lines += mass_cards
 
     # ---- Boundary conditions ----
     if cycle_step:

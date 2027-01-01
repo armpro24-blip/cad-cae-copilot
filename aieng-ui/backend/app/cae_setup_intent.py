@@ -923,6 +923,7 @@ _LOAD_KIND_WORDS = {
     "point_force": "point_force", "point_load": "point_force", "concentrated_force": "point_force",
     "集中力": "point_force", "点力": "point_force",
     "bearing": "bearing", "bearing_load": "bearing", "轴承载荷": "bearing", "轴承力": "bearing",
+    "mass": "mass", "added_mass": "mass", "point_mass": "mass", "质量": "mass", "附加质量": "mass",
     "heat": "heat", "heat_source": "heat", "热源": "heat", "发热": "heat",
     "convection": "convection", "film": "convection", "cooling": "convection", "对流": "convection", "散热": "convection",
 }
@@ -930,7 +931,7 @@ _LOAD_KIND_WORDS = {
 _LOAD_SIZE_KEYS = {
     "force": "force_n", "remote_force": "force_n", "point_force": "force_n", "bearing": "force_n",
     "torque": "torque_n_m", "pressure": "pressure_mpa", "gravity": "acceleration_g",
-    "heat": "power_w", "convection": "film_w_m2k",
+    "heat": "power_w", "convection": "film_w_m2k", "mass": "mass_kg",
 }
 _LOAD_UNITS = {"power_w": "W", "film_w_m2k": "W/(m²·K)", "force_n": "N", "torque_n_m": "N·m", "pressure_mpa": "MPa", "acceleration_g": "g"}
 _SUPPORT_WORDS = {
@@ -971,7 +972,7 @@ def load_kind(spec: dict[str, Any], label: str = "load") -> str:
         return _word(spec["type"], _LOAD_KIND_WORDS, f"{label}.type")
     return next(
         (k for key, k in (("torque_n_m", "torque"), ("pressure_mpa", "pressure"), ("acceleration_g", "gravity"),
-                          ("power_w", "heat"), ("film_w_m2k", "convection"), ("point_mm", "remote_force"))
+                          ("mass_kg", "mass"), ("power_w", "heat"), ("film_w_m2k", "convection"), ("point_mm", "remote_force"))
          if key in spec), "force")
 
 
@@ -988,6 +989,25 @@ def _parse_heat(spec: dict[str, Any], kind: str, label: str) -> dict[str, Any]:
             **({"ambient_c": float(values[1])} if kind == "convection" else {})}
 
 
+def _parse_mass(spec: dict[str, Any], label: str) -> dict[str, Any]:
+    size, point = spec.get("mass_kg"), spec.get("point_mm")
+    numbers = [size, *point] if isinstance(point, (list, tuple)) and len(point) == 3 else []
+    if (spec.keys() - {"type", "at", "mass_kg", "point_mm"} or not numbers or size is None or not all(
+            type(v) in (int, float) and math.isfinite(v) for v in numbers) or size <= 0):
+        raise SetupSpecError(
+            "bad_load", f"{label} is a mass: give {{at, mass_kg, point_mm}}, the face(s) that carry the equipment, its mass and "
+            "its centre of gravity as [x, y, z] in the model's coordinates (mm).")
+    return {"kind": "mass", "at": spec.get("at"), "size": float(size), "direction": None, "point": [float(c) for c in point]}
+
+
+def check_masses(analysis: str, loads: list[str]) -> None:
+    """A mass vibrates in a modal analysis and weighs under gravity. Elsewhere it would do nothing. ``loads`` are kinds."""
+    if "mass" in loads and analysis != "modal" and "gravity" not in loads:
+        raise SetupSpecError(
+            "mass_without_gravity", "A mass acts through its weight. Add {\"type\": \"gravity\"} to load, or use "
+            "analysis_type modal for natural frequencies.")
+
+
 def parse_load(spec: dict[str, Any], label: str = "load") -> dict[str, Any]:
     """One authored load as ``{kind, at, size, direction, point}``.
 
@@ -996,7 +1016,9 @@ def parse_load(spec: dict[str, Any], label: str = "load") -> dict[str, Any]:
     """
     if (kind := load_kind(spec, label)) in ("heat", "convection"):
         return _parse_heat(spec, kind, label)
-    known = {"type", "at", "direction", "point_mm", *_LOAD_SIZE_KEYS.values()} - {"power_w", "film_w_m2k"}
+    if kind == "mass":
+        return _parse_mass(spec, label)
+    known = {"type", "at", "direction", "point_mm", *_LOAD_SIZE_KEYS.values()} - {"power_w", "film_w_m2k", "mass_kg"}
     if unknown := sorted(str(key) for key in spec.keys() - known):
         raise SetupSpecError(
             "bad_load", f"{label} has no key {', '.join(unknown)}. Its keys are at, direction, type, force_n (N), "
@@ -1199,6 +1221,8 @@ def describe_load(load: dict[str, Any]) -> str | None:
             return f"torque {load['torque_n_m']:g} N·m about {along} (right-hand rule)"
         if kind == "heat":
             return f"heat {load['power_w']:g} W into the part"
+        if kind == "mass":
+            return f"mass {load['mass_kg']:g} kg with its centre at ({', '.join(f'{float(c):g}' for c in load['point_mm'])}) mm"
         if kind == "convection":
             return (f"convection {load['film_w_m2k']:g} W/(m²·K) to {load['ambient_c']:g} °C"
                     + (" on the whole part, except faces with their own heat entry" if load.get("target") == "EALL" else ""))
