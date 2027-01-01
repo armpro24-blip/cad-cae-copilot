@@ -248,10 +248,13 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             found = {(name, int(number))} & (file.nodes if kind == "nset" else file.elements).keys()
             if found:
                 return found
+        details = f" Not read: {'; '.join(file.unread)}." if file.unread else ""
         if has_assembly and label.count(".") >= 2:
-            details = f" Not read: {'; '.join(file.unread)}." if file.unread else ""
             raise AnalysisImportError(
                 f"Assembly-qualified references such as {label} are not supported." + details)
+        if label.isdigit() or (has_assembly and name and number.isdigit()):
+            entity = "node" if kind == "nset" else "element"
+            raise AnalysisImportError(f"Cannot resolve {entity} ID {label}." + details)
         raise AnalysisImportError(f"The file uses the set {label} but does not define it.")
 
     instance: tuple[str, str, list] | None = None
