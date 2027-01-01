@@ -1560,7 +1560,8 @@ _STYLE = """    :root { color-scheme: light; font-family: Inter, ui-sans-serif, 
     main { max-width: 1040px; margin: 0 auto; padding: 32px 24px 48px; }
     header { margin-bottom: 14px; }
     h1 { margin: 0 0 8px; font-size: 30px; line-height: 1.1; }
-    h2 { margin: 0 0 12px; font-size: 18px; color: #172033; break-after: avoid; }
+    h2 { margin: 0 0 12px; font-size: 18px; color: #172033; }
+    h2, h3, h4 { break-after: avoid; }
     p { line-height: 1.5; }
     .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
     .chip { border: 1px solid #ccd5e1; border-radius: 999px; background: #fff; padding: 5px 10px; font-size: 12px; color: #334155; }

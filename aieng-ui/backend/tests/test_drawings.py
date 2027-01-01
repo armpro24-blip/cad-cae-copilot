@@ -355,6 +355,15 @@ def test_no_geometry_is_refused(workbench) -> None:
     assert workbench.get(f"/api/projects/{project_id}/drawing.exe").status_code == 404
 
 
+def test_a_few_lines_do_not_get_a_page_of_their_own(workbench, tmp_path) -> None:
+    """A one-page calculation ended with its conclusion alone on page two."""
+    if not html_pdf.find_browser():
+        pytest.skip("needs a browser")
+    page = "<html><head><style>@page {{ size: A4; margin: 13mm; }} p {{ margin: 0; height: 24px; }}</style></head><body>{}</body></html>"
+    pages = [html_pdf._pages(html_pdf.html_to_pdf(page.format("<p>line</p>" * n))) for n in (20, 44, 60)]
+    assert pages == [1, 1, 2]
+
+
 def test_report_pdf(workbench, monkeypatch, tmp_path) -> None:
     project_id = _project("from build123d import *\nresult = Box(10, 20, 30)")
     if html_pdf.find_browser():
@@ -1022,6 +1031,29 @@ result.label = "plate"
         assert set(line) <= set(texts)
     assert "B2" not in texts and {"B1", "B12"} <= set(texts)
     assert not [t for t in texts if t.startswith("[")]
+
+
+FORK = """
+from build123d import *
+fork = Cylinder(18, 80, align=(Align.CENTER, Align.CENTER, Align.MIN)) - Pos(0, 0, 65) * Box(20, 72, 30)
+fork -= Pos(0, 0, 65) * Rot(0, 90, 0) * Cylinder(6, 72)
+result = fork
+"""
+
+
+def test_the_pin_hole_of_a_round_fork_takes_its_fit(workbench) -> None:
+    """Its ends lie on the round of the bar; the sheet called it irregular and refused H7."""
+    drawing = _sheet_of(_project(FORK),
+                        fits=[{"diameter_mm": 12, "tolerance": "H7"}])
+    assert "Ø12 H7 THRU BOTH WALLS" in drawing["callouts"] and drawing["not_dimensioned"] == []
+
+
+def test_a_thread_that_breaks_out_of_the_part_is_named(workbench) -> None:
+    """M4 from the side into a ring: impossible at 3 mm thickness, sound at 8 mm."""
+    ring = "from build123d import *\nresult = Cylinder(16, {}) - Cylinder(10, 9) - Pos(13, 0, 0) * Rot(0, 90, 0) * Cylinder(1.65, 8)"
+    asked = {"threads": [{"hole_diameter_mm": 3.3, "thread": "M4"}]}
+    thin, thick = (_sheet_of(_project(ring.format(t)), **asked)["warnings"] for t in (3, 8))
+    assert len(thin) == 1 and thin[0].startswith("M4 breaks out of the part") and thick == []
 
 
 def test_a_sheet_full_of_text_with_a_tiny_part_is_refused(workbench) -> None:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -33,7 +34,21 @@ def find_browser() -> str | None:
         (p for p in map(os.path.expandvars, _PATHS) if Path(p).is_file()), None)
 
 
+def _pages(pdf: bytes) -> int:
+    return len(re.findall(rb"/Type\s*/Page\b", pdf))
+
+
 def html_to_pdf(html: str) -> bytes:
+    """The page as PDF. A few lines left over for a last page go onto the page before it, in slightly smaller print."""
+    pdf = _printed(html)
+    if 2 <= _pages(pdf) <= 4:
+        smaller = _printed(html.replace("</head>", "<style>@media print { body { zoom: .88 } }</style></head>", 1))
+        if 0 < _pages(smaller) < _pages(pdf):
+            return smaller
+    return pdf
+
+
+def _printed(html: str) -> bytes:
     browser = find_browser()
     if browser is None:
         raise PdfUnavailable(
