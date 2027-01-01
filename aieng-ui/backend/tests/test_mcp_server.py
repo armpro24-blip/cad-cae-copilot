@@ -1074,8 +1074,9 @@ def test_imported_step_edit_discovery_and_readback(tmp_path, monkeypatch) -> Non
     assert source.read_bytes() == original
 
 
-def test_high_frequency_tools_carry_curated_schema(mcp_server_with_experimental) -> None:
-    tools = _tool_dict(mcp_server_with_experimental)
+def test_high_frequency_tools_carry_curated_schema(monkeypatch) -> None:
+    monkeypatch.setenv("AIENG_FREECAD_DOCUMENT", "unavailable.FCStd")
+    tools = _tool_dict(_build_mcp_server(experimental_tools=True))
     for name in TOOL_SCHEMAS.keys():
         external_name = _mcp_name(name)
         assert external_name in tools, f"curated-schema tool {name} not in MCP registry"
@@ -1094,6 +1095,7 @@ def test_high_frequency_tools_carry_curated_schema(mcp_server_with_experimental)
             "aieng.compare_files",
             "aieng.find_projects_by_part",
             "cad.tolerance_stackup",
+            "cad.document_dimension",
             "list_materials",
             "get_material_details",
             "compare_materials",

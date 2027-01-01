@@ -1,0 +1,80 @@
+"""Local native-session contract; real GUI requires explicit opt-in."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import shutil
+from types import SimpleNamespace
+
+import pytest
+
+from app import mcp_server
+from app.freecad_desktop import Desktop, _digest
+from app.cad_import import _read_freecad
+
+
+def test_discovery(monkeypatch):
+    def names():
+        server = mcp_server._build_mcp_server()
+        return {tool.name for tool in asyncio.run(server.list_tools())}
+
+    monkeypatch.delenv("AIENG_FREECAD_DOCUMENT", raising=False)
+    default = names()
+    monkeypatch.setenv("AIENG_FREECAD_DOCUMENT", "unavailable.FCStd")
+    assert names() - default == {"cad_document_dimension"}
+    assert "cad_document_dimension" not in default
+
+
+def test_session(tmp_path):
+    source = tmp_path / "plate.FCStd"
+    source.write_bytes(b"plate")
+    session = Desktop(str(source))
+    edit = dict(session=session.key, object="Stock", property="Pitch", mm=50)
+    assert session(edit)["status"] == "error"
+    session.process = SimpleNamespace(poll=lambda: None)
+    session.folder = tmp_path
+    session.copy = Path(shutil.copyfile(source, tmp_path / "input.FCStd"))
+    session.revision = _digest(source)
+    (tmp_path / "ready.json").write_text(json.dumps(dict(
+        status="ready", dimensions=[dict(object="Stock", property="Pitch", mm=40)])))
+    assert session({})["status"] == "ready"
+    for patch in (dict(session="other"), dict(property="Code"), dict(path="other"),
+                  dict(mm=True), dict(mm=float("nan")), dict(mm=-1)):
+        assert session({**edit, **patch})["status"] == "error"
+    source.write_bytes(b"changed")
+    assert "changed" in session(edit)["message"]
+    assert not (tmp_path / "edit.json").exists()
+    (tmp_path / "edit.json").write_text("{}")
+    assert session(edit)["status"] == "error"
+    (tmp_path / "done.json").write_text('{"status":"completed"}')
+    (tmp_path / "revision.FCStd").write_bytes(b"revision")
+    assert session({})["original_unchanged"] is False
+    assert session(edit)["status"] == "error"
+
+
+@pytest.mark.skipif(not (os.getenv("TEST_FREECAD_GUI") and os.getenv("TEST_FREECAD_PLATE40")),
+                    reason="requires isolated desktop FreeCAD and plate40 fixture")
+def test_native_pitch(tmp_path, monkeypatch):
+    exe = Path(os.environ["TEST_FREECAD_GUI"]).resolve(strict=True)
+    monkeypatch.setenv("FREECAD_CMD", str(exe.with_name("FreeCADCmd" + exe.suffix)))
+    source = tmp_path / "plate.FCStd"
+    shutil.copyfile(os.environ["TEST_FREECAD_PLATE40"], source)
+    session = Desktop(str(source))
+    try:
+        ready = session({})
+        assert ready["status"] == "ready" and ready["gui"] is True, ready
+        pitch = {"object": "Stock", "property": "Pitch", "mm": 40}
+        assert pitch in ready["dimensions"]
+        edit = {**pitch, "session": ready["session"], "mm": 44}
+        result = session(edit)
+        assert result["status"] == "completed" and result["mm"] == 44, result
+        assert result["original_unchanged"] and Path(result["path"]).is_file()
+        bodies = list(_read_freecad(Path(result["path"]), [], strict=True))
+        assert [name for name, _ in bodies] == ["Final"]
+        assert session.process.wait(timeout=45) == 0
+        assert session({}) == result
+        assert session(edit)["status"] == "error"
+    finally:
+        if session.process and session.process.poll() is None:
+            (session.folder / "stop.json").touch()

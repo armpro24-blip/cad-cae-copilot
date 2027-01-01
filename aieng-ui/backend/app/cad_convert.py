@@ -245,6 +245,12 @@ def _freecad(command: Path, folder: Path, script: str) -> None:
     """Only fixed local code and scratch data, never a user document or macro."""
     path = folder / "rebuild.py"
     path.write_text(script, encoding="utf-8")
+    args, options = _freecad_launch(command, folder, path)
+    subprocess.run(args, **options, capture_output=True, timeout=_SECONDS, check=True)
+
+
+def _freecad_launch(command: Path, folder: Path, path: Path):
+    """Use a private profile and fixed script for either FreeCAD executable."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "FREECAD"))}
     for key in ("FREECAD_USER_HOME", "FREECAD_USER_DATA", "FREECAD_USER_TEMP", "HOME", "USERPROFILE",
                 "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "TEMP", "TMP", "TMPDIR"):
@@ -257,10 +263,9 @@ def _freecad(command: Path, folder: Path, script: str) -> None:
         for module in modules.iterdir():
             if module.name != "Part" and module.is_dir():
                 disabled.extend(["--disable-addon", module.name])
-    subprocess.run([str(command), "--safe-mode", *disabled, "-u", str(folder / "user.cfg"),
-                    "-s", str(folder / "system.cfg"), str(path)],
-                   cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=_SECONDS,
-                   creationflags=flags, check=True)
+    args = [str(command), "--safe-mode", *disabled, "-u", str(folder / "user.cfg"),
+            "-s", str(folder / "system.cfg"), str(path)]
+    return args, dict(cwd=folder, env=env, stdin=subprocess.DEVNULL, creationflags=flags)
 
 
 def _bore_checks(holes, label):
