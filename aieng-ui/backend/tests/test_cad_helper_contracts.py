@@ -635,6 +635,16 @@ def test_execute_response_surfaces_helper_adjustments(tmp_path: Path, monkeypatc
     assert out["status"] == "ok", out
     assert [(a["helper"], a["applied"]) for a in out["helper_adjustments"]] == [("organic_blend", None)]
 
+    # Engraved letters asked for at 8 mm came out 5.8 mm high, and nothing said so.
+    lettered = execute_build123d_code(settings, _project(settings, "letters"), {"thumbnail": False, "code": (
+        "from build123d import *\nresult = Box(60, 20, 5) - Pos(0, 0, 2) * extrude(Text('H-1', font_size=8), 1)\n")})
+    note, = lettered["helper_adjustments"]
+    assert note["helper"] == "Text" and 5 < note["applied"] < 7
+    size = float(note["reason"].rsplit("font_size=", 1)[1].rstrip("."))
+    from build123d import Text
+
+    assert Text("H", font_size=size).bounding_box().size.Y == pytest.approx(8, abs=0.1)
+
     clean = execute_build123d_code(settings, _project(settings, "plain"), {
         "code": "from build123d import *\nresult = tube(12, 8, 40, label='t')\n", "thumbnail": False})
     assert "helper_adjustments" not in clean

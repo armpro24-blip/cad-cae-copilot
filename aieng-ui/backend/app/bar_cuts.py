@@ -89,6 +89,9 @@ def _bar(faces: list[dict], edges: dict[str, list[list[float]]]) -> dict[str, An
             return None
         outer = widest = max(bores)
         wall = round((outer - min(bores)) / 2, 2)
+        ring = math.pi / 4 * (outer ** 2 - (min(bores) ** 2 if wall else 0))
+        if abs(section - ring) > 0.01 * ring:
+            return None  # a flange: one of its bolt holes is not the bore of a tube
         kind, size = ("tube", f"Ø{outer:g} x {wall:g}") if wall else ("solid", f"Ø{outer:g}")
         centres = [_dot(_middle(f["bounding_box"]), axis) for f, _ in ends]
         length = abs(centres[1] - centres[0]) + sum(outer / 2 * math.tan(math.radians(a)) for a in angles)

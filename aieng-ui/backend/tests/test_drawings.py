@@ -631,3 +631,57 @@ def test_one_part_of_an_assembly_is_exported_alone(workbench, tmp_path) -> None:
     assert wanted.read_bytes().isascii() and alone.label == "Trägerplatte_板"
     missing = runtime.invoke_tool("cad.export_step", {"project_id": project_id, "part": "lid", "output_path": str(tmp_path / "lid.step")})
     assert missing["code"] == "unknown_part" and "Trägerplatte 板" in missing["message"] and not (tmp_path / "lid.step").exists()
+
+
+def test_assembly_instructions_show_each_step(workbench, tmp_path) -> None:
+    """A worker was to get a manual with a picture per step, and the agent had no way to make one."""
+    project_id = _project("""
+from build123d import *
+base = Box(100, 60, 10) - GridLocations(70, 30, 2, 2) * Cylinder(4.5, 10)
+base.label = "base"
+cover = Pos(0, 0, 10) * (Box(100, 60, 10) - GridLocations(70, 30, 2, 2) * Cylinder(4.5, 10))
+cover.label = "cover"
+parts = [base, cover]
+for i, at in enumerate(GridLocations(70, 30, 2, 2), 1):
+    bolt = at * (Cylinder(4, 30) + Pos(0, 0, 19) * Cylinder(6.5, 8))
+    bolt.label = f"bolt_{i}"
+    nut = at * Pos(0, 0, -9) * (Cylinder(6.5, 6) - Cylinder(4, 6))
+    nut.label = f"nut_{i}"
+    parts += [bolt, nut]
+result = Compound(children=parts)
+""", "Box")
+    wanted = tmp_path / "manual.pdf"
+    steps = [{"parts": ["base"], "text": "Lay the base on the bench."}, {"parts": ["cover"], "text": "把盖板放上去。"},
+             {"parts": ["bolt"], "text": "Put in the bolts."}, {"parts": ["nut_1", "nut_2"], "text": "Tighten to 25 N·m."}]
+    made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "assembly_steps": steps, "output_path": str(wanted)})
+    assert made["status"] == "completed" and made["user_files"] == [str(wanted)], made
+    assert wanted.read_bytes().startswith(b"%PDF")
+    shown = made["instructions"]["steps"]
+    assert [(s["from"], s["parts"]) for s in shown[1:]] == [(["+Z"], ["1x cover"]), (["+Z"], ["4x bolt"]), (["-Z"], ["1x nut_1", "1x nut_2"])]
+    warnings = " ".join(made["instructions"]["warnings"])
+    assert "no step" in warnings and "nut" in warnings and "no free" not in warnings
+
+    # The bolts are in the way of the cover once their heads are on.
+    wrong = [steps[0], {"parts": ["bolt", "nut"], "text": "Bolts first."}, {"parts": ["cover"], "text": "Then the cover."}]
+    made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "assembly_steps": wrong})
+    assert ["Step 3: cover" in w for w in made["instructions"]["warnings"]] == [True], made["instructions"]
+    for bad, says in (([{"parts": ["lid"], "text": ""}], "base"), ([steps[0], steps[0]], "already fitted")):
+        made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "assembly_steps": bad})
+        assert made["code"] == "drawing_failed" and says in made["message"]
+
+
+def test_crossing_passages_of_a_valve_block_are_sized(workbench) -> None:
+    """The ports of a hydraulic block had no size on its drawing, and their thread was refused."""
+    project_id = _project("""
+from build123d import *
+block = Box(100, 60, 40)
+for x in (-25, 25):
+    block -= Pos(x, -23, 0) * Rotation(90, 0, 0) * Cylinder(5.9, 14) + Pos(x, -10, 0) * Rotation(90, 0, 0) * Cylinder(4, 40)
+    block -= Pos(x, 10, 13) * Cylinder(5.9, 14) + Pos(x, 10, 10) * Cylinder(4, 20)
+result = block
+""", "Valve block")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "inspection": True, "general_tolerance": "ISO 2768-m",
+                                                        "threads": [{"hole_diameter_mm": 11.8, "thread": "G1/4"}]})["drawing"]
+    assert sorted(drawn["callouts"]) == ["2x G1/4, DRILL Ø11.8 x 14 DEEP, Ø8 x 20 DEEP INTO CROSS HOLE",
+                                         "2x G1/4, DRILL Ø11.8 x 14 DEEP, Ø8 x 40 DEEP INTO CROSS HOLE"]
+    assert not drawn["not_dimensioned"] and "without_limits" not in drawn["inspection"]

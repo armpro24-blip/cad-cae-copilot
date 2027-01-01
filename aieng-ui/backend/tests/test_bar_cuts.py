@@ -41,6 +41,7 @@ parts = [
     bar("front", framed, 0), bar("back", framed, 200, 90), bar("brace", slanted, 1200, 37), bar("twisted", twisted, 1800),
     bar("pipe", pipe, 2000), bar("angle", angle, 2200), bar("notched", notched, 2400), bar("drilled", drilled, 2600),
     bar("flat", Box(300, 40, 5), 2800), bar("plate", Box(120, 80, 10), 3000),
+    bar("flange", Cylinder(50, 12) - Cylinder(20, 12) - PolarLocations(37.5, 4) * Cylinder(4.5, 12), 3200),
 ]
 result = Compound(children=parts)
 """
@@ -76,6 +77,7 @@ EXPECTED = {
     "flat": (1, "40 x 5", "300.0", "0° / 0°", ""),
     # No saw cut makes these.
     "notched": (1, "", "", "", ""),
+    "flange": (1, "", "", "", ""),  # was a tube with a 45.5 mm wall, measured to a bolt hole
     "plate": (1, "", "", "", ""),
 }
 
