@@ -85,12 +85,12 @@ def _thumbnail_data_uri(pkg: Path) -> str | None:
     return f"data:image/png;base64,{b64}"
 
 
-def _stress_figure(pkg: Path) -> dict[str, Any] | None:
-    """The source run's von Mises picture, or None when the package has no solved stress."""
+def _stress_figure(pkg: Path, temperature_unit: str | None = None) -> dict[str, Any] | None:
+    """The source run's von Mises picture, or that of its temperatures; None when the run has no such field."""
     try:
-        from .result_figure import render_von_mises_figure
+        from .result_figure import render_temperature_figure, render_von_mises_figure
 
-        figure = render_von_mises_figure(pkg)
+        figure = render_temperature_figure(pkg, temperature_unit) if temperature_unit else render_von_mises_figure(pkg)
     except Exception:  # noqa: BLE001 - a picture must never break the report
         return None
     if not figure:
@@ -113,14 +113,15 @@ def _setup_figure_uri(pkg: Path) -> str | None:
     return f"data:image/png;base64,{figure['png_base64']}" if figure else None
 
 
-def _stress_figure_html(figure: dict[str, Any] | None) -> str:
+def _stress_figure_html(figure: dict[str, Any] | None, temperature_unit: str | None = None) -> str:
     if not figure:
-        return "<p>No solved stress field in this package.</p>"
+        return "" if temperature_unit else "<p>No solved stress field in this package.</p>"
+    name, unit = ("temperature", temperature_unit) if temperature_unit else ("stress", "MPa")
     where = "The white dot marks the highest value." if figure["peak_visible"] else "The highest value is not visible in this view."
     return (
         f"<figure><img src=\"{html.escape(figure['data_uri'])}\" "
-        f"alt=\"Von Mises stress contour, {html.escape(str(figure['run_id']))}\" />"
-        f"<figcaption>Calculated stress in MPa. {where}</figcaption></figure>"
+        f"alt=\"{'Temperature' if temperature_unit else 'Von Mises stress'} contour, {html.escape(str(figure['run_id']))}\" />"
+        f"<figcaption>Calculated {name} in {html.escape(unit)}. {where}</figcaption></figure>"
     )
 
 
@@ -559,7 +560,7 @@ def _status_counts(sections: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _inline_markdown(text: str) -> str:
-    escaped = html.escape(text)
+    escaped = html.escape(html.unescape(text))  # agents often send &gt; for >
     escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
     return escaped
@@ -1439,6 +1440,7 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
     generated_at = html.escape(str(report.get("generated_at") or ""))
     checks = _simulation_checks(credibility, analysis)
     figure = report.get("stress_figure")
+    heat = _stress_figure_html(report.get("temperature_figure"), report.get("temperature_unit") or "the applied unit")
     solved = not hold and analysis.get("claim_tier") == "executed_solver_result"
     comparison = payload.get("run_comparison") or {}
     # A list of one part says nothing that the first page does not.
@@ -1504,7 +1506,7 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
     <h1>Engineering Report</h1>
     <p>{project_name}, {generated_at[:10]}</p>
   </header>
-  {report_summary.summary_html({**payload, "analysis": analysis}, checks, _stress_figure_html(figure) if figure else "")}
+  {report_summary.summary_html({**payload, "analysis": analysis}, checks, (_stress_figure_html(figure) if figure else "") + heat)}
   {_calculation_html(payload["calculation"]) if payload.get("calculation") else ""}
   {_load_envelope_html(payload["load_envelope"]) if "load_envelope" in payload else ""}
   {_cad_review_html(cad_review) if cad_review is not None else ""}{_target_checks_html(credibility, analysis, with_cad=cad_review is not None) if checks["items"] or hold else ""}
@@ -1608,6 +1610,8 @@ def generate_engineering_report(
     result_evidence = credibility.get("result_evidence") if isinstance(credibility, dict) else {}
     thumbnail_uri = _thumbnail_data_uri(package_path)
     stress_figure = _stress_figure(package_path)
+    temperature_unit = report_summary.temperature_unit(package_path)
+    temperature_figure = _stress_figure(package_path, temperature_unit)
     run_comparison = _run_comparison(package_path)
     analysis = _analysis_facts(package_path)
     warnings = list(bom_warnings)
@@ -1637,7 +1641,9 @@ def generate_engineering_report(
             "thumbnail_embedded": bool(thumbnail_uri),
             "thumbnail_data_uri": thumbnail_uri,
             "stress_figure": stress_figure,
-            "setup_figure_uri": _setup_figure_uri(package_path) if stress_figure else None,
+            "temperature_figure": temperature_figure,
+            "temperature_unit": temperature_unit,
+            "setup_figure_uri": _setup_figure_uri(package_path) if stress_figure or temperature_figure else None,
             "bom_markdown": bom_markdown,
             "warnings": warnings,
         },

@@ -375,11 +375,11 @@ def test_report_pdf(workbench, monkeypatch, tmp_path) -> None:
 def test_a_hand_calculation_stands_in_the_report(workbench) -> None:
     project_id = _project("from build123d import *\nresult = Box(10, 20, 30)")
     sent = runtime.invoke_tool("report.generate", {"project_id": project_id, "include_html": True, "calculation":
-        "# Fillet weld\n```\nA = 2 * 4 * 60 = 480 mm2\ntau = 9000 / 480 = 18.8 MPa < 208\n```\n| a | 4 mm |\n|---|---|\n| <b>x | y |"})
+        "# Fillet weld\n```\nA = 2 * 4 * 60 = 480 mm2\ntau = 9000 / 480 = 18.8 MPa < 208\n```\n| a | 4 mm |\n|---|---|\n| <b>x | y |\n\n208 &gt; 18.8"})
     page = sent["html"]
     assert "No simulation was run. The result is in the hand calculation below." in page
     assert "A = 2 * 4 * 60 = 480 mm2<br>tau = 9000 / 480 = 18.8 MPa &lt; 208" in page
-    assert "did not check it" in page and "&lt;b&gt;x" in page and "```" not in page
+    assert "did not check it" in page and "&lt;b&gt;x" in page and "208 &gt; 18.8" in page and "```" not in page
     assert runtime.invoke_tool("report.generate", {"project_id": project_id, "calculation": 5})["ok"] is False
 
 
@@ -525,3 +525,109 @@ result = shaft
     assert {"SLOT 12 N9 x 45", "%%c40 k6"} <= set(texts) and not [t for t in texts if "R6" in t]
     # Keyway floor from the far side of the shaft, and the centre of the keyway's first end.
     assert {35, 43.5, 120} <= set(sizes) and 76.5 not in sizes
+
+
+def _cells(path: Path) -> list[list]:
+    """The sheet as Excel shows it before anything is measured: a formula as its text."""
+    import zipfile
+    from xml.etree import ElementTree
+
+    name = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with zipfile.ZipFile(path) as zf:
+        for member in zf.namelist():
+            ElementTree.fromstring(zf.read(member))
+        sheet = ElementTree.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+    rows = []
+    for row in sheet.iter(f"{name}row"):
+        cells = []
+        for cell in row:
+            if (formula := cell.find(f"{name}f")) is not None:
+                cells.append("=" + formula.text)
+            elif (value := cell.find(f"{name}v")) is not None:
+                cells.append(float(value.text))
+            else:
+                cells.append("".join(cell.itertext()))
+        rows.append(cells)
+    return rows
+
+
+PLATE = """
+from build123d import *
+plate = Pos(60, 40, 6) * Box(120, 80, 12)
+plate -= Pos(40, 40, 6) * Cylinder(15, 12)
+for x in (80, 100):
+    plate -= Pos(x, 20, 6) * Cylinder(3.4, 12)
+plate -= Pos(90, 60, 9) * Cylinder(5, 6)
+plate = chamfer(plate.edges().filter_by(GeomType.CIRCLE).sort_by(SortBy.RADIUS)[-2:], 1)
+plate.label = "plate"
+result = plate
+"""
+
+
+def test_an_inspection_sheet_has_the_numbers_of_the_drawing_and_their_limits(workbench, tmp_path) -> None:
+    """A first article needs a numbered drawing and a sheet to fill in, and neither could be made."""
+    project_id = _project(PLATE, "Plate")
+    wanted = tmp_path / "plate.pdf"
+    asked = {"project_id": project_id, "inspection": True, "general_tolerance": "ISO 2768-mK", "output_path": str(wanted),
+             "threads": [{"hole_diameter_mm": 6.8, "thread": "M8"}], "fits": [{"diameter_mm": 30, "tolerance": "H7"}]}
+    made = runtime.invoke_tool("cad.generate_drawing", asked)
+    assert str(tmp_path / "plate-inspection.xlsx") in made["user_files"], made
+    rows = _cells(tmp_path / "plate-inspection.xlsx")
+    head = next(i for i, row in enumerate(rows) if row and row[0] == "No.")
+    sizes = [row for row in rows[head + 1:] if len(row) == len(rows[head])]
+    assert len(sizes) == made["drawing"]["inspection"]["rows"] and "without_limits" not in made["drawing"]["inspection"]
+
+    # Every number on the sheet is in a circle on the drawing, and the other way round.
+    _, texts = _sheet(str(wanted.with_suffix(".dxf")))
+    assert {re.sub("[a-z]$", "", row[0]) for row in sizes} == {t for t in texts if t.isdigit()}
+
+    limits = {(row[2], row[3]): row[6:8] for row in sizes}
+    assert "Fits in mm: 30 H7 = +0.021 / +0.000" in texts
+    assert limits["Overall size along X", 120] == [119.7, 120.3]  # ISO 2768-1 m, over 30 up to 120
+    assert limits["Overall size along Z", 12] == [11.8, 12.2]
+    assert limits["Diameter", 30] == [30, 30.021]  # H7
+    assert limits["Chamfer length", 1] == [0.8, 1.2] and limits["Chamfer angle", 45] == [44, 46]
+    assert limits["Depth", 6] == [5.9, 6.1]
+    threads = [row for row in sizes if row[2].startswith("Thread")]
+    assert [(row[2], row[3], row[10]) for row in threads] == [("Thread, 1 of 2", "M8", "Gauge"), ("Thread, 2 of 2", "M8", "Gauge")]
+    first = rows.index(sizes[0]) + 1
+    assert sizes[0][9] == (f'=IF(OR(I{first}="",G{first}="",H{first}=""),"",IF(AND(I{first}>=G{first},I{first}<=H{first}),"OK","NOT OK"))')
+
+    # With a hole table the names of the holes are the numbers, and each hole has its place to check.
+    made = runtime.invoke_tool("cad.generate_drawing", {**asked, "hole_table": "lower_left", "threads": [], "output_path": str(wanted)})
+    table = {row[0]: row[2:4] for row in _cells(Path(made["user_files"][-1])) if len(row) > 5}
+    assert table["A1-X"] == ["Hole position along X", 40] and {"B1-X", "B1-Y", "B2-X"} <= set(table), table
+
+    # Without a tolerance the limits are left to the engineer, and the answer says so.
+    made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "inspection": True})
+    assert made["drawing"]["inspection"]["without_limits"] and "general_tolerance" in made["drawing"]["warnings"][-1]
+    assert runtime.invoke_tool("cad.generate_drawing", {**asked, "parts_list": True})["code"] == "drawing_failed"
+
+
+def test_a_split_bore_takes_a_fit(workbench) -> None:
+    """Half of a pipe clamp was drawn with R24.15, and the fit of its bore was refused."""
+    project_id = _project("""
+from build123d import *
+result = Pos(0, 0, 16) * Box(90, 80, 32) - Pos(0, 0, 32) * Rotation(90, 0, 0) * Cylinder(24.15, 80)
+""", "Clamp")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id})["drawing"]
+    assert drawn["callouts"] == ["R24.15"]
+    drawn = runtime.invoke_tool("cad.generate_drawing", {
+        "project_id": project_id, "fits": [{"diameter_mm": 48.3, "tolerance": "H11"}]})["drawing"]
+    assert drawn["callouts"] == ["Ø48.3 H11"]
+
+
+def test_one_part_of_an_assembly_is_exported_alone(workbench, tmp_path) -> None:
+    """An agent built two more projects to get one STEP file for each part."""
+    from build123d import import_step
+
+    project_id = _project(JIG.replace('"jig_plate"', '"Trägerplatte 板"'), "Jig")
+    wanted = tmp_path / "plate.step"
+    made = runtime.invoke_tool("cad.export_step", {"project_id": project_id, "part": "Trägerplatte 板", "output_path": str(wanted)})
+    assert made["user_files"] == [str(wanted)], made
+    alone = import_step(wanted)
+    assert len(alone.solids()) == 1 and sorted(round(s) for s in alone.bounding_box().size) == [16, 90, 130]
+    # build123d reads a space in a name as "_".
+    assert wanted.read_bytes().isascii() and alone.label == "Trägerplatte_板"
+    missing = runtime.invoke_tool("cad.export_step", {"project_id": project_id, "part": "lid", "output_path": str(tmp_path / "lid.step")})
+    assert missing["code"] == "unknown_part" and "Trägerplatte 板" in missing["message"] and not (tmp_path / "lid.step").exists()

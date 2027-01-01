@@ -1,4 +1,4 @@
-"""A von Mises contour picture of a solved run, for the engineering report.
+"""Contour pictures of a solved run, for the engineering report: von Mises stress and temperature.
 
 The first thing an engineer looks for in an analysis report is where the stress
 is. The report carried only the geometry thumbnail. This renders the run's own
@@ -16,6 +16,7 @@ import math
 import tempfile
 import zipfile
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -71,14 +72,25 @@ def _deck_mesh(deck: str) -> tuple[dict[int, tuple[float, float, float]], list[t
     return nodes, tets
 
 
-def _nodal_von_mises(frd_bytes: bytes) -> dict[int, float]:
-    from aieng.simulation.field_derivation import stress_tensor_from_frd, von_mises
+def _fields(frd_bytes: bytes) -> dict[str, Any]:
     from aieng.simulation.frd_result_extractor import parse_frd
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "result.frd"
         path.write_bytes(frd_bytes)
-        fields = parse_frd(path)
+        return parse_frd(path)
+
+
+def _nodal_temperature(frd_bytes: bytes) -> dict[int, float]:
+    fields = _fields(frd_bytes)
+    found = (fields.get("NDTEMP") or fields.get("TEMP") or {}).get("node_data") or {}
+    return {int(node): values[0] for node, values in found.items() if values and values[0] is not None}
+
+
+def _nodal_von_mises(frd_bytes: bytes) -> dict[int, float]:
+    from aieng.simulation.field_derivation import stress_tensor_from_frd, von_mises
+
+    fields = _fields(frd_bytes)
     stress = fields.get("STRESS") or fields.get("S") or {}
     components = stress.get("components")
     out: dict[int, float] = {}
@@ -192,6 +204,15 @@ def render_von_mises_figure(package_path: str | Path) -> dict[str, Any] | None:
 
     Returns ``{png_base64, run_id, peak_mpa, peak_xyz, min_mpa, surface_triangles}``.
     """
+    return _contour(package_path, _nodal_von_mises, "von Mises stress (MPa)")
+
+
+def render_temperature_figure(package_path: str | Path, unit: str) -> dict[str, Any] | None:
+    """The same picture of the temperatures; ``peak_mpa`` and ``min_mpa`` are then in ``unit``."""
+    return _contour(package_path, _nodal_temperature, f"Temperature ({unit})")
+
+
+def _contour(package_path: str | Path, read_values: Callable[[bytes], dict[int, float]], label: str) -> dict[str, Any] | None:
     try:
         with zipfile.ZipFile(package_path) as zf:
             run_id = _source_run(zf)
@@ -202,7 +223,7 @@ def render_von_mises_figure(package_path: str | Path) -> dict[str, Any] | None:
     except (KeyError, OSError, zipfile.BadZipFile):
         return None
     nodes, tets = _deck_mesh(deck)
-    vm = _nodal_von_mises(frd)
+    vm = read_values(frd)
     if not nodes or not tets or not vm:
         return None
 
@@ -241,7 +262,7 @@ def render_von_mises_figure(package_path: str | Path) -> dict[str, Any] | None:
     if peak_xyz and peak_visible:
         ax.computed_zorder = False  # else matplotlib may draw the dot behind the part
         ax.scatter(*peak_xyz, color="white", edgecolor="black", linewidth=1.5, s=55, depthshade=False, zorder=10)
-    fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, shrink=0.7, pad=0.02, label="von Mises stress (MPa)")
+    fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, shrink=0.7, pad=0.02, label=label)
     return {
         "png_base64": _png(fig),
         "run_id": run_id,

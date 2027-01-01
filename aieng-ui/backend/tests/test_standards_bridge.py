@@ -548,3 +548,19 @@ def test_equal_numbered_parts_are_one_line_of_the_cut_list(tmp_path: Path) -> No
     assert result["items"][0]["bodies"] == ["leg_1", "leg_2"] and result["total_parts"] == 6
     assert result["total_weight_kg"] == round(7850e-9 * (2 * 333000 + 2 * 497280 + 230880 + 40500), 4)
     assert [w["kind"] for w in result["warnings"]] == ["equal_parts"]
+
+
+def test_equal_bolts_are_one_line_of_the_parts_list() -> None:
+    """Sixteen bolts of a hydraulic cylinder took sixteen rows of its drawing."""
+    from app.standards_bridge import _merge_numbered
+
+    def bolt(name: str, designation: str = "M12x45", length: float = 57.0) -> dict:
+        return {"part_name": name, "part_type": "standard_part", "canonical_type": "bolt", "designation": designation,
+                "material": "", "quantity": 1, "size_mm": [18.0, 18.0, length], "volume_mm3": 143.0 * length}
+
+    rows = _merge_numbered([bolt(f"bolt_{end}_{i}") for i in range(1, 9) for end in ("top", "bottom")])
+    assert [(row["part_name"], row["quantity"], len(row["bodies"])) for row in rows] == [("bolt_top, bolt_bottom", 16, 16)]
+    rows = _merge_numbered([bolt("screw_M8x50_1", "M8x50"), bolt("screw_M8x50_2", "M8x50"), bolt("bolt_M8", "M8x25", 33.0)])
+    assert [(row["part_name"], row["quantity"]) for row in rows] == [("screw_M8x50", 2), ("bolt_M8", 1)]
+    # Equal bodies with another designation are other goods.
+    assert len(_merge_numbered([bolt("bolt_1", "M12x45"), bolt("bolt_2", "M12x45-10.9")])) == 2
