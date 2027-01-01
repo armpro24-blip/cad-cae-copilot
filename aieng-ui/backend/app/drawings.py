@@ -22,7 +22,7 @@ from .project_io import get_project, project_dir, resolve_project_path
 from .tolerances import iso286
 
 LOGGER = logging.getLogger(__name__)
-OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "units", "threads",
+OPTIONS = ("title", "drawing_number", "revision", "drawn_by", "general_tolerance", "material", "sheet", "projection", "units", "threads",
            "fits", "notes", "parts_list", "hole_table", "part", "inspection", "section", "k_factor", "welds", "size_table", "centre_of_gravity")
 _TIMEOUT_S = 180
 
@@ -78,7 +78,8 @@ def _source(settings: Any, project_id: str, options: dict[str, Any]) -> tuple[Pa
         if options.get("part"):
             box = shown["part"]["box"]
             shown["weights"] = [{**w, "quantity": 1, "boxes": [box]} for w in shown["weights"] if box in w["boxes"]]
-    return package, member, {"geometry": f"{member}:{crc:08x}", "revision": _package_geometry_revision(package), **shown}
+    return package, member, {"geometry": f"{member}:{crc:08x}", "revision": _package_geometry_revision(package), **shown,
+                             **({"revision": options["revision"], "issued": True} if options.get("revision") else {})}
 
 
 def _parts(settings: Any, project_id: str, material: str | None, topology: dict[str, Any]) -> list[dict[str, Any]]:

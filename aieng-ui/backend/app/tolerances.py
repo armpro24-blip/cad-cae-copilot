@@ -11,6 +11,7 @@ from bisect import bisect_left
 
 _STEPS = (3, 6, 10, 18, 30, 50, 80, 120, 180, 250, 315, 400, 500)
 _FINE = (3, 6, 10, 18, 30, 40, 50, 65, 80, 100, 120, 140, 160, 180, 200, 225, 250, 280, 315, 355, 400, 450, 500)
+_FINEST = tuple(sorted((24, *_FINE)))
 # Micrometres, one value per step.
 _IT = {
     4: (3, 4, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20), 5: (4, 5, 6, 8, 9, 11, 13, 15, 18, 20, 23, 25, 27),
@@ -33,6 +34,9 @@ _ABOVE = {  # lower deviation of a shaft
     "n": (4, 8, 10, 12, 15, 17, 20, 23, 27, 31, 34, 37, 40), "p": (6, 12, 15, 18, 22, 26, 32, 37, 43, 50, 56, 62, 68),
     "r": (10, 15, 19, 23, 28, 34, 34, 41, 43, 51, 54, 63, 65, 68, 77, 80, 84, 94, 98, 108, 114, 126, 132),
     "s": (14, 19, 23, 28, 35, 43, 43, 53, 59, 71, 79, 92, 100, 108, 122, 130, 140, 158, 170, 190, 208, 232, 252),
+    # With a further step at 24; t starts there.
+    "t": (None,) * 5 + (41, 48, 54, 66, 75, 91, 104, 122, 134, 146, 166, 180, 196, 218, 240, 268, 294, 330, 360),
+    "u": (18, 23, 28, 33, 41, 48, 60, 70, 87, 102, 124, 144, 170, 190, 210, 236, 258, 284, 315, 350, 390, 435, 490, 540),
 }
 _J = {  # lower deviation of a shaft j5, j6, j7; upper deviation of a hole J6, J7, J8
     "j5": (-2, -2, -2, -3, -4, -5, -7, -9, -11, -13, -16, -18, -20), "j6": (-2, -2, -2, -3, -4, -5, -7, -9, -11, -13, -16, -18, -20),
@@ -42,7 +46,8 @@ _J = {  # lower deviation of a shaft j5, j6, j7; upper deviation of a hole J6, J
 
 
 def _at(values: tuple, size: float) -> int:
-    return values[bisect_left(_STEPS if len(values) == len(_STEPS) else _FINE, size)]
+    steps = next(s for s in (_STEPS, _FINE, _FINEST) if len(s) == len(values))
+    return values[bisect_left(steps, size)]
 
 
 def iso286(size: float, name: str) -> tuple[float, float] | None:
@@ -60,6 +65,8 @@ def iso286(size: float, name: str) -> tuple[float, float] | None:
     elif small in _BELOW:
         away = _at(_BELOW[small], size)
         low = away if hole else -away - width
+    elif small in _ABOVE and _at(_ABOVE[small], size) is None:
+        return None
     elif small in _ABOVE and not hole:
         low = 0 if small == "k" and not 4 <= grade <= 7 else _at(_ABOVE[small], size)
     elif small in _ABOVE:

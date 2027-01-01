@@ -151,7 +151,7 @@ def _keep(store: Path, answer: dict[str, Any]) -> str:
 def _document(said: dict[str, Any]) -> str:
     """The answer for an agent as one page to forward."""
     esc = lambda value: html.escape(str(value))  # noqa: E731
-    point = lambda values: ", ".join(number(round(v, 1)) for v in values)  # noqa: E731
+    point = lambda values: ", ".join(number(v) for v in values)  # noqa: E731
     rows = "".join(
         f"<tr><td>{n}</td><td>{esc(c['what'])}</td><td>{point(c['by_mm']) if 'by_mm' in c else ''}</td>"
         f"<td>{' to '.join(map(point, c['box_mm'])) if 'box_mm' in c else ''}</td></tr>"

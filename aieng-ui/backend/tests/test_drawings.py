@@ -841,6 +841,37 @@ result = Compound(children=parts)
     assert "other places of parts along Z in the front view" in sheet["not_dimensioned"]
 
 
+def test_a_belt_pulley_places_its_grooves(workbench) -> None:
+    """The sheet of a pulley gave the flanks as six cones and no groove had a place."""
+    import ezdxf
+
+    sheet = runtime.invoke_tool("cad.generate_drawing", {"revision": "B", "project_id": _project("""
+from build123d import *
+rim = Cylinder(60, 44, align=(Align.CENTER, Align.CENTER, Align.MIN)) - Cylinder(10, 200)
+rim += Pos(0, 0, 44) * (Cylinder(25, 10, align=(Align.CENTER, Align.CENTER, Align.MIN)) - Cylinder(10, 200))
+for z in (10, 22, 34):
+    rim -= revolve(Plane.XZ * make_face(Polyline((48, z - 1), (48, z + 1), (60, z + 5), (60, z - 5), close=True)), Axis.Z)
+result = rim
+result.label = "pulley"
+""", "Cylinder")})["drawing"]
+    texts = [t.dxf.text for t in ezdxf.readfile(sheet["dxf_path"]).modelspace().query("TEXT")]
+    assert "3x V GROOVE 36.9%%d, 12 APART" in texts and not any("CONE" in t for t in texts), texts
+    assert any(t.startswith("V groove 36.9%%d: 10 wide at %%c120, 2 at %%c96. First middle 10 from the lower end") for t in texts), texts
+    assert "Revision" in texts and "B" in texts and "Model revision" not in texts
+
+
+def test_the_rollers_of_a_conveyor_get_their_pitch(workbench) -> None:
+    sheet = runtime.invoke_tool("cad.generate_drawing", {"parts_list": True, "project_id": _project("""
+from build123d import *
+parts = [Pos(0, y, 0) * Box(800, 10, 60) for y in (-155, 155)]
+for side, part in zip("LR", parts): part.label = "rail_" + side
+for i in range(8):
+    roller = Pos(-350 + 100 * i, 0, 10) * Rot(90, 0, 0) * Cylinder(25, 300); roller.label = f"roller_{i + 1}"; parts.append(roller)
+result = Compound(children=parts)
+""", "Compound")})["drawing"]
+    assert {50, 700, 800} <= set(sheet["dimensions_mm"]["front"]), sheet
+
+
 def test_equal_steps_of_a_stair_share_one_size(workbench) -> None:
     """A stair of 17 treads gave the height of every second one, for three of them."""
     sheet = runtime.invoke_tool("cad.generate_drawing", {"parts_list": True, "project_id": _project("""
