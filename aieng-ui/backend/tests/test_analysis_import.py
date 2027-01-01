@@ -12,6 +12,7 @@ pytest.importorskip("build123d")
 pytest.importorskip("gmsh")
 
 from app import runtime
+from app.analysis_import import AnalysisImportError, read_file
 from app.app_factory import create_app
 from app.config import Settings
 from app.project_io import get_project, resolve_project_path
@@ -85,6 +86,42 @@ def _stored(package):
     with zipfile.ZipFile(package) as archive:
         return {k: json.loads(archive.read(f"simulation/cae_imports/parsed_{k}.json"))[k]
                 for k in ("materials", "boundary_conditions", "loads")}
+
+
+def test_flat_dotted_set_name(tmp_path) -> None:
+    path = tmp_path / "flat.inp"
+    path.write_text("*Node, nset=A.B.C\n1, 0, 0, 0\n*Boundary\nA.B.C, 1\n")
+    file, _ = read_file(path)
+    assert file.held == {(("", 1), 0)}
+
+
+@pytest.mark.parametrize("prefix", ["", "Assem1.", "Wrong."])
+@pytest.mark.parametrize("label", ["L1", "Side.L1"])
+def test_abaqus_instance_set_reference(tmp_path, prefix, label) -> None:
+    path = tmp_path / "instance.inp"
+    path.write_text(f"""*Part, name=Part1
+*End Part
+*Assembly, name=Assem1
+*Instance, name=Instnc1, part=Part1
+*Node
+1, 0, 0, 0
+*Nset, nset={label}
+1
+*End Instance
+*End Assembly
+*Step
+*Static
+*Boundary
+{prefix}INSTNC1.{label}, 1, 3
+*End Step
+""")
+    if prefix:
+        with pytest.raises(AnalysisImportError, match="Assembly-qualified references") as exc:
+            read_file(path)
+        assert prefix.upper() + f"INSTNC1.{label.upper()}" in str(exc.value)
+    else:
+        file, _ = read_file(path)
+        assert file.held == {(("INSTNC1", 1), axis) for axis in range(3)}
 
 
 def test_abaqus_cae_assembly_in_metres(beam, tmp_path) -> None:
