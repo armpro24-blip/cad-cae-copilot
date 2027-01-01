@@ -95,6 +95,7 @@ function loadLabel(load: object): string {
     "remote force": size("total_force_n", "N"),
     "point force": size("total_force_n", "N"),
     bearing: size("total_force_n", "N"),
+    mass: size("mass_kg", "kg"),
     heat: size("power_w", "W"),
     convection: [size("film_w_m2k", "W/(m²·K)"), size("ambient_c", "°C")].filter(Boolean).join(", ") || null,
   }[type];

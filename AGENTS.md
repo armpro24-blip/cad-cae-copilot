@@ -1485,7 +1485,7 @@ its solver input as `dp0/SYS*/MECH/ds.dat` in the `<name>_files` folder; the
 `.wbpj` and `.mechdb` files are not read.
 
 **Load types** are `force`, `pressure`, `heat_flux`, `gravity`, `torque`,
-`remote_force`, `point_force`, `bearing`, `heat` and `convection`; any other is refused by name.
+`remote_force`, `point_force`, `bearing`, `mass`, `heat` and `convection`; any other is refused by name.
 
 | Load | Written as | Holds because |
 |---|---|---|
@@ -1493,6 +1493,7 @@ its solver input as `dp0/SYS*/MECH/ds.dat` in the `<name>_files` folder; the
 | `torque`, `remote_force` | `*CLOAD` from the traction `a + b × r` over the faces | same resultant as a distributing coupling (RBE3); the faces are not stiffened, and several faces act as one group |
 | `point_force` | `*CLOAD` on the nodes of the element face that holds the point, by its shape functions | total and moment are exact and the mesh needs no node there. The stress at the point has no finite value: `stress_peak` names `concentrated_load`. A point off the face is refused |
 | `bearing` | `*CLOAD` from a cosine pressure on the pushed side | a direction the surface cannot carry by pressure (e.g. axial) is refused |
+| `mass` (`mass_kg`, `point_mm`) | modal: a 2 mm solid at the point, tied by `*EQUATION` to the average motion of the faces; otherwise its weight as a remote force | equipment adds inertia without stiffening its seat, and no dummy part gets into the STEP or the drawing. A static setup without gravity is refused |
 | `heat` (`power_w`) | `*CFLUX` on DOF 11, spread over the faces | the nodes sum to the watts given |
 | `convection` (`film_w_m2k`, `ambient_c`) | `*FILM` per element face | without `at` it covers every free face that has no heat, temperature or convection of its own |
 

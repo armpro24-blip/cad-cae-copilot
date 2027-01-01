@@ -810,7 +810,7 @@ def packaged_load_requirements(reader: PackageReadCache | zipfile.ZipFile) -> li
 _REQUIREMENT_FIELDS = {
     "case": ("name", "description", "material", "fix", "load", "acceptance", "analysis_type", "mesh_size_mm"),
     "fix": ("at", "type", "axes", "temperature_c"),
-    "load": ("at", "type", "direction", "force_n", "pressure_mpa", "torque_n_m", "point_mm", "acceleration_g"),
+    "load": ("at", "type", "direction", "force_n", "pressure_mpa", "torque_n_m", "point_mm", "acceleration_g", "mass_kg"),
     "material": (
         "name", "elastic", "youngs_modulus", "youngs_modulus_pa", "youngs_modulus_mpa", "poisson_ratio",
         "density", "density_kg_m3", "yield_strength", "yield_strength_pa", "yield_strength_mpa",

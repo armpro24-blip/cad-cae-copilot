@@ -58,7 +58,7 @@ _Mesh = tuple[dict[int, Vec], list[tuple[int, str, list[int]]], dict[str, list[i
 #: The element set of the whole part, for gravity and for convection on every free face.
 WHOLE_PART = "EALL"
 #: Load types that are not one uniform traction in one direction.
-BODY_AND_RESULTANT_LOADS = ("gravity", "torque", "remote_force", "point_force", "bearing")
+BODY_AND_RESULTANT_LOADS = ("gravity", "torque", "remote_force", "point_force", "bearing", "mass")
 #: What puts heat into a part or takes it out.
 HEAT_LOADS = ("heat", "convection")
 
@@ -406,6 +406,57 @@ def resultant_forces(
     second = np.einsum("q,qi,qj->ij", surface.area, arm, arm)
     rotation = np.linalg.solve(np.trace(second) * np.eye(3) - second, moment)
     return surface.nodal_forces(force / total + np.cross(rotation, arm))
+
+
+#: Nodes of a face that carry an added mass. Each one couples with every other, so all nodes of a large face cost minutes.
+_MASS_NODES = 200
+
+
+def added_mass_cards(
+    facets: Iterable[Facet], nodes: dict[int, Vec], mass: float, point: Iterable[float], name: str,
+    first_node: int, element: int,
+) -> list[str]:
+    """A body of ``mass`` (tonnes) with its centre at ``point``, carried by a surface that it does not stiffen.
+
+    The body is a tetrahedron of 2 mm. Each of its corners moves with the surface's average motion and turn: the
+    transpose of the distribution in :func:`resultant_forces`. CalculiX 2.24 loses the coupling between the surface
+    nodes when a MASS element sits on such a dependent node, so a solid element carries the mass.
+    """
+    weights = {n: w for n, w in consistent_weights(facets, nodes).items() if w > 1e-9}
+    if len(weights) < 3:
+        raise ValueError("the target covers no surface")
+    ids = np.array(sorted(weights))
+    places, share = np.array([nodes[n] for n in ids]), np.array([weights[n] for n in ids])
+    if len(ids) > _MASS_NODES:
+        picked, far = [0], np.full(len(ids), np.inf)
+        nearest = np.zeros(len(ids), dtype=int)
+        while True:
+            away = np.linalg.norm(places - places[picked[-1]], axis=1)
+            nearest[away < far] = len(picked) - 1
+            far = np.minimum(far, away)
+            if len(picked) == _MASS_NODES:
+                break
+            picked.append(int(far.argmax()))
+        share = np.bincount(nearest, share, len(picked))
+        ids, places = ids[picked], places[picked]
+    share = share / share.sum()
+    middle = share @ places
+    arm = places - middle
+    second = np.einsum("n,ni,nj->ij", share, arm, arm)
+    turn = np.linalg.inv(np.trace(second) * np.eye(3) - second)
+    corners = np.array(list(point), dtype=float) + np.array([(1, 1, 1), (-1, 1, -1), (1, -1, -1), (-1, -1, 1)])
+    out = ["*NODE", *(f"{first_node + i}, {', '.join(f'{c:.10g}' for c in corner)}" for i, corner in enumerate(corners)),
+           f"*ELEMENT, TYPE=C3D4, ELSET={name}", ", ".join(map(str, (element, *range(first_node, first_node + 4)))),
+           f"*MATERIAL, NAME={name}", "*ELASTIC", "1., 0.", "*DENSITY", f"{mass / (8 / 3):.9g}",
+           f"*SOLID SECTION, ELSET={name}, MATERIAL={name}"]
+    for i, corner in enumerate(corners):
+        for axis, unit in enumerate(np.eye(3)):
+            pull = share[:, None] * (unit + np.cross(turn @ np.cross(corner - middle, unit), arm))
+            terms = [(first_node + i, axis + 1, 1.0)] + [
+                (int(n), dof, -c) for n, row in zip(ids, pull) for dof, c in enumerate(row, start=1) if abs(c) > 1e-12]
+            out += ["*EQUATION", str(len(terms))]
+            out += [", ".join(f"{n}, {dof}, {c:.12g}" for n, dof, c in terms[k:k + 4]) for k in range(0, len(terms), 4)]
+    return out
 
 
 def point_forces(

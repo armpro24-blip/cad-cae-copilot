@@ -108,6 +108,30 @@ def test_remote_force_bends_like_force_plus_moment(bench) -> None:
     assert _mean_displacement(nodes, fields, 0, 2, length) == pytest.approx(-theory, rel=0.015)
 
 
+def test_equipment_lowers_the_frequency_and_weighs(bench) -> None:
+    """A pump on a bracket was modelled as a steel block, which then was in the STEP file and on the drawing."""
+    length, side, mass, arm = 200.0, 10.0, 1.0, 50.0
+    pid, pkg = _build(bench, _bar(length), "equipment")
+    load = {"at": "right", "mass_kg": mass, "point_mm": [length + arm, 0, 0]}
+    result = _setup(bench, pid, fix="left", analysis_type="modal", load=load)
+    assert result["status"] == "ok" and "mass 1 kg with its centre at (250, 0, 0) mm" in str(result), result
+    solved = bench["runtime"].invoke_tool("cae.run_simulation_pipeline", {"project_id": pid, "mesh_size_mm": 5.0})
+    stiffness = E * side**4 / 12
+    give = (length**3 / 3 + arm * length**2 + arm**2 * length) / stiffness  # of the centre of the mass, per newton
+    own = 33 / 140 * RHO * side**2 * length
+    theory = 1 / (2 * math.pi * math.sqrt(give * (mass / 1000 + own)))
+    assert solved["metrics"]["load_case_001"]["first_natural_frequency_hz"]["value"] == pytest.approx(theory, rel=0.03)
+
+    # In a static analysis it weighs, and without gravity it would do nothing.
+    assert _setup(bench, pid, fix="left", load=load)["code"] == "mass_without_gravity"
+    pid, pkg = _build(bench, _bar(length), "equipment at rest")
+    nodes, fields = _solved(bench, pid, pkg, 5.0, fix="left", load=[load, {"type": "gravity"}])
+    weight, w, shear = mass / 1000 * G0, WEIGHT * side**2, 5 / 6 * G * side**2
+    sag = (weight * (length**3 / 3 + arm * length**2 / 2) / stiffness + weight * length / shear
+           + w * length**4 / (8 * stiffness) + w * length**2 / (2 * shear))
+    assert _mean_displacement(nodes, fields, 0, 2, length) == pytest.approx(-sag, rel=0.015)
+
+
 def test_force_on_a_point_of_a_long_face(bench) -> None:
     """The point is no mesh node. Spread over the whole top face the beam would sag far less at its end."""
     length, side, force = 100.0, 10.0, 100.0
@@ -359,6 +383,8 @@ result = Compound(children=[plate])
 
 
 @pytest.mark.parametrize("change, code", [
+    ({"load": [{"at": "top", "mass_kg": 2}, {"type": "gravity"}]}, "bad_load"),
+    ({"load": [{"at": "top", "mass_kg": -2, "point_mm": [0, 0, 50]}, {"type": "gravity"}]}, "bad_load"),
     ({"fix": {"at": "bottom", "type": "hinge"}}, "hinge_surface"),
     ({"fix": {"at": "bolt holes", "type": "symmetry"}}, "symmetry_surface"),
     ({"fix": {"at": "bottom", "type": "glued"}}, "unsupported_type"),
