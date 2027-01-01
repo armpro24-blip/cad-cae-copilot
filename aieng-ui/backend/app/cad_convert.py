@@ -123,25 +123,32 @@ from pathlib import Path
 import FreeCAD as App
 import Part
 
-def bores(shape, height):
+def bores(shape, box):
     planes = 0
     areas = {}
+    axis = 2  # Default for uncut stock.
     for face in shape.Faces:
         surface = face.Surface
         if isinstance(surface, Part.Plane):
             planes += 1
-        elif isinstance(surface, Part.Cylinder) and abs(surface.Axis.z) == 1:
-            key = surface.Center.x, surface.Center.y, 2 * surface.Radius
+        elif isinstance(surface, Part.Cylinder):
+            direction = tuple(abs(v) for v in surface.Axis).index(1)
+            if areas and direction != axis:
+                raise ValueError("Mixed bore axes")
+            axis = direction
+            center = tuple(v for i, v in enumerate(surface.Center) if i != axis)
+            key = (*center, 2 * surface.Radius)
             areas[key] = areas.get(key, 0) + face.Area
         else:
             raise ValueError("Unsupported face")
     if planes != 6 or len(areas) > 32:
         raise ValueError("Unsupported stock")
     # STEP may split a bore into several faces. Exclude open notches and intersecting cuts.
+    height = (box.XLength, box.YLength, box.ZLength)[axis]
     for (_, _, diameter), area in areas.items():
         if not math.isclose(area, math.pi * diameter * height):
             raise ValueError("Incomplete bore")
-    return sorted(areas)
+    return axis, sorted(areas)
 
 root = Path.cwd()
 source = Part.read(str(root / "solid.brep"))
@@ -151,12 +158,17 @@ stock = doc.addObject("Part::Box", "Stock")
 stock.Length, stock.Width, stock.Height = box.XLength, box.YLength, box.ZLength
 stock.Placement = App.Placement(App.Vector(box.XMin, box.YMin, box.ZMin), App.Rotation())
 tip = stock
-holes = bores(source, box.ZLength)
-for x, y, diameter in holes:
+axis, holes = bores(source, box)
+normal = (App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1))[axis]
+rotation = App.Rotation(App.Vector(0, 0, 1), normal)
+dimension = ("Length", "Width", "Height")[axis]
+for u, v, diameter in holes:
     tool = doc.addObject("Part::Cylinder", "Hole")
     tool.Radius = diameter / 2
-    tool.Placement = App.Placement(App.Vector(x, y, box.ZMin), App.Rotation())
-    tool.setExpression("Height", "Stock.Height")
+    base = [u, v]
+    base.insert(axis, (box.XMin, box.YMin, box.ZMin)[axis])
+    tool.Placement = App.Placement(App.Vector(*base), rotation)
+    tool.setExpression("Height", "Stock." + dimension)
     cut = doc.addObject("Part::Cut", "Cut")
     cut.Base, cut.Tool = tip, tool
     tip.Visibility = tool.Visibility = False
@@ -176,11 +188,12 @@ if (not shape.isValid() or len(shape.Solids) != 1
         or abs(shape.Volume - source.Volume) > source.Volume * 1e-9
         or source.cut(shape).Solids or shape.cut(source).Solids):
     raise ValueError("Shape mismatch")
-measured = bores(shape, bounds.ZLength)
-if len(measured) != len(holes) or any(math.dist(a, b) > 1e-6 for a, b in zip(measured, holes)):
+measured_axis, measured = bores(shape, bounds)
+if (measured_axis != axis or len(measured) != len(holes)
+        or any(math.dist(a, b) > 1e-6 for a, b in zip(measured, holes))):
     raise ValueError("Bore mismatch")
 version = ".".join(App.Version()[:3])
-(root / "checked.json").write_text(json.dumps([len(holes), shape.Volume, version, measured], allow_nan=False))
+(root / "checked.json").write_text(json.dumps([axis, shape.Volume, version, measured], allow_nan=False))
 """
 
 
@@ -268,10 +281,11 @@ def _freecad_launch(command: Path, folder: Path, path: Path):
     return args, dict(cwd=folder, env=env, stdin=subprocess.DEVNULL, creationflags=flags)
 
 
-def _bore_checks(holes, label):
+def _bore_checks(holes, label, axis=2):
     values = {}
+    u, v = "XYZ".replace("XYZ"[axis], "")
     for i, hole in enumerate(holes, 1):
-        for dimension, value in zip(("centre X", "centre Y", "diameter"), hole):
+        for dimension, value in zip((f"centre {u}", f"centre {v}", "diameter"), hole):
             values[f"bore {i} {dimension}"] = value
     if len(holes) == 2:
         values["bore pitch"] = math.dist(holes[0][:2], holes[1][:2])
@@ -332,10 +346,10 @@ def to_freecad(source: Path) -> tuple[bytes, dict[str, Any]]:
         elif command is not None:
             try:
                 _freecad(command, folder, _REBUILD)
-                holes, volume, version, measured = json.loads((folder / "checked.json").read_text())
+                axis, volume, version, measured = json.loads((folder / "checked.json").read_text())
                 data = (folder / "part.FCStd").read_bytes()
             except (OSError, ValueError, subprocess.SubprocessError):
-                reason = "FreeCAD could not rebuild and verify this part as a box with optional vertical through holes."
+                reason = "FreeCAD could not verify an axis-aligned box with optional through holes parallel to one axis."
             else:
                 record["target"] = "freecad"
                 record["part"]["volume_mm3"] = volume
@@ -343,8 +357,8 @@ def to_freecad(source: Path) -> tuple[bytes, dict[str, Any]]:
                     {"check": "FreeCAD version", "value": version},
                     {"check": "Reopened in FreeCAD: size, placement and volume match; no solids in either difference",
                      "value": "passed"},
-                    {"check": "Editable Stock box; through cuts (edit Hole radius or placement)", "value": holes}])
-                record["checks"].extend(_bore_checks(measured, "Reopened"))
+                    {"check": "Editable Stock box; through cuts (edit Hole radius or placement)", "value": len(measured)}])
+                record["checks"].extend(_bore_checks(measured, "Reopened", axis))
                 record["not_carried"][0] = "original sketches, feature history and design constraints"
                 record["warnings"] = ["These are new features, not recovered design intent. Hole positions are absolute."]
                 return data, record

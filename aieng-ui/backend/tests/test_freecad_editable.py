@@ -82,3 +82,51 @@ def test_freecad_notch_is_not_a_bore(tmp_path):
     data, record = cad_convert.to_freecad(source)
     assert record["target"] == "step" and data == source.read_bytes()
     assert not any("Reopened" in c["check"] for c in record["checks"])
+
+
+@pytest.mark.parametrize("dimension, rotation, centres, edited_size", [
+    ("Length", (0, 90, 0), {"Y": 12, "Z": 16}, (48, 30, 20)),
+    ("Width", (-90, 0, 0), {"X": 10, "Z": 16}, (40, 38, 20)),
+])
+def test_freecad_side_bore_tracks_stock_edit(tmp_path, dimension, rotation, centres, edited_size):
+    cutter = b3d.Pos(10, 12, 16) * b3d.Cylinder(3, 100, rotation=rotation)
+
+    def drilled(size):
+        return b3d.Pos(-5, 2, 9) * b3d.Box(*size, align=b3d.Align.MIN) - cutter
+
+    source = tmp_path / "side.step"
+    b3d.export_step(drilled((40, 30, 20)), source)
+    data, record = cad_convert.to_freecad(source)
+    assert record["target"] == "freecad", record
+    assert {c["check"]: c["value"] for c in record["checks"]
+            if c["check"].startswith("Reopened bore 1 centre")} == pytest.approx({
+        f"Reopened bore 1 centre {axis} (mm)": value for axis, value in centres.items()
+    })
+
+    depth = edited_size[0 if dimension == "Length" else 1]
+    (tmp_path / "side.FCStd").write_bytes(data)
+    cad_convert._freecad(Path(os.environ["FREECAD_CMD"]), tmp_path, f"""
+import FreeCAD as App
+from pathlib import Path
+doc = App.openDocument(str(Path.cwd() / "side.FCStd"))
+doc.Stock.{dimension} = {depth}
+doc.recompute()
+doc.Cut.Shape.exportBrep(str(Path.cwd() / "edited.brep"))
+(Path.cwd() / "depth.txt").write_text(str(doc.Cut.Tool.Height.Value))
+""")
+    assert float((tmp_path / "depth.txt").read_text()) == pytest.approx(depth)
+    edited = b3d.import_brep(tmp_path / "edited.brep")
+    expected = drilled(edited_size)
+    assert edited.is_valid and len(edited.solids()) == 1
+    assert not (edited - expected).solids() and not (expected - edited).solids()
+
+
+def test_freecad_mixed_bore_directions_keep_step(tmp_path):
+    source = tmp_path / "mixed.step"
+    stock = b3d.Box(40, 30, 20)
+    x_cut = b3d.Pos(0, 4, -5) * b3d.Cylinder(2, 50, rotation=(0, 90, 0))
+    y_cut = b3d.Pos(6, 0, 5) * b3d.Cylinder(2, 50, rotation=(-90, 0, 0))
+    b3d.export_step(stock - x_cut - y_cut, source)
+    data, record = cad_convert.to_freecad(source)
+    assert record["target"] == "step" and data == source.read_bytes()
+    assert not any("Reopened" in c["check"] for c in record["checks"])
