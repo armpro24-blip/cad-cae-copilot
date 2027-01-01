@@ -1053,13 +1053,14 @@ def _weld_callouts(shape, parts: list[dict], wanted: list[dict], views: list[Vie
                 raise ValueError(f"No part is called {name}. Parts here: {', '.join(part['name'] for part in parts)}.")
 
     def size(pair: tuple[int, int]) -> float | None:
-        """The last entry that holds for this joint: one without parts holds for all, one part for all its joints, more for those between them."""
-        found = None
+        """An entry without parts holds for all joints, one part for all its joints, more for those between them. The closest one wins, then the last."""
+        found, close = None, 0
         for weld in wanted:
             asked = {name.strip().casefold() for name in weld.get("parts") or []}
             hits = [bool(asked & names[i]) for i in pair]
-            if not asked or (any(hits) if sum(bool(asked & known) for known in names) == 1 else all(hits)):
-                found = weld["throat_mm"]
+            named = min(sum(bool(asked & known) for known in names), 2)
+            if named >= close and (not asked or (any(hits) if named == 1 else all(hits))):
+                found, close = weld["throat_mm"], named
         return found
 
     seams, curved = weld_seams.find(solids)
@@ -1348,6 +1349,8 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     outlines = [(*tuple(b.min), *tuple(b.max)) for b in (s.bounding_box() for s in solids)] if machine else [
         b for part in parts for b in part["boxes"]]
     other = _other_side(shape, views, projected, box, reach) if machine else None
+    if machine and info.get("hole_table"):
+        raise ValueError("hole_table is for one part. Leave it out: the views then give the holes that are seen from outside.")
     bent = None
     if len(solids) == 1 and not parts and not info.get("section") and not machine:
         bent = _flat_pattern(step, shape, info.get("k_factor") or K_FACTOR, bool(info.get("part")))
@@ -1372,7 +1375,6 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         columns, rows = HOLE_COLUMNS, [
             (h["hole"], h["view"], _place(h["x_mm"]), _place(h["y_mm"]), h["size"]) for h in reversed(holes)]
     table = PART_ROW * (len(rows) + 1) if rows else 0.0
-    sheet = info.get("sheet") or "A3"
     lines = [line for note in info.get("notes") or [] for line in textwrap.wrap(note, 80)]
     if holes:
         lines.append(f"Holes: X to the right and Y up from the {info['hole_table'].replace('_', ' ')} corner of each view.")
@@ -1390,7 +1392,14 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         flat = View("flat", *TOP)
         flat.lo, flat.hi = (0.0, 0.0), tuple(said["size_mm"])
     lines += ["Without a dimension on this sheet:", *missing] if missing else []
-    scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + table, cut, flat or (other and other[0]), bool(flat))
+    for sheet in [info["sheet"]] if info.get("sheet") else ["A3", "A2", "A1"]:
+        try:
+            scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + table, cut,
+                                     flat or (other and other[0]), bool(flat))
+            break
+        except ValueError:
+            if info.get("sheet") or sheet == "A1":
+                raise
     if other:
         views.append(other[0])
         projected.append(other[1])

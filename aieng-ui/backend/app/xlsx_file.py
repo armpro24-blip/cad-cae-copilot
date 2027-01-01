@@ -11,11 +11,19 @@ _MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _RELATIONS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PACKAGE = "http://schemas.openxmlformats.org/package/2006"
 _TYPES = "application/vnd.openxmlformats-officedocument.spreadsheetml"
-_BOXED, _BOXED_HEAD = 1, 2
+_BOXED, _BOXED_HEAD, _BOLD, _BOXED_CENTS = 1, 2, 3, 4
 
 
 class Formula(str):
     """A cell that Excel calculates, written without the leading equals sign."""
+
+
+class Heading(str):
+    """A line of its own in bold."""
+
+
+class Cents(float):
+    """A number that is shown with two decimals, such as a price."""
 
 
 def column(index: int) -> str:
@@ -37,19 +45,21 @@ def _cell(ref: str, value: Any, style: int) -> str:
     return f'<c r="{ref}"{look} t="inlineStr"><is><t xml:space="preserve">{escape(text)}</t></is></c>'
 
 
-def workbook(rows: list[list[Any]], name: str, widths: list[float] = (), table: tuple[int, int] | None = None) -> bytes:
-    """``rows`` from the top. ``table`` gives its heading row and its last row, from 1: they get lines, and the
-    heading repeats on every printed page."""
-    lines = []
+def workbook(rows: list[list[Any]], name: str, widths: list[float] = (), *tables: tuple[int, int] | None) -> bytes:
+    """``rows`` from the top. Each of ``tables`` gives its heading row and its last row, from 1: they get lines.
+    The heading of a single table repeats on every printed page."""
+    lines, tables = [], [table for table in tables if table]
+    look = {row: _BOXED_HEAD if row == first else _BOXED for first, last in tables for row in range(first, last + 1)}
     for number, values in enumerate(rows, 1):
-        style = 0 if not table else _BOXED_HEAD if number == table[0] else _BOXED if table[0] < number <= table[1] else 0
+        style = look.get(number, 0)
         # An empty cell is left out, so that a long text before it can be read.
-        cells = "".join(_cell(f"{column(i)}{number}", value, style) for i, value in enumerate(values, 1)
+        cells = "".join(_cell(f"{column(i)}{number}", value, _BOXED_CENTS if style == _BOXED and isinstance(value, Cents)
+                              else _BOLD if isinstance(value, Heading) else style) for i, value in enumerate(values, 1)
                         if style or value not in ("", None))
         lines.append(f'<row r="{number}">{cells}</row>')
     sized = "".join(f'<col min="{i}" max="{i}" width="{width}" customWidth="1"/>' for i, width in enumerate(widths, 1))
-    repeat = (f"<definedNames><definedName name=\"_xlnm.Print_Titles\" localSheetId=\"0\">'{name}'!${table[0]}:${table[0]}"
-              "</definedName></definedNames>") if table else ""
+    repeat = (f"<definedNames><definedName name=\"_xlnm.Print_Titles\" localSheetId=\"0\">'{name}'!${tables[0][0]}:${tables[0][0]}"
+              "</definedName></definedNames>") if len(tables) == 1 else ""
     box = "".join(f'<{side} style="thin"/>' for side in ("left", "right", "top", "bottom"))
     wrap = '<alignment vertical="top" wrapText="1"/>'
     files = {
@@ -72,9 +82,11 @@ def workbook(rows: list[list[Any]], name: str, widths: list[float] = (), table: 
             '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
             f'<borders count="2"><border/><border>{box}</border></borders>'
             '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            '<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
             f'<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1">{wrap}</xf>'
             f'<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">{wrap}</xf>'
+            '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+            f'<xf numFmtId="2" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1">{wrap}</xf>'
             '</cellXfs></styleSheet>',
         "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{_MAIN}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
             f'{f"<cols>{sized}</cols>" if sized else ""}<sheetData>{"".join(lines)}</sheetData>'

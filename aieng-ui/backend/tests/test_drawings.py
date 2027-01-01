@@ -857,6 +857,7 @@ result.label = "plate"
 """)
     small = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "sheet": "A4", "hole_table": "lower_left"})
     assert small["status"] == "error" and "larger sheet" in small["message"]
+    assert _sheet_of(project_id, hole_table="lower_left")["sheet"] == "A3"
     assert _sheet_of(project_id, sheet="A3", hole_table="lower_left")["scale"] in ("2:1", "1:1", "1:2")
 
 
@@ -873,7 +874,7 @@ pad = Pos(0, 0, -5) * Box(50, 50, 10); pad.label = "pad"
 result = Compound(children=[plate, *posts, strip, pad])
 """)
     sheet = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "welds": [
-        {"throat_mm": 3}, {"throat_mm": 4, "parts": ["post_1"]}, {"throat_mm": 0, "parts": ["pad"]}]})["drawing"]
+        {"throat_mm": 4, "parts": ["post_1"]}, {"throat_mm": 3}, {"throat_mm": 0, "parts": ["pad"]}]})["drawing"]
     assert [(w["kind"], w.get("throat_mm"), w["places"], w["length_mm"]) for w in sheet["welds"]] == [
         ("fillet", 4, 2, 160), ("butt", None, 1, 420)]
     assert sheet["weld_length_mm"] == {"fillet": 320, "butt": 420}

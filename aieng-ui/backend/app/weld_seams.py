@@ -24,7 +24,7 @@ class Seam:
 
 
 def find(solids: list) -> tuple[list[Seam], list[tuple[int, int]]]:
-    """The seams of every pair of touching solids, and the pairs that touch but have no flat contact."""
+    """The seams of every pair of touching solids, and the pairs that touch only on a curved face."""
     from build123d import GeomType
 
     boxes = [s.bounding_box() for s in solids]
@@ -52,7 +52,8 @@ def find(solids: list) -> tuple[list[Seam], list[tuple[int, int]]]:
             if found := [*sorted(runs["fillet"], reverse=True), *sorted(runs["butt"], reverse=True)]:
                 seams.append(Seam((i, j), "fillet" if runs["fillet"] else "butt", sum(length for length, _ in found),
                                   sum(length for length, _ in runs["butt"]), [at for _, at in found], open_border < 0.01))
-            if not touching and solids[i].distance_to(solids[j]) < NEAR:
+            if not touching and any(f.geom_type != GeomType.PLANE and f.distance_to(other) < NEAR
+                                        for one, other in ((solids[i], solids[j]), (solids[j], solids[i])) for f in one.faces()):
                 curved.append((i, j))
     return seams, curved
 

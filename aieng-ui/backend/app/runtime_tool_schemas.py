@@ -1163,12 +1163,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "limit_mm": {"type": "number", "exclusiveMinimum": 0},
                 },
             },
-            "output_path": {"type": "string", "description": "The user's full path, .pdf or .html. Replaces format."},
-            "calculation": {"type": "string", "description": "Your hand calculation as Markdown: formulas, values, result. Needs no geometry."},
+            "output_path": {"type": "string", "description": "The user's full path. Replaces format. .pdf, .html or .xlsx (a worksheet of the calculation)."},
+            "calculation": {"type": "string", "description": "Hand calculation as Markdown: formulas, values, result; or any other table. A line [picture] shows the model large. Needs no geometry."},
             "format": {
                 "type": "string",
                 "enum": ["html", "pdf"],
-                "description": "Default html. pdf needs Chrome, Edge or Chromium.",
+                "description": "Default html. pdf needs Chrome or Edge.",
             },
             "include_html": {
                 "type": "boolean",

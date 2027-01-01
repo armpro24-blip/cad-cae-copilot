@@ -1318,7 +1318,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         wanted = None
         if inp.get("output_path"):
             try:
-                wanted = wanted_file(inp["output_path"], (".pdf", ".html"))
+                wanted = wanted_file(inp["output_path"], (".pdf", ".html", ".xlsx"))
             except ValueError as exc:
                 return {"ok": False, "tool": "report.generate", "status": "error",
                         "code": "invalid_output_path", "message": str(exc)}
@@ -1331,6 +1331,14 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             calculation = inp.get("calculation")
             if calculation is not None and not (isinstance(calculation, str) and 0 < len(calculation.strip()) <= 50_000):
                 raise HTTPException(422, "calculation must be Markdown text of up to 50000 characters.")
+            if wanted and wanted.suffix.lower() == ".xlsx":
+                if not calculation or envelope or inp.get("cad_review"):
+                    raise HTTPException(422, "An Excel file holds only the text and tables given in calculation.")
+                from ..project_io import get_project, project_dir
+
+                get_project(active_settings, project_id)
+                return {"ok": True, "tool": "report.generate", "status": "completed", "project_id": project_id, "format": "xlsx",
+                        **place(engineering_report.calculation_workbook(calculation), wanted, project_dir(active_settings, project_id))}
             if "cad_review" in inp:
                 from .. import cad_acceptance, cad_generation
                 from ..edit_review import package_sha256
@@ -2157,7 +2165,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "report.generate",
         _tool_report_generate,
         description=(
-            "Write existing evidence and limitations to reports/ as standalone HTML (+PDF if "
+            "Write existing evidence and limitations to reports/ as HTML (+PDF if "
             "requested). Returns path and summary. No build, mesh or solve. It never "
             "writes into the .aieng package. load_envelope checks archived loaded-face Ux/Uy/Uz "
             "absolute limits (mm). For coverage include ALL requested load_cases_n even "
