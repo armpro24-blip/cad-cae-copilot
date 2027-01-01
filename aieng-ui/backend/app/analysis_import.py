@@ -56,6 +56,8 @@ class _File:
         self.material_of: dict[Any, str] = {}
         self.sets: dict[tuple[str, str], set] = {}
         self.mesh_issues: list[str] = []
+        self.element_surfaces: list[str] = []
+        self.thermal_properties: set[str] = set()
         self.kinds: dict[Any, str] = {}  # Abaqus's element type, where the file is one of its own
         self.held: set[tuple[Any, int]] = set()
         self.moving: dict[tuple[Any, int], float] = {}  # nonzero translations only, separate from fixed axes
@@ -344,6 +346,7 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
                     uniform.discard(options["NAME"])
                 node_surfaces[prefix + options["NAME"]] = [row[0] for row in rows]
             elif options.get("TYPE", "ELEMENT") == "ELEMENT":
+                file.element_surfaces.append(prefix + options["NAME"])
                 surfaces[prefix + options["NAME"]] = [(row[0], (row + [""])[1].upper()) for row in rows]
         elif name == "COUPLING":
             if here is not root or steps or rows or options.keys() != {"CONSTRAINT NAME", "REF NODE", "SURFACE"}:
@@ -405,6 +408,8 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             file.skip(f"*{name}")
         elif name in ("EXPANSION", "CONDUCTIVITY", "SPECIFIC HEAT", "DAMPING", "AMPLITUDE"):
             file.mesh_issues.append(f"*{name}")
+            if name in ("CONDUCTIVITY", "SPECIFIC HEAT"):
+                file.thermal_properties.add(name)
     if material and not file.materials:
         file.mesh_issues.append("material properties without *MATERIAL")
     if len(steps) > 1 and case is None or case is not None and not 1 <= case <= len(steps):

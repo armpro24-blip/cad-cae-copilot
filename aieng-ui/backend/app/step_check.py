@@ -358,6 +358,47 @@ def _verify_explicit_si_units(data, model, first_report):
             raise _entity_error(model, i)
 
 
+def _indirect_breps(assignments, definitions, leaves, relationships, placements, shape_reps):
+    """Accept only a single plain frame-to-B-rep link per leaf, separate from placements."""
+    from OCP.StepGeom import StepGeom_Axis2Placement3d
+    from OCP.StepRepr import StepRepr_ShapeRepresentationRelationship
+    from OCP.StepShape import StepShape_AdvancedBrepShapeRepresentation, StepShape_ShapeRepresentation
+
+    error = "Ambiguous STEP solid ownership."
+    sources = {}
+    for assignment in assignments:
+        owner = assignment.Definition().Value().Definition().Value()
+        source = assignment.UsedRepresentation()
+        if owner in sources or type(source) is not StepShape_ShapeRepresentation:
+            raise ValueError(error)
+        sources[owner] = source
+    if sources.keys() != definitions or len(set(sources.values())) != len(definitions):
+        raise ValueError(error)
+    for link, relation in placements.items():
+        parent = sources[link.RelatingProductDefinition()]
+        child = sources[link.RelatedProductDefinition()]
+        if {relation.Rep1(), relation.Rep2()} != {parent, child}:
+            raise ValueError(error)
+
+    targets = {}
+    for relation in relationships:
+        source, target = relation.Rep1(), relation.Rep2()
+        if (type(relation) is not StepRepr_ShapeRepresentationRelationship or source in targets
+                or type(target) is not StepShape_AdvancedBrepShapeRepresentation
+                or source.NbItems() != 1 or source.ContextOfItems() != target.ContextOfItems()):
+            raise ValueError(error)
+        frames = [target.ItemsValue(i) for i in range(1, target.NbItems() + 1)
+                  if isinstance(target.ItemsValue(i), StepGeom_Axis2Placement3d)]
+        if frames != [source.ItemsValue(1)] or target.NbItems() < 2:
+            raise ValueError(error)
+        targets[source] = target
+    if (targets.keys() != {sources[leaf] for leaf in leaves}
+            or len(set(targets.values())) != len(leaves)
+            or shape_reps != set(sources.values()) | set(targets.values())):
+        raise ValueError(error)
+    return targets
+
+
 def _split_reader(source, *, allow_compound=False, allow_multibody=False):
     """Check links and bound the occurrence graph before XCAF can follow references."""
     import io
@@ -368,7 +409,10 @@ def _split_reader(source, *, allow_compound=False, allow_multibody=False):
     from OCP.STEPConstruct import STEPConstruct_ExternRefs
     from OCP.StepBasic import StepBasic_ProductDefinition
     from OCP.StepGeom import StepGeom_Axis2Placement3d
-    from OCP.StepRepr import StepRepr_ItemDefinedTransformation, StepRepr_NextAssemblyUsageOccurrence
+    from OCP.StepRepr import (
+        StepRepr_ItemDefinedTransformation, StepRepr_NextAssemblyUsageOccurrence,
+        StepRepr_RepresentationRelationship,
+    )
     from OCP.StepShape import (
         StepShape_ContextDependentShapeRepresentation, StepShape_ManifoldSolidBrep,
         StepShape_ShapeDefinitionRepresentation, StepShape_ShapeRepresentation,
@@ -403,7 +447,8 @@ def _split_reader(source, *, allow_compound=False, allow_multibody=False):
     refs.LoadExternRefs()
     if refs.NbExternRefs():
         raise ValueError("External STEP references are not supported.")
-    definitions, links, placements = set(), set(), set()
+    definitions, links, placements = set(), set(), {}
+    relationships, shape_reps = set(), set()
     children = defaultdict(list)
     solids, representations = set(), []
     if model.GlobalCheck().NbFails():
@@ -441,19 +486,22 @@ def _split_reader(source, *, allow_compound=False, allow_multibody=False):
                                  for d in directions])
                 if axes.shape != (2, 3) or not np.isfinite(axes).all() or np.linalg.matrix_rank(axes) != 2:
                     raise ValueError("Degenerate assembly placement axes.")
-            placements.add(link)
+            placements[link] = relation
+        elif isinstance(entity, StepRepr_RepresentationRelationship):
+            relationships.add(entity)
         elif isinstance(entity, StepShape_ManifoldSolidBrep):
             solids.add(entity)
         elif isinstance(entity, StepShape_ShapeDefinitionRepresentation):
             representations.append(entity)
         elif isinstance(entity, StepShape_ShapeRepresentation):
+            shape_reps.add(entity)
             for j in range(1, entity.NbItems() + 1):
                 if not isinstance(entity.ItemsValue(j), (StepGeom_Axis2Placement3d, StepShape_ManifoldSolidBrep)):
                     raise ValueError("Loose or mixed STEP geometry is not supported.")
     roots = definitions.difference(*children.values())
     if allow_compound and not links and not placements and len(roots) == 1 and 1 <= len(solids) <= 64:
         return reader, None, len(solids), warnings
-    if len(roots) != 1 or not links or placements != links:
+    if len(roots) != 1 or not links or placements.keys() != links:
         raise ValueError("Expected one STEP assembly with one placement per occurrence.")
     seen = set()
     quantities = defaultdict(int)
@@ -481,11 +529,15 @@ def _split_reader(source, *, allow_compound=False, allow_multibody=False):
     if len(solids) > len(leaves):
         if not allow_multibody:
             raise ValueError("Multi-solid assembly parts are supported only by STEP split.")
-        # Require direct, unambiguous ownership before expanding a multi-body assembly.
+        relationships.difference_update(placements.values())
+        targets = {}
+        if relationships:
+            targets = _indirect_breps(representations, definitions, leaves, relationships, placements, shape_reps)
         remaining = solids.copy()
         placed = 0
         for assignment in representations:
             rep = assignment.UsedRepresentation()
+            rep = targets.get(rep, rep)
             members = [rep.ItemsValue(i) for i in range(1, rep.NbItems() + 1)
                        if isinstance(rep.ItemsValue(i), StepShape_ManifoldSolidBrep)]
             if not members:
