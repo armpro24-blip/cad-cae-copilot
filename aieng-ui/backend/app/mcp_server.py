@@ -1030,7 +1030,7 @@ def _build_mcp_server(
         desktop = Desktop(document)
         tool_defs.append(dict(
             name="cad.document_dimension", requires_approval=True,
-            description="FreeCAD desktop copy: {} opens or checks status. Edit once: session, object, property, mm. Save as new file.",
+            description="FreeCAD copy: {} inspect/status. Send session + changes (listed lengths or sketch constraints) once.",
             input_schema=TOOL_SCHEMAS["cad.document_dimension"],
         ))
     listed_tools = {t["name"]: t["name"].replace(".", "_") for t in tool_defs}

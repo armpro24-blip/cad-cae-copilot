@@ -39,28 +39,60 @@ def active():
             and gui and gui.Document == doc and gui.activeView())
 
 
-def dimensions():
+def writable(obj, prop):
+    return ("ReadOnly" not in obj.getEditorMode(prop)
+            and "Immutable" not in obj.getPropertyStatus(prop))
+
+
+def snapshot():
     rows = []
+    expressions = {}
+    values = {}
     for obj in doc.Objects:
-        driven = {path.lstrip(".") for path, _ in obj.ExpressionEngine}
+        driven = {path.lstrip("."): expr for path, expr in obj.ExpressionEngine}
+        expressions[obj.Name] = driven
         for prop in obj.PropertiesList:
             if (obj.getTypeIdOfProperty(prop) != "App::PropertyLength"
-                    or prop in driven or "ReadOnly" in obj.getEditorMode(prop)
-                    or "Immutable" in obj.getPropertyStatus(prop)):
+                    or prop in driven or not writable(obj, prop)):
                 continue
             mm = getattr(obj, prop).Value
+            values[obj.Name, prop] = mm
             if math.isfinite(mm) and mm > 0:
                 rows.append(dict(object=obj.Name, property=prop, mm=mm))
-    return rows
+        if not obj.isDerivedFrom("Sketcher::SketchObject"):
+            continue
+        constraints = obj.Constraints
+        blocked = {c.First for c in constraints if c.Type == "Block" and c.IsActive}
+        for i, c in enumerate(constraints):
+            prop = f"Constraints[{i}]"
+            if (not c.Driving or prop in driven
+                    or (c.Name and "Constraints." + c.Name in driven)):
+                continue
+            values[obj.Name, prop] = c.Value
+            if (c.Type not in {"Distance", "DistanceX", "DistanceY", "Diameter", "Radius"}
+                    or not c.IsActive or c.InVirtualSpace or not writable(obj, "Constraints")
+                    or blocked.intersection((c.First, c.Second, c.Third))
+                    or not math.isfinite(c.Value) or c.Value <= 0):
+                continue
+            row = dict(object=obj.Name, property=prop, mm=c.Value, kind=c.Type, label=obj.Label)
+            if c.Name:
+                row["name"] = c.Name
+            rows.append(row)
+    return rows, expressions, values
 
 
-def validate():
+def validate(expected=None):
     doc.recompute()
+    for obj in doc.Objects:
+        if obj.isDerivedFrom("Sketcher::SketchObject") and obj.solve() != 0:
+            raise Rejected("Sketch solver failed")
     if not active() or any(not obj.isValid() or "Touched" in obj.State for obj in doc.Objects):
         raise Rejected("Invalid or inactive document")
     tips = [obj.Shape for obj in doc.Objects if not obj.InList and hasattr(obj, "Shape")]
     if not tips or any(shape.isNull() or not shape.isValid() for shape in tips):
         raise Rejected("Invalid final shape")
+    if expected is not None and snapshot()[1:] != expected:
+        raise Rejected("Dimension verification failed")
 
 
 class Observer:
@@ -111,32 +143,44 @@ def unique_fields(pairs):
 def edit():
     global doc
     data = json.loads(request.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
-    if not isinstance(data, dict) or data.keys() != {"object", "property", "mm"}:
+    batch = isinstance(data, dict) and data.keys() == {"changes"}
+    changes = data["changes"] if batch else [data]
+    if not isinstance(changes, list) or not 1 <= len(changes) <= 12:
         raise Rejected("Invalid edit")
-    name, prop, mm = data["object"], data["property"], data["mm"]
-    if (type(mm) not in (int, float) or not math.isfinite(mm) or mm <= 0
-            or not any(row["object"] == name and row["property"] == prop for row in listed)):
-        raise Rejected("Invalid dimension")
+    available = {(row["object"], row["property"]) for row in listed}
+    updates = {}
+    for change in changes:
+        if not isinstance(change, dict) or change.keys() != {"object", "property", "mm"}:
+            raise Rejected("Invalid edit")
+        key = change["object"], change["property"]
+        mm = change["mm"]
+        if (not all(isinstance(k, str) for k in key) or key not in available or key in updates
+                or type(mm) not in (int, float) or not math.isfinite(mm) or mm <= 0):
+            raise Rejected("Invalid dimension")
+        updates[key] = mm
     if (not active() or observer.changed or doc.HasPendingTransaction
             or Gui.activeDocument().Modified or Path(doc.FileName) != source
-            or fingerprint() != initial or dimensions() != listed or revision.exists()):
+            or fingerprint() != initial or snapshot() != baseline or revision.exists()):
         raise Rejected("Session changed")
     observer.stop()
-    setattr(doc.getObject(name), prop, mm)
-    validate()
+    expected = baseline[1], {**baseline[2], **updates}
+    for (name, prop), mm in updates.items():
+        obj = doc.getObject(name)
+        if prop.startswith("Constraints["):
+            obj.setDatum(int(prop[12:-1]), mm)
+        else:
+            setattr(obj, prop, mm)
+    validate(expected)
     staged = Path(tempfile.mkdtemp(dir=root)) / revision.name
     doc.saveAs(str(staged))
     App.closeDocument(doc.Name)
     doc = None
-    os.link(staged, revision)  # Atomic, never replace an existing revision.
+    doc = App.openDocument(str(staged))
+    validate(expected)
+    os.link(staged, revision)  # Publish only a verified revision, never replace.
     staged.unlink()
-    doc = App.openDocument(str(revision))
-    validate()
-    measured = getattr(doc.getObject(name), prop).Value
-    if measured != mm:
-        raise Rejected("Dimension verification failed")
-    return dict(status="completed", document=doc.Name, object=name, property=prop,
-                mm=measured, message="Verified revision")
+    result = {"changes": changes} if batch else data
+    return dict(status="completed", document=doc.Name, message="Verified revision", **result)
 
 
 def poll():
@@ -168,7 +212,7 @@ def restore_visibility():
 
 
 def start():
-    global doc, initial, listed, deadline
+    global doc, initial, baseline, listed, deadline
     try:
         if not App.GuiUp or App.listDocuments() or request.exists() or revision.exists():
             raise Rejected("Invalid GUI session")
@@ -179,7 +223,8 @@ def start():
         # Only the synchronous setup of our fresh copy precedes this baseline.
         Gui.activeDocument().Modified = False
         Gui.activeDocument().activeView().fitAll()
-        listed = dimensions()
+        baseline = snapshot()
+        listed = baseline[0]
         App.addDocumentObserver(observer)
         observer.watching = True
         deadline = time.monotonic() + 300
