@@ -1284,6 +1284,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             **({"thumbnail_png_base64": picture} if picture else {}),
             "tool": "aieng.convert",
             "status": "completed",
+            **({"geometry_warning": "Packaged only. No real STEP topology. Check the source or supply a readable copy."}
+               if step_enrichment and step_enrichment.get("topology_backend") != "occ" else {}),
             "out_path": result.get("out_path"),
             **({"imported": step_summary} if step_summary else {}),
             **({"mounting_on_this": f"Making a part that mounts on this one? Build it in these coordinates, then check it "

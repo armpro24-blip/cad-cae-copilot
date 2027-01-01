@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -104,6 +106,20 @@ class RunRecord:
 ToolHandler = Callable[[dict[str, Any], dict[str, Any]], Any]
 
 _REGISTRY: dict[str, dict[str, Any]] = {}
+_BUILDING = ContextVar("building_tools", default=None)
+
+
+@contextmanager
+def registering_builtins():
+    """Rebuild app-bound closures together; failed registration leaves live handlers intact."""
+    global _REGISTRY
+    pending = {key: meta for key, meta in _REGISTRY.items() if not meta.get("builtin")}
+    token = _BUILDING.set(pending)
+    try:
+        yield
+        _REGISTRY = pending
+    finally:
+        _BUILDING.reset(token)
 
 
 def register_tool(
@@ -137,7 +153,12 @@ def register_tool(
             agent uses the schema to construct valid tool calls. When omitted,
             consumers fall back to a permissive ``{"type": "object"}`` schema.
     """
-    _REGISTRY[name] = {
+    pending = _BUILDING.get()
+    registry = _REGISTRY if pending is None else pending
+    if name in registry:
+        raise ValueError(f"Duplicate tool name: {name}")
+    registry[name] = {
+        "builtin": pending is not None,
         "handler": handler,
         "requires_approval": requires_approval,
         "read_only": read_only,

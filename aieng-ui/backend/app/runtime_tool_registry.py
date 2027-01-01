@@ -327,16 +327,14 @@ def register_runtime_tools(*, active_settings: Any, app_context: Any) -> Runtime
     from .runtime_registry import opt as _opt
     from .runtime_registry import standards as _standards
 
-    aieng_handlers = _aieng.register_aieng_tools(_rt, active_settings, app_context, _schema)
-    _ai_preprocessing.register_ai_preprocessing_tools(_rt, active_settings, app_context, _schema)
-    _cad.register_cad_tools(_rt, active_settings, app_context, _schema)
-    _cae.register_cae_tools(_rt, active_settings, app_context, _schema)
-    opt_handlers = _opt.register_opt_tools(_rt, active_settings, app_context, _schema)
-    _standards.register_standards_tools(_rt, active_settings, app_context, _schema)
-
-
-
-    runtime_tools.register_engineering_template_tools(_rt, active_settings)
+    with _rt.registering_builtins():
+        aieng_handlers = _aieng.register_aieng_tools(_rt, active_settings, app_context, _schema)
+        _ai_preprocessing.register_ai_preprocessing_tools(_rt, active_settings, app_context, _schema)
+        _cad.register_cad_tools(_rt, active_settings, app_context, _schema)
+        _cae.register_cae_tools(_rt, active_settings, app_context, _schema)
+        opt_handlers = _opt.register_opt_tools(_rt, active_settings, app_context, _schema)
+        _standards.register_standards_tools(_rt, active_settings, app_context, _schema)
+        runtime_tools.register_engineering_template_tools(_rt, active_settings)
 
     return RuntimeToolHandlers(
         apply_shape_ir_patch=aieng_handlers["apply_shape_ir_patch"],

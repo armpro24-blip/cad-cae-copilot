@@ -2623,6 +2623,13 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         return result
 
     def _tool_cae_extract_solver_results(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        if "point_query" in inp:
+            from ..point_result import query
+
+            if set(inp) != {"point_query"}:
+                return {"status": "error", "code": "bad_input", "message": "Use point_query alone, without project options."}
+            return query(inp["point_query"])
+
         from .. import aieng_bridge
         from pathlib import Path as _Path
 
@@ -5090,9 +5097,9 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cae.extract_solver_results",
         _tool_cae_extract_solver_results,
         description=(
-            "Save FRD displacement and von Mises peaks to computed_metrics.json. Verified static "
-            "load_set_displacements or steady thermal-structural boundary_set_displacements: signed "
-            "global nodal Ux/Uy/Uz extrema (mm) per LOAD/temperature set, no continuous bounds."
+            "Read-only point_query alone: {} lists readers; otherwise static displacement. "
+            "Or project_id: save FRD displacement/von Mises peaks and signed global nodal extrema "
+            "(mm, verified LOAD/temperature sets, not continuous bounds)."
         ),
         input_schema=_schema("cae.extract_solver_results"),
     )

@@ -246,6 +246,10 @@ def _backend_is_responsive() -> bool:
         return False
 
 
+class _BackendOffline(urllib.error.URLError):
+    """Health check failed before any tool request was sent."""
+
+
 def _forward_to_backend(tool_name: str, args: dict[str, Any]) -> Any:
     """POST the tool call to the running backend; return its JSON result.
 
@@ -253,7 +257,7 @@ def _forward_to_backend(tool_name: str, args: dict[str, Any]) -> Any:
     can decide whether to fall back to in-process execution.
     """
     if not _backend_is_responsive():
-        raise urllib.error.URLError(
+        raise _BackendOffline(
             f"backend at {_BACKEND_URL} did not answer /api/health within "
             f"{_BACKEND_HEALTH_TIMEOUT_SECONDS}s"
         )
@@ -1163,25 +1167,17 @@ def _build_mcp_server(
             def _execute(args: dict[str, Any], scoped: bool) -> Any:
                 if name_ == "aieng.open_workbench":
                     return _coerce_result(_open_workbench(app, args))
-                if scoped or (_BACKEND_URL and name_ == "cad.edit_parameters"):
-                    # The backend may already have started the operation when
-                    # forwarding fails. Never retry under a different runtime.
+                local_point = name_ == "cae.extract_solver_results" and "point_query" in args
+                if scoped or (_BACKEND_URL and not local_point):
                     try:
                         return _finish(_forward_to_backend(name_, args))
                     except Exception as exc:
-                        return _coerce_result({"status": "error", "code": "forward_failed", "message": str(exc)})
-                # Prefer forwarding to the running backend so the UI sees live
-                # activity; fall back to in-process execution if it's down.
-                if _BACKEND_URL:
-                    try:
-                        return _finish(_forward_to_backend(name_, args))
-                    except urllib.error.URLError as exc:
-                        logger.warning(
-                            "backend forward failed for %s (%s); running in-process",
-                            name_, exc,
-                        )
-                    except Exception as exc:  # pragma: no cover
-                        logger.warning("backend forward error for %s: %s; running in-process", name_, exc)
+                        # Never replay a possibly committed edit, or bypass a backend denial.
+                        offline = isinstance(exc, _BackendOffline)
+                        if (scoped or name_ == "cad.edit_parameters" or isinstance(exc, urllib.error.HTTPError)
+                                or (is_mutation and not offline)):
+                            return _coerce_result({"status": "error", "code": "forward_failed", "message": str(exc)})
+                        logger.warning("Backend unavailable for %s (%s); running locally", name_, exc)
                 try:
                     result = app.state.invoke_local_tool(name_, args)
                 except KeyError as exc:

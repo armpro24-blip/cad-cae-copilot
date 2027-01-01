@@ -59,6 +59,19 @@ def _validated_snapshot(settings: Settings, pid: str):
             yield archive
 
 
+def _check_current_step(content: bytes) -> None:
+    # Legacy imports may package unreadable bytes. Unlike source/undo verification,
+    # current export accepts any transferable shape, including open surfaces.
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.STEPControl import STEPControl_Reader
+
+    reader = STEPControl_Reader()
+    if reader.ReadStream("model.step", BytesIO(content)) != IFSelect_RetDone:
+        raise ValueError("Cannot read the current STEP file.")
+    if not reader.TransferRoots() or reader.OneShape().IsNull():
+        raise ValueError("The current STEP file has no readable geometry.")
+
+
 def _verified_step(archive: zipfile.ZipFile, member: str) -> tuple[bytes, dict]:
     from .runtime_registry.step_pair import _read
 
@@ -226,6 +239,10 @@ def _export_step(settings: Settings, inp: dict[str, Any], stack: ExitStack) -> d
                         "message": f"Cannot export geometry/source.step: {exc}"}
         else:
             content, geometry_id = _wanted_geometry(settings, inp, pid)
+            try:
+                _check_current_step(content)
+            except Exception as exc:
+                return {"status": "error", "code": "invalid_step", "message": str(exc)}
             identity = {"geometry_id": geometry_id}
         target.parent.mkdir(exist_ok=True)
         if overwrite:

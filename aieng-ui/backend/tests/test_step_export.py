@@ -382,6 +382,31 @@ def test_undo_import_requires_verified_history(project, packaged):
     rejected()  # structurally valid but not the bound backup
 
 
+@pytest.mark.parametrize("data", [b"broken", b"ISO-10303-21; HEADER;"])
+def test_current_refuses_unreadable_import(project, tmp_path, data):
+    settings, _, pid = project
+    source = tmp_path / "broken.step"
+    source.write_bytes(data)
+    converted = runtime.invoke_tool("aieng.convert", {"project_id": pid, "sourcePath": str(source)})
+    assert converted["status"] == "completed", converted
+    assert "Packaged only" in converted["geometry_warning"]
+    result = runtime.invoke_tool("cad.export_step", {"project_id": pid, "output_path": "copy.step"})
+    assert result["status"] == "error" and result["code"] == "invalid_step", result
+    assert not (settings.projects_root / pid / "exports" / "copy.step").exists()
+    assert not (tmp_path / "copy.step").exists()
+
+
+def test_current_preserves_surface_step(project, tmp_path):
+    _, _, pid = project
+    source = tmp_path / "surface.step"
+    cad.export_step(cad.Box(1, 2, 3).faces()[0], str(source))
+    converted = runtime.invoke_tool("aieng.convert", {"project_id": pid, "sourcePath": str(source)})
+    assert converted["status"] == "completed", converted
+    result = runtime.invoke_tool("cad.export_step", {"project_id": pid, "output_path": "copy.step"})
+    assert result["status"] == "completed", result
+    assert Path(result["path"]).read_bytes() == source.read_bytes()
+
+
 def test_imported_step(project, tmp_path):
     settings, client, pid = project
     source = tmp_path / "original.step"
