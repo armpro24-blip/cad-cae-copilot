@@ -12,10 +12,37 @@ def _same(a: float, b: float) -> bool:
     return abs(a - b) <= 1e-4 * max(abs(a), abs(b))
 
 
+def _round(box: list[float], faces: list[dict[str, Any]]) -> list[float] | None:
+    """Diameter and length of a turned part along an axis of the model: one cylinder fills its box, and no flat side does."""
+    for face in faces:
+        axis, radius = face.get("axis"), face.get("radius")
+        if face.get("surface_type") != "cylinder" or not axis or not radius:
+            continue
+        along = max(range(3), key=lambda i: abs(axis[i]))
+        across = [i for i in range(3) if i != along]
+        if abs(axis[along]) < 0.9999 or any(abs(box[i + 3] - box[i] - 2 * radius) > 0.02 for i in across):
+            continue
+        sides = [f["bounding_box"] for f in faces if f.get("surface_type") == "plane" and f.get("bounding_box")]
+        if not any(abs(side[i + 3] - side[i]) < 0.01 and min(abs(side[i] - box[i]), abs(side[i] - box[i + 3])) < 0.01
+                   for side in sides for i in across):
+            return [round(2 * radius, 2), round(box[along + 3] - box[along], 2)]
+    return None
+
+
+def size_text(row: dict[str, Any]) -> str:
+    """``40 x 20 x 10``, or ``Ø18 x 50`` of a turned part."""
+    return "Ø" + " x ".join(f"{v:g}" for v in row["round_mm"]) if row.get("round_mm") else " x ".join(
+        f"{v:g}" for v in row.get("size_mm") or [])
+
+
 def part_rows(topology: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Group bodies that share name, volume and area. A mirrored part has both in common too."""
     rows: list[dict[str, Any]] = []
     cuts = bar_cuts(topology)
+    faces: dict[str, list[dict[str, Any]]] = {}
+    for item in (topology or {}).get("entities") or []:
+        if isinstance(item, dict) and item.get("type") == "face" and item.get("body_id"):
+            faces.setdefault(item["body_id"], []).append(item)
     for body in (topology or {}).get("entities") or []:
         if not isinstance(body, dict) or body.get("type") != "solid" or body.get("assembly") or not body.get("id"):
             continue
@@ -31,6 +58,8 @@ def part_rows(topology: dict[str, Any] | None) -> list[dict[str, Any]]:
                "_key": (name, volume, area) if sized else None}
         if isinstance(box, list) and len(box) == 6:
             row["size_mm"] = [round(box[i + 3] - box[i], 2) for i in range(3)]
+            if turned := _round(box, faces.get(body["id"], [])):
+                row["round_mm"] = turned
         if sized:
             row["volume_mm3"] = round(volume, 1)
         if body["id"] in cuts:

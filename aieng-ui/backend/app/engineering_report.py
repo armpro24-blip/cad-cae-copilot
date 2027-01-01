@@ -689,8 +689,11 @@ def _with_picture(body: str, picture: str | None) -> str:
     return body.replace(f"<p>{_PICTURE}</p>", image)
 
 
-def calculation_workbook(markdown: str) -> bytes:
-    """The text as an Excel sheet: a row per line, its tables with lines, and plain numbers as numbers."""
+def calculation_workbook(markdown: str) -> tuple[bytes, dict[str, Any], list[str]]:
+    """The text as an Excel sheet: a row per line, its tables with lines, plain numbers as numbers, formulas that calculate.
+
+    Also returns what the formulas give, and the cells that look like formulas but are text."""
+    from .sheet_formulas import calculate
     from .xlsx_file import Cents, Heading, workbook
 
     def value(cell: str) -> Any:
@@ -717,14 +720,16 @@ def calculation_workbook(markdown: str) -> bytes:
             widths += [10.0] * (max(map(len, rows[first - 1:])) - len(widths))
             for row in rows[first - 1:]:
                 for i, cell in enumerate(row):
-                    widths[i] = max(widths[i], min(len(str(cell)) * 1.1 + 2, 48.0))
+                    if not str(cell).startswith("="):
+                        widths[i] = max(widths[i], min(len(str(cell)) * 1.1 + 2, 48.0))
             continue
         index += 1
         if line.startswith("#"):
             rows.append([Heading(value(line.lstrip("# ")))])
         elif line.lower() != _PICTURE and not line.startswith("```") and (line or rows and rows[-1]):
             rows.append([value(line)] if line else [])
-    return workbook(rows, "Sheet1", widths, *tables)
+    calculated, left = calculate(rows, tables)
+    return workbook(rows, "Sheet1", widths, *tables), calculated, left
 
 
 def _calculation_html(markdown: str, picture: str | None = None) -> str:

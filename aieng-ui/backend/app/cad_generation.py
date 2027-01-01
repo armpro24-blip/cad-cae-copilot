@@ -1806,10 +1806,40 @@ def _collect_parts(shape, include_assemblies=False):
 """
 
 _PRODUCTION_CODE = """\
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepBndLib import BRepBndLib
+from OCP.Bnd import Bnd_Box
 from OCP.BRepCheck import BRepCheck_Analyzer as _AiengBRepCheck
 
 _aieng_bool_op = _aieng_build123d.Shape._bool_op
 _aieng_changed_operand = None
+_aieng_cutters = {}  # box of a cutter -> the box of what it was cut from, or None once it took something away
+
+
+def _aieng_watch_cut(args, tools, value):
+    # Six holes drawn beside the web of a pulley vanish without a word. The same hole may miss one plate and meet another.
+    def box(shapes):
+        found = Bnd_Box()
+        for shape in shapes:
+            BRepBndLib.Add_s(shape.wrapped, found, False)
+        return () if found.IsVoid() else tuple(round(v, 1) for v in found.Get())
+
+    try:
+        args, tools = [a for a in args if a.wrapped], [t for t in tools if t.wrapped]
+        if not args or not 0 < len(tools) <= 200 or any(a._dim != 3 for a in args):
+            return
+        before = sum(a.volume for a in args)
+        left = [value] if isinstance(value, _aieng_build123d.Shape) else list(value or [])
+        taken = before - sum(v.volume for v in left if v.wrapped) > 1e-9 * before
+        body = box(args)
+        for cutter in (box([t]) for t in tools):
+            beside = any(cutter[i + 3] <= body[i] or body[i + 3] <= cutter[i] for i in range(3))
+            if taken and not beside:
+                _aieng_cutters[cutter] = None
+            else:
+                _aieng_cutters.setdefault(cutter, body)
+    except Exception:  # a note is never worth a build
+        pass
 
 
 def _aieng_observe_boolean(self, args, tools, operation):
@@ -1818,10 +1848,14 @@ def _aieng_observe_boolean(self, args, tools, operation):
     global _aieng_changed_operand
     current = globals().get("result")
     wrapped = current.wrapped if isinstance(current, _aieng_build123d.Shape) else None
-    if wrapped is None:
-        return _aieng_bool_op(self, args, tools, operation)
-
     args, tools = list(args), list(tools)
+    cuts = isinstance(operation, BRepAlgoAPI_Cut)
+    if wrapped is None:
+        value = _aieng_bool_op(self, args, tools, operation)
+        if cuts:
+            _aieng_watch_cut(args, tools, value)
+        return value
+
     # Subtraction unwraps the right operand into fresh top-level shapes.
     operands = set(args + tools)
     involved = current in operands or (
@@ -1830,6 +1864,8 @@ def _aieng_observe_boolean(self, args, tools, operation):
     )
     invalid = involved and not _AiengBRepCheck(wrapped).IsValid()
     value = _aieng_bool_op(self, args, tools, operation)
+    if cuts:
+        _aieng_watch_cut(args, tools, value)
     if invalid and _AiengBRepCheck(wrapped).IsValid():
         _aieng_changed_operand = wrapped
     return value
@@ -2114,6 +2150,8 @@ else:
 # substitutions ride on it to reach the tool response.
 if _AIENG_HELPER_ADJUSTMENTS:
     _aieng_mesh_meta["helper_adjustments"] = _AIENG_HELPER_ADJUSTMENTS
+if _aieng_missed := [[cutter, body] for cutter, body in _aieng_cutters.items() if body]:
+    _aieng_mesh_meta["missed_cuts"] = _aieng_missed
 _aieng_apart = {
     name: len(part.solids()) for name, part, _ in _collect_parts(result)
     if name and len(part.solids()) > 1 and not _aieng_standard_part_metadata(part, name)}
@@ -4106,6 +4144,15 @@ def _add_build_notes(result: dict[str, Any], mesh_meta: Any) -> None:
             *(result.get("warnings") or []),
             f"In several separate pieces: {shown}{' and more' if len(apart) > 6 else ''}. Where one piece is meant, a cut "
             "went right through or the shapes do not overlap: fix it, or the part falls apart when it is made."]
+    if isinstance(missed := mesh_meta.get("missed_cuts"), list) and missed:
+        def reach(box: list[float]) -> str:
+            return ", ".join(f"{axis} {box[i]:g} to {box[i + 3]:g}" for i, axis in enumerate("XYZ"))
+
+        cutter, body = missed[0]
+        result["warnings"] = [
+            *(result.get("warnings") or []),
+            f"{len(missed)} cut{'s' if len(missed) > 1 else ''} took nothing away, so a hole or pocket is probably missing. "
+            f"The {'first ' if len(missed) > 1 else ''}cutter reaches {reach(cutter)}; it was cut from a body within {reach(body)}. Correct its place."]
     if warning := _INVALID_SOLID_WARNINGS.get(mesh_meta.get("invalid_solid")):
         result["warnings"] = [*(result.get("warnings") or []), warning]
     elif mesh_meta.get("boolean_validity_changed"):

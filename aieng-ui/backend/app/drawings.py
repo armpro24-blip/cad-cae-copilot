@@ -99,6 +99,7 @@ def _parts(settings: Any, project_id: str, material: str | None, topology: dict[
         bodies = item.get("bodies") or [item["part_name"]]
         own = [e for e in solids if e.get("id") in bodies or e.get("name") in bodies]
         parts.append({"quantity": item["quantity"], "name": item["part_name"], "size_mm": item.get("size_mm") or [],
+                      "round_mm": item.get("round_mm"),
                       "saw": saw_line(item["saw"]) if item.get("saw") else None,
                       "material": item.get("material") or (None if (item["part_name"] not in meant if meant else item["part_type"] == "standard_part")
                                                            else material), "weight_kg": item.get("unit_weight_kg"),
