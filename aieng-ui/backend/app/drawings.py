@@ -137,6 +137,74 @@ def part_step(settings: Any, project_id: str, wanted: str) -> bytes:
         return step.read_bytes().replace(b"aieng_part_name", name.encode("ascii"))
 
 
+def _drawn(script: str, files: list[Path]) -> None:
+    """Run a drawing script in its own process, with the limits of a CAD build."""
+    from .cad_generation import _CAD_DEFAULT_MAX_MEMORY_MB, _cad_env_limit
+
+    try:
+        done = run_limited(
+            [sys.executable, str(Path(__file__).with_name(script)), *map(str, files)],
+            timeout=_TIMEOUT_S, label="drawing", capture_output=True, stdin=subprocess.DEVNULL,
+            memory_mb=_cad_env_limit("AIENG_CAD_MAX_MEMORY_MB", _CAD_DEFAULT_MAX_MEMORY_MB),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise DrawingError(f"Drawing the part took longer than {_TIMEOUT_S} s.") from exc
+    if done.returncode:
+        lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise DrawingError(lines[-1].removeprefix("ValueError: ") if lines else "The drawing process failed.")
+
+
+def assembly_guide(settings: Any, project_id: str, options: dict[str, Any]) -> dict[str, Any]:
+    """Write drawings/assembly.pdf: the parts list, then a picture with its text for each of ``assembly_steps``."""
+    package, member, shown = _source(settings, project_id, {"title": options.get("title"), "parts_list": True,
+                                                            "material": options.get("material")})
+    with zipfile.ZipFile(package) as zf:
+        content = zf.read(member)
+        entities = json.loads(zf.read("geometry/topology_map.json")).get("entities") or []
+    bodies = {name: e["bounding_box"] for e in entities if e.get("type") == "solid" and e.get("bounding_box")
+              for name in (e.get("id"), e.get("name")) if name}
+    parts = [{**part, "item": i} for i, part in enumerate(shown["parts"], 1)]
+    left = {part["item"]: list(part["boxes"]) for part in parts}
+
+    def taken(wanted: str, number: int) -> dict[str, Any]:
+        name = wanted.strip().casefold()
+        for part in parts:
+            # "bolt_top" means bolt_top_1 .. bolt_top_4, also where the parts list counts them with other equal bolts.
+            named = part["boxes"] if part["name"].casefold() == name else [
+                bodies[b] for b in part["bodies"] if b in bodies
+                and name in (b.casefold(), re.sub(r"[ _-]+\d+$", "", b.casefold()))]
+            if named:
+                free = [box for box in named if box in left[part["item"]]]
+                if not free:
+                    raise DrawingError(f"Step {number}: {wanted} is already fitted in an earlier step.")
+                left[part["item"]] = [box for box in left[part["item"]] if box not in free]
+                return {"item": part["item"], "name": part["name"] if len(free) == len(part["boxes"]) else wanted, "boxes": free}
+        raise DrawingError(f"No part is called {wanted}. Parts here: {', '.join(p['name'] for p in parts)}.")
+
+    steps = [{"text": str(one.get("text") or ""), "from": one.get("from"),
+              "parts": [taken(str(name), i) for name in one.get("parts") or []]}
+             for i, one in enumerate(options["assembly_steps"], 1)]
+    if empty := [str(i) for i, one in enumerate(steps, 1) if not one["parts"]]:
+        raise DrawingError(f"Step {', '.join(empty)} adds no part. Put its text into the step before.")
+    folder = _folder(settings, project_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="aieng_guide_") as tmp:
+        files = [Path(tmp) / name for name in ("model.step", "assembly.pdf", "info.json", "result.json")]
+        files[0].write_bytes(content)
+        files[2].write_text(json.dumps({"title": shown["title"], "date": date.today().isoformat(),
+                                        "parts": parts, "steps": steps}), "utf-8")
+        _drawn("assembly_guide.py", files)
+        record = json.loads(files[3].read_text("utf-8"))
+        pdf = folder / "assembly.pdf"
+        try:
+            pdf.write_bytes(files[1].read_bytes())
+        except PermissionError as exc:
+            raise DrawingError("assembly.pdf is open in another program; close it and try again.") from exc
+    if missing := [part["name"] for part in parts if left[part["item"]]]:
+        record["warnings"].append(f"In no step, so the worker never sees them fitted: {', '.join(missing)}.")
+    return {**record, "pdf_path": str(pdf)}
+
+
 def _fit_limits(shown: dict[str, Any]) -> list[str]:
     """The limits of each ISO 286 class in mm, as workshops look them up for the turner."""
     found = ((f, iso286(f["diameter_mm"], f["tolerance"])) for f in shown.get("fits") or [])
@@ -163,8 +231,6 @@ def _saved(settings: Any, project_id: str) -> dict[str, Any] | None:
 
 def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[str, Any]:
     """Write drawings/drawing.{pdf,dxf} from the current geometry and return what is on it."""
-    from .cad_generation import _CAD_DEFAULT_MAX_MEMORY_MB, _cad_env_limit
-
     options = {k: options[k] for k in OPTIONS if options.get(k)}
     package, member, shown = _source(settings, project_id, options)
     folder = _folder(settings, project_id)
@@ -177,18 +243,7 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
         with zipfile.ZipFile(package) as zf:
             (work / "model.step").write_bytes(zf.read(member))
         (work / "info.json").write_text(json.dumps({**shown, "notes": [*(shown.get("notes") or []), *_fit_limits(shown)], "date": date.today().isoformat()}), "utf-8")
-        files = [str(work / n) for n in ("model.step", "drawing.dxf", "drawing.pdf", "info.json", "result.json")]
-        try:
-            done = run_limited(
-                [sys.executable, str(Path(__file__).with_name("drawing_sheet.py")), *files],
-                timeout=_TIMEOUT_S, label="drawing", capture_output=True, stdin=subprocess.DEVNULL,
-                memory_mb=_cad_env_limit("AIENG_CAD_MAX_MEMORY_MB", _CAD_DEFAULT_MAX_MEMORY_MB),
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise DrawingError(f"Drawing the part took longer than {_TIMEOUT_S} s.") from exc
-        if done.returncode:
-            lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
-            raise DrawingError(lines[-1].removeprefix("ValueError: ") if lines else "The drawing process failed.")
+        _drawn("drawing_sheet.py", [work / n for n in ("model.step", "drawing.dxf", "drawing.pdf", "info.json", "result.json")])
         record = {"options": options, "shown": shown, **json.loads((work / "result.json").read_text("utf-8"))}
         if rows := record.get("hole_table"):
             # Excel reads a CSV as UTF-8 only with the leading mark.

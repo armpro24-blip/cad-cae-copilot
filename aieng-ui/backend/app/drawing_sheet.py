@@ -389,6 +389,25 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                 return f"{_thread(2 * bores[0].r, threads)}{_diameter(2 * bores[0].r, True, fits)} THRU{chamfers}{keyed}"
             return f"FROM THIS SIDE: {in_order(stack, from_low[axis])}{keyed}"
 
+        def into_cross_hole(stack: list[Round]) -> tuple[str, int] | None:
+            """A passage drilled from one side until it meets another one, as in a valve block."""
+            for way, inward in ((-1, stack), (1, stack[::-1])):
+                mouth, face = inward[0], inward[0].lo if way < 0 else inward[0].hi
+                end = inward[-1].hi if way < 0 else inward[-1].lo
+                tip = [end if i == axis else v for i, v in enumerate(centre)]
+                if (any(r.is_cone for r in stack) or any(a.r < b.r + TOL for a, b in zip(inward, inward[1:]))
+                        or not any(math.dist(c, [face if i == axis else v for i, v in enumerate(centre)]) < TOL
+                                   and abs(radius - mouth.r) < TOL and opened for c, radius, opened in rims)
+                        or not clear(face + way, end + way * 10 * TOL) or enclosed(face + way * TOL)
+                        or not any(r.concave and r.axis != axis and r.lo - TOL <= tip[r.axis] <= r.hi + TOL
+                                   and math.dist([v for i, v in enumerate(tip) if i != r.axis],
+                                                 [v for i, v in enumerate(r.centre) if i != r.axis]) <= r.r + TOL for r in rounds)):
+                    continue
+                sizes = [f"{_thread(2 * r.r, threads)}{_diameter(2 * r.r, True, fits)} x {_num(abs((r.hi if way < 0 else r.lo) - face))} DEEP"
+                         for r in inward]
+                return f"{', '.join(sizes)} INTO CROSS HOLE", way
+            return None
+
         stacks: list[list[Round]] = []
         for r in sorted(members, key=lambda r: r.lo):
             if stacks and r.lo <= max(m.hi for m in stacks[-1]) + TOL:
@@ -430,6 +449,8 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                     one = bores[0]
                     holes.append((stack, f"{_thread(2 * one.r, threads)}{_diameter(2 * one.r, True, fits)} THRU ONE WALL",
                                   1 if open_ends[0] else -1))
+                elif crossed := into_cross_hole(stack):
+                    holes.append((stack, *crossed))
                 else:
                     unclear += 1
                 continue
@@ -519,9 +540,9 @@ def _levels(shape, rounds: list[Round], box) -> tuple[list[dict[float, float]], 
     return levels, slanted
 
 
-def _thread_fits(wanted: dict, drilled: list[float]) -> bool:
+def _thread_fits(wanted: dict, callouts: list[str]) -> bool:
     size = re.match(r"M(\d+(?:\.\d+)?)", wanted["thread"])
-    return any(abs(2 * r - wanted["hole_diameter_mm"]) < 0.01 for r in drilled) and (
+    return any(f"{wanted['thread']}, DRILL " in text for text in callouts) and (
         size is None or 0.7 * float(size[1]) < wanted["hole_diameter_mm"] < float(size[1]))
 
 
@@ -562,7 +583,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     holes, unclear = _holes(shape, rounds, threads, fits, from_low, keyways)
     drilled = [min(r.r for r in stack if not r.is_cone) for stack, *_ in holes]
     for wanted in threads:
-        if not _thread_fits(wanted, drilled):
+        if not _thread_fits(wanted, [text for _, text, _ in holes]):
             sizes = ", ".join(sorted({_num(2 * r) for r in drilled})) or "none"
             raise ValueError(f"No hole fits {wanted['thread']} at {_num(wanted['hole_diameter_mm'])} mm. Hole diameters here: {sizes}. "
                              "Give the drilled diameter, which is smaller than the thread.")
