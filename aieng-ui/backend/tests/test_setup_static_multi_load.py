@@ -347,7 +347,7 @@ def test_a_thermal_analysis_without_a_temperature_is_refused_before_the_solve(be
     assert patched["status"] in ("ok", "completed"), patched
     runtime.invoke_tool("cae.generate_mesh", {"project_id": project_id, "mesh_size_mm": 10})
     deck = runtime.invoke_tool("cae.generate_solver_input", {"project_id": project_id, "run_id": "run_001"})
-    assert deck["status"] == "error" and "needs a temperature on at least one face" in json.dumps(deck)
+    assert deck["status"] == "error" and "needs a temperature or convection on at least one face" in json.dumps(deck)
 
 
 def test_an_unavailable_analysis_is_refused_at_setup(beam) -> None:

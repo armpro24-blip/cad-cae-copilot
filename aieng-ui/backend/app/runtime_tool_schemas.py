@@ -126,7 +126,7 @@ _LOAD_PROPERTIES = {
         ),
     },
     "type": {
-        "type": "string", "enum": ["force", "pressure", "gravity", "torque", "remote_force", "point_force", "bearing"],
+        "type": "string", "enum": ["force", "pressure", "gravity", "torque", "remote_force", "point_force", "bearing", "heat", "convection"],
         "description": (
             "Only for bearing (pin force_n in a bore), point_force (at point_mm on the face) or gravity; else inferred."
         ),
@@ -137,6 +137,9 @@ _LOAD_PROPERTIES = {
         "type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
         "description": "Remote force adds moment; point_force acts there. Model coordinates fixed through edits.",
     },
+    "power_w": {"type": "number", "description": "Thermal: total heat in W into the face(s)."},
+    "film_w_m2k": {"type": "number", "description": "Thermal: convection, W/(m²·K), with ambient_c. Without at: every other free face."},
+    "ambient_c": {"type": "number"},
     "acceleration_g": {
         "type": "number",
         "description": "Multiples of 9.80665 m/s² (default 1), opposite machine acceleration.",
@@ -2367,10 +2370,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "description": (
                     "Single or simultaneous list, same-face forces sum. Use at with force_n/direction "
                     "(optional remote point_mm or type bearing), torque_n_m/direction or pressure_mpa, "
-                    "or {type:'gravity'}. One run per load case. Omit if unloaded."
+                    "or {type:'gravity'}; thermal: power_w, film_w_m2k. One run per load case. Omit if unloaded."
                 ),
                 "properties": _LOAD_PROPERTIES,
-                "items": {"type": "object", "properties": _LOAD_PROPERTIES},
+                # The same keys; written once, because every default tool definition costs context.
+                "items": {"type": "object", "description": "A load with the keys above."},
                 "minItems": 1,
             },
             "analysis_type": {
@@ -2378,7 +2382,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "enum": ["static", "modal", "frequency", "buckling", "buckle", "thermal", "heat_transfer", "thermal_structural", "thermal_stress"],
                 "description": (
                     "Static default. Buckling needs a load. Modal needs density, fix, no load. thermal: fix as "
-                    "{at,temperature_c} entries. thermal_structural: those plus a support."
+                    "{at,temperature_c} and/or load {at,power_w}, {film_w_m2k,ambient_c}. thermal_structural: those plus a support."
                 ),
             },
             "reference_temperature_c": {

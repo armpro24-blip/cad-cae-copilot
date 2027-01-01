@@ -90,7 +90,7 @@ def normalize_load_case(payload: dict[str, Any]) -> dict[str, Any]:
     parse_supports(fix)
     loads = load_specs(payload.get("load"))
     for spec in loads:
-        if parse_load(spec)["kind"] != "gravity" and spec.get("at") in (None, "", []):
+        if parse_load(spec)["kind"] not in ("gravity", "convection") and spec.get("at") in (None, "", []):
             raise ValueError("state where the load acts (`load.at`)")
 
     acceptance_in = payload.get("acceptance", {})

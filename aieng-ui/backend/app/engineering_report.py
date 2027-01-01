@@ -245,10 +245,12 @@ def _load_requirements(package_path: Path) -> tuple[list[str], bool]:
             loads = []
             for spec in load_specs(case.get("load")):
                 load = parse_load(spec)
-                unit = {"pressure": "MPa", "gravity": "g", "torque": "N·m"}.get(load["kind"], "N")
+                unit = {"pressure": "MPa", "gravity": "g", "torque": "N·m", "heat": "W", "convection": "W/(m²·K)"}.get(load["kind"], "N")
                 text = f"{load['size']:g} {unit}"
                 if load["direction"]:
                     text += f" along {spec.get('direction', load['direction'])}"
+                if "ambient_c" in load:
+                    text += f" to {load['ambient_c']:g} °C"
                 if load["at"]:
                     text += f" on {load['at']}"
                 if load["point"]:

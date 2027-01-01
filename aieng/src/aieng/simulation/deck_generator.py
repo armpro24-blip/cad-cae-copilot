@@ -69,6 +69,7 @@ from aieng.simulation.cae_mapping_writer import mapping_target_id
 from aieng.simulation.support_constraints import constraint_lines
 from aieng.simulation.surface_loads import (
     BODY_AND_RESULTANT_LOADS,
+    HEAT_LOADS,
     WHOLE_PART,
     bearing_forces,
     point_forces,
@@ -467,19 +468,20 @@ def generate_solver_input_package(
                 )
 
     bcs = _resolve_boundary_conditions(setup, parsed_bcs, cae_mapping, warnings)
-    if not bcs:
+    loads = _resolve_loads(setup, parsed_loads, cae_mapping, warnings)
+    cooled = any(load.get("kind") == "convection" for load in loads)
+    if not bcs and not (cooled and analysis_type == "thermal"):
         missing.append("boundary_conditions")
-    elif analysis_type in ("thermal", "thermal_structural") and not any(
+    elif analysis_type in ("thermal", "thermal_structural") and not cooled and not any(
         int(bc.get("dof_start") or 1) <= 11 <= int(bc.get("dof_end") or 3) for bc in bcs
     ):
         # CalculiX otherwise stops with "too many cutbacks".
         raise MissingSetupError(
-            f"A {analysis_type} analysis needs a temperature on at least one face. Add a boundary condition with "
+            f"A {analysis_type} analysis needs a temperature or convection on at least one face. Add a boundary condition with "
             "dof_start 11, dof_end 11 and the temperature as value through cae.apply_setup_patch.",
             missing_items=["temperature_boundary_conditions"],
         )
 
-    loads = _resolve_loads(setup, parsed_loads, cae_mapping, warnings)
     # Loads are required for static and buckling (the reference perturbation
     # load), but a modal (`*FREQUENCY`) analysis solves for natural frequencies
     # of the unloaded structure, and a steady-state `thermal` analysis is driven
@@ -782,6 +784,9 @@ def _resolve_loads(
                     mapped_loads.append({**_pressure_entry(load), "target": nset})
                     continue
                 _refuse_unsupported_loads([load])
+                if load.get("type") in HEAT_LOADS:
+                    mapped_loads.append({**_heat_entry(load), "target": nset})
+                    continue
                 if load.get("type") in BODY_AND_RESULTANT_LOADS:
                     mapped_loads.append({**_resultant_entry(load), "target": nset})
                     continue
@@ -869,6 +874,9 @@ def _normalize_parsed_loads(loads: list[Any]) -> list[dict[str, Any]]:
             out.append(_pressure_entry(load))
             continue
         _refuse_unsupported_loads([load])
+        if load.get("type") in HEAT_LOADS:
+            out.append(_heat_entry(load))
+            continue
         if load.get("type") in BODY_AND_RESULTANT_LOADS:
             out.append(_resultant_entry(load))
             continue
@@ -900,7 +908,23 @@ def _normalize_parsed_loads(loads: list[Any]) -> list[dict[str, Any]]:
 
 
 #: A load with no type is a force; a heat flux is a load on DOF 11.
-_LOAD_TYPES = ("force", "pressure", "heat_flux", *BODY_AND_RESULTANT_LOADS)
+_LOAD_TYPES = ("force", "pressure", "heat_flux", *HEAT_LOADS, *BODY_AND_RESULTANT_LOADS)
+
+
+def _heat_entry(load: dict[str, Any]) -> dict[str, Any]:
+    """Heat (W) or convection (W/(m²·K) to a fluid in °C) in the deck's mm-tonne-s units, where power is in mW."""
+    name = load.get("id", "unknown")
+    keys = ("power_w",) if load["type"] == "heat" else ("film_w_m2k", "ambient_c")
+    try:
+        values = [float(load[key]) for key in keys]
+    except (KeyError, TypeError, ValueError):
+        values = [math.nan]
+    if not all(map(math.isfinite, values)) or not values[0] or (len(values) > 1 and values[0] < 0):
+        raise MissingSetupError(f"{load['type']} load '{name}' needs {' and '.join(keys)}.")
+    entry = {"id": name, "target": load.get("target"), "kind": load["type"], "group": load.get("load_group") or name}
+    if load["type"] == "heat":
+        return {**entry, "value": values[0] * 1000}
+    return {**entry, "film": values[0] / 1000, "ambient": values[1]}
 
 
 def _resultant_entry(load: dict[str, Any]) -> dict[str, Any]:
@@ -1186,6 +1210,33 @@ def _pressure_lines(
         for facet in sorted(facets, key=lambda f: (f.element_id, f.face_number)):
             out.append(f"{facet.element_id}, P{facet.face_number}, {value}")
     return out
+
+
+def _heat_lines(loads: list[dict[str, Any]], held: set[str], surfaces: _LoadSurfaces) -> list[str]:
+    """``*CFLUX`` and ``*FILM`` of the heat put in and the convection that takes it out.
+
+    Convection on the whole part acts on every free face that has no heat, temperature or convection of its own."""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for load in loads:
+        groups.setdefault((load["kind"], load["group"]), []).append(load)
+    taken = {facet for target in {str(load["target"]) for load in loads} - {WHOLE_PART} | held
+             for facet in surfaces.facets(target)}
+    flux: dict[int, float] = {}
+    film: list[str] = []
+    for (kind, group), members in groups.items():
+        targets = {str(member["target"]) for member in members}
+        facets = ([f for f in surfaces.free if f not in taken] if WHOLE_PART in targets
+                  else list(dict.fromkeys(f for target in sorted(targets) for f in surfaces.facets(target))))
+        if not facets:
+            raise DeckGenerationError(f"{kind} load '{group}' covers no face of the mesh.")
+        if kind == "heat":
+            for node, share in surfaces._sl.consistent_weights(facets, surfaces.nodes).items():
+                flux[node] = flux.get(node, 0.0) + share * members[0]["value"]
+        else:
+            tail = f"{_fmt_card_number(members[0]['ambient'])}, {_fmt_card_number(members[0]['film'])}"
+            film += [f"{f.element_id}, F{f.face_number}, {tail}" for f in facets]
+    return ((["*CFLUX"] + [f"{node}, 11, {flux[node]:.8g}" for node in sorted(flux)] if flux else [])
+            + (["*FILM"] + film if film else []))
 
 
 def _extract_solid_section_materials(source_deck_text: str) -> set[str]:
@@ -1481,7 +1532,8 @@ def _assemble_deck(
     # ---- Step (analysis-type-specific; CalculiX *CLOAD is step-dependent, so
     #      loads are emitted inside the step here, not before it) ----
     lines.append(f"** --- Step ({analysis_type}) ---")
-    lines += _step_block(analysis_type, solver_settings, loads, warnings, surfaces, cycle_step)
+    lines += _step_block(analysis_type, solver_settings, loads, warnings, surfaces, cycle_step,
+                         {str(bc.get("target")) for bc in boundary_conditions if bc.get("dof_start") == 11})
 
     return "\n".join(lines) + "\n"
 
@@ -1721,6 +1773,7 @@ def _step_block(
     warnings: list[str],
     surfaces: _LoadSurfaces | None = None,
     cycle_step: list[str] | None = None,
+    held_temperatures: set[str] = frozenset(),
 ) -> list[str]:
     """Build the analysis-type-specific *STEP block.
 
@@ -1738,6 +1791,12 @@ def _step_block(
     ss = solver_settings if isinstance(solver_settings, dict) else {}
     step_name = _resolve_step_name(solver_settings)
     surfaces = surfaces or _LoadSurfaces("")
+    heat_loads = [ld for ld in loads if ld.get("kind") in HEAT_LOADS]
+    if heat_loads and analysis_type not in ("thermal", "thermal_structural"):
+        raise DeckGenerationError(
+            f"Heat and convection act in a thermal or thermal_structural analysis, not in a {analysis_type} one.")
+    heat_cards = _heat_lines(heat_loads, held_temperatures, surfaces) if heat_loads else []
+    loads = [ld for ld in loads if ld not in heat_loads]
     gravity_loads = [ld for ld in loads if ld.get("kind") == "gravity"]
     resultant_loads = [ld for ld in loads if "kind" in ld and ld not in gravity_loads]
     force_loads = [ld for ld in loads if "pressure" not in ld and "kind" not in ld]
@@ -1814,7 +1873,7 @@ def _step_block(
         # distributed like a force) is an optional in-step driver. NT = nodal
         # temperature output.
         block = [f"*STEP, NAME={step_name}", "*HEAT TRANSFER, STEADY STATE"]
-        block += _cflux_lines()
+        block += _cflux_lines() + heat_cards
         block += ["*NODE FILE", "NT", "*END STEP"]
         return block
 
@@ -1837,7 +1896,7 @@ def _step_block(
             block += ["*CFLUX"] + _distributed_lines(
                 heat, surfaces, warnings, dof_of=lambda _load: 11, kind="Heat flux",
             )
-        block += _mechanical_lines(mechanical)
+        block += heat_cards + _mechanical_lines(mechanical)
         block += ["*NODE FILE", "NT, U", "*EL FILE", "S", "*END STEP"]
         return block
 

@@ -458,7 +458,7 @@ def _describe_cae_setup(package_path: Path) -> list[str]:
                     targets = together.pop(str(load["load_group"]), [])
                     if not targets:
                         continue
-                where = "" if load.get("type") == "gravity" else f" on {'; '.join(map(_render, targets))}"
+                where = "" if load.get("target") == "EALL" else f" on {'; '.join(map(_render, targets))}"
                 if len(targets) > 1:
                     where += " (one load shared by these faces)"
                 lines.append(f"load: {special}{where}")
@@ -781,7 +781,7 @@ def _validate_cae_mapping_for_solver(package_path: Path) -> dict[str, Any]:
         if isinstance(bc, dict) and bc.get("target"):
             referenced.add(str(bc["target"]))
     for load in parsed_loads.get("loads") or []:
-        if isinstance(load, dict) and load.get("target") and load.get("type") != "gravity":
+        if isinstance(load, dict) and load.get("target") and load["target"] != "EALL":
             referenced.add(str(load["target"]))
 
     # A load/BC may target an `@face:<id>` pointer instead of a named NSET —
@@ -1754,6 +1754,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                     "message": f"analysis_type {analysis_type!r} is not available. Supported: "
                                f"{', '.join(supported_analysis_types())}."}
         modal = normalize_analysis_type(solver_settings) == "modal"
+        thermal = normalize_analysis_type(solver_settings) == "thermal"
         if "num_modes" in inp:
             count = inp["num_modes"]
             if not modal or type(count) is not int or not 1 <= count <= 100:
@@ -1781,7 +1782,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             # modulus is under a key the deck generator does not read used to pass,
             # and the run was refused only at deck generation, after meshing
             # (H-CCX round 6: {"E_mpa": 200000, "nu": 0.3}).
-            if "youngs_modulus" not in (_sr._canonical_material(material_record).get("elastic") or {}):
+            if not thermal and "youngs_modulus" not in (_sr._canonical_material(material_record).get("elastic") or {}):
                 return {
                     "status": "error",
                     "code": "material_incomplete",
@@ -1801,7 +1802,12 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
 
         # ── Faces ───────────────────────────────────────────────────────────
         fix_intent = inp.get("fix")
-        if fix_intent in (None, "", []):
+        try:
+            load_kinds = [_intent.load_kind(spec) for spec in _intent.load_specs(inp.get("load"))]
+        except _intent.SetupSpecError as exc:
+            return exc.refusal()
+        # In a thermal analysis convection can settle the temperatures; check_thermal asks for one of the two.
+        if fix_intent in (None, "", []) and not thermal:
             return {
                 "status": "error",
                 "code": "missing_fix",
@@ -1811,9 +1817,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 ),
             }
         try:
-            supports = _intent.parse_supports(fix_intent)
-            _intent.check_thermal(normalize_analysis_type(solver_settings), supports,
-                                  inp.get("load") not in (None, [], {}), inp.get("reference_temperature_c"))
+            supports = _intent.parse_supports(fix_intent) if fix_intent not in (None, "", []) else []
+            _intent.check_thermal(normalize_analysis_type(solver_settings), supports, load_kinds, inp.get("reference_temperature_c"))
         except _intent.SetupSpecError as exc:
             return exc.refusal()
         for support in supports:
@@ -1845,16 +1850,16 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             for index, spec in enumerate(load_specs):
                 label = "load" if len(load_specs) == 1 else f"load[{index}]"
                 parsed = _intent.parse_load(spec, label)
-                if parsed["size"] < 0 and parsed["kind"] != "pressure":
+                if parsed["size"] < 0 and parsed["kind"] not in ("pressure", "heat"):
                     if "direction" not in spec:
                         raise _intent.SetupSpecError(
                             "bad_direction", f"{label} is negative and has no direction. Give a positive size and "
                             "the direction it acts in, e.g. \"-Z\" or \"+Z\".")
                     reversed_loads.append(label)
-                if parsed["kind"] != "pressure" and "direction" not in spec:
+                if parsed["direction"] and "direction" not in spec:
                     assumed_directions.append(label)
                 hit = None
-                if parsed["kind"] != "gravity":
+                if parsed["kind"] != "gravity" and not (parsed["kind"] == "convection" and spec.get("at") in (None, "", [])):
                     hit = _intent.resolve_face_intent(topology, spec.get("at"))
                     if hit["status"] != "ok":
                         return {
@@ -1862,7 +1867,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                             "code": f"load_{hit['status']}",
                             "message": f"Could not pin down where {label} acts: {hit['reason']}",
                             "candidates": hit.get("candidates") or [],
-                            "resolved": {"fix": supports[0]["hit"], "load": hit},
+                            "resolved": {"fix": supports[0]["hit"] if supports else None, "load": hit},
                         }
                     _intent.check_surfaces(topology, parsed["kind"], hit["face_ids"])
                     if parsed["kind"] == "point_force":
@@ -2083,15 +2088,17 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                 "gravity": {"acceleration_mm_s2": load["size"] * _intent.STANDARD_GRAVITY_MM_S2},
                 "torque": {"torque_n_m": load["size"]},
                 "pressure": {"pressure_mpa": load["size"]},
+                "heat": {"power_w": load["size"]},
+                "convection": {"film_w_m2k": load["size"], "ambient_c": load.get("ambient_c")},
             }.get(load["kind"], {"total_force_n": load["size"]})}
             if load["point"]:
                 common["point_mm"] = load["point"]
-            if load["kind"] == "gravity":
+            if not load["direction"]:
+                del common["direction"]
+            if not load["hit"]:
                 loads.append({"id": f"load_{len(loads) + 1:03d}", "target": "EALL", **common})
                 continue
-            if load["kind"] == "pressure":
-                del common["direction"]
-            else:
+            if load["kind"] != "pressure":
                 # Each face states the whole load; the deck applies it once over the group.
                 common["load_group"] = f"load_{len(loads) + 1:03d}"
             for fid in load["hit"]["face_ids"]:
@@ -2151,7 +2158,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             except ValueError as exc:
                 return {"status": "error", "code": "setup_write_failed", "message": str(exc)}
             # Fewer supports or loads than before: a row kept for a removed one is refused on writing.
-            # A gravity load reuses the id of a face load but binds no face.
+            # A load on the whole part reuses the id of a face load but binds no face.
             removed = earlier_ids - {item["id"] for item in bindings if item["target"].startswith("@face:")}
             rows = mapping.get("mappings")
             if removed and isinstance(rows, list):
@@ -2221,7 +2228,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         other_loads = [load for load in parsed_loads if load["kind"] != "force"]
         for load in other_loads:
             stored = next(e for e in loads if e["type"] == load["kind"]
-                          and (load["hit"] is None or e["target"] == f"@face:{load['hit']['face_ids'][0]}"))
+                          and (e["target"] == "EALL" if load["hit"] is None else e["target"] == f"@face:{load['hit']['face_ids'][0]}"))
             summary_lines.append("load: " + str(_intent.describe_load(stored)) + (
                 " on " + "; ".join(_intent.describe_face(faces_by_id[fid], body_names)
                                    for fid in load["hit"]["face_ids"] if fid in faces_by_id)
@@ -2244,7 +2251,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
              "total_force_n": g["force_n"], "direction": g["direction"]}
             for g in load_groups
         ] + [
-            {"type": load["kind"], "size": load["size"], "direction": load["direction"],
+            {"type": load["kind"], "size": load["size"],
+             **{k: load[k] for k in ("direction", "ambient_c") if load.get(k) is not None},
              **({"point_mm": load["point"]} if load["point"] else {}),
              **({"face_pointers": [f"@face:{f}" for f in load["hit"]["face_ids"]],
                  "why": load["hit"]["reason"], "confidence": load["hit"]["confidence"]} if load["hit"] else {})}

@@ -279,6 +279,51 @@ def test_temperatures_in_words_give_the_field_and_the_stress(bench) -> None:
     assert solve()["max_von_mises_stress"] == pytest.approx(69000 * 2.36e-5 * 80, rel=1e-3)
 
 
+def _temperatures(bench, pid, pkg) -> dict:
+    solved = bench["runtime"].invoke_tool("cae.run_simulation_pipeline", {"project_id": pid, "mesh_size_mm": 5.0})
+    assert solved["status"] in ("ok", "completed"), solved
+    return {node: value[0] for node, value in _frd(pkg)["NDTEMP"].items()}
+
+
+def test_heat_that_leaves_through_the_air_gives_the_temperature(bench) -> None:
+    """A fin with heat at its root, cooled all round: theta(x) = Q cosh(m(Lc-x)) / (k A m sinh(m Lc))."""
+    pid, pkg = _build(bench, _bar(100.0), "fin")
+    conductivity, film, power, ambient = 20.0, 50.0, 1.0, 40.0
+    material = {"name": "stainless steel", "thermal_conductivity_w_mk": conductivity}
+    result = _setup(bench, pid, material=material, analysis_type="thermal", fix=None, load=[
+        {"at": "left", "power_w": power}, {"film_w_m2k": film, "ambient_c": ambient}])
+    assert result["status"] == "ok" and result["warnings"] == [], result
+    assert any("heat 1 W" in line for line in result["summary"]), result["summary"]
+    field, nodes = _temperatures(bench, pid, pkg), _nodes(pkg)
+    spans = [max(p[i] for p in nodes.values()) - min(p[i] for p in nodes.values()) for i in (1, 2)]
+    area, rim = spans[0] * spans[1] / 1e6, 2 * sum(spans) / 1e3
+    m = math.sqrt(film * rim / (conductivity * area))
+    reach = 0.1 + area / rim
+    start = min(p[0] for p in nodes.values())
+    for end in (0.05, 0.1):
+        across = [t for n, t in field.items() if abs(nodes[n][0] - start - end * 1000) < 1e-3]
+        rise = power * math.cosh(m * (reach - end)) / (conductivity * area * m * math.sinh(m * reach))
+        assert across and sum(across) / len(across) - ambient == pytest.approx(rise, rel=0.02)
+
+
+@pytest.mark.parametrize("analysis", ["thermal", "thermal_structural"])
+def test_air_on_one_face_and_a_fixed_temperature_on_the_other(bench, analysis) -> None:
+    pid, pkg = _build(bench, _bar(100.0), "wall")
+    material = {"name": "filled plastic", "thermal_conductivity_w_mk": 2.0}
+    fix = [{"at": "left", "temperature_c": 90}]
+    if analysis == "thermal_structural":
+        material |= {"youngs_modulus_mpa": 3000, "poisson_ratio": 0.35, "thermal_expansion_per_k": 5e-5}
+        fix += [{"at": side, "type": "sliding"} for side in ("left", "front", "bottom")]
+    result = _setup(bench, pid, material=material, analysis_type=analysis, fix=fix, reference_temperature_c=20,
+                    load={"at": "right", "type": "convection", "film_w_m2k": 20, "ambient_c": 10})
+    assert result["status"] == "ok", result
+    field, nodes = _temperatures(bench, pid, pkg), _nodes(pkg)
+    last = max(p[0] for p in nodes.values())
+    # The same flux crosses the bar (L/k = 0.05) and the air film (1/h = 0.05): half the 80 degrees each.
+    surface = [t for n, t in field.items() if abs(nodes[n][0] - last) < 1e-6]
+    assert surface and all(t == pytest.approx(50, abs=0.05) for t in surface)
+
+
 def test_a_part_that_can_still_move_is_refused_by_name(bench) -> None:
     pid, pkg = _build(bench, """from build123d import *
 shaft = Cylinder(10, 60)
@@ -296,6 +341,7 @@ result = Compound(children=[shaft])
 
 
 _HOT = {"at": "top", "temperature_c": 100}
+_AIR = {"film_w_m2k": 8, "ambient_c": 40}
 
 
 @pytest.fixture(scope="module")
@@ -328,6 +374,11 @@ result = Compound(children=[plate])
     ({"analysis_type": "thermal", "load": None, "fix": ["bottom", _HOT]}, "not_thermal"),
     ({"analysis_type": "thermal", "fix": _HOT}, "not_thermal"),
     ({"analysis_type": "thermal", "load": None, "fix": _HOT, "material": "Al6061-T6"}, "material_incomplete"),
+    ({"load": {"at": "top", "power_w": 20}}, "temperature_not_used"),
+    ({"analysis_type": "thermal", "fix": None, "load": {"at": "top", "power_w": 20}}, "missing_temperature"),
+    ({"analysis_type": "thermal", "fix": None, "load": {"film_w_m2k": 8}}, "bad_load"),
+    ({"analysis_type": "thermal", "fix": None, "load": [_AIR, {"at": "top", "force_n": 5}]}, "not_thermal"),
+    ({"analysis_type": "thermal", "fix": None, "load": {**_AIR, "film_w_m2k": -8}}, "bad_load"),
     ({"analysis_type": "thermal_structural", "fix": _HOT, "reference_temperature_c": 20}, "missing_support"),
     ({"analysis_type": "thermal_structural", "fix": ["bottom", _HOT]}, "missing_reference_temperature"),
     ({"analysis_type": "thermal", "load": None, "fix": {"at": "top", "temperature_c": "100"}}, "bad_temperature"),
