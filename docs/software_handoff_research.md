@@ -162,6 +162,84 @@ The converter needs a fully read static solid model. Use a separate free referen
 
 Nine small conversions used three tetrahedra under a 12-unit force. All 18 solid displacement components matched MYSTRAN at output precision. The largest absolute difference across nine base reactions was 1.56e-15. MYSTRAN solved the Nastran controls directly. For Ansys and Abaqus the controls were equivalent Nastran models. The six public inputs with grounded springs or remote pilots still failed whole-file conversion, including beam models and a nonlinear case.
 
+### Compare S3 and S6 in CalculiX
+
+The first `aieng.convert_file` call with target `calculix` writes the linear file without running a solver. If `s6_proposal` is present, explain its reason and ask its question in chat. Only after the user confirms the clamped edge interpretation and both local solves, repeat the request with `confirm_s6` set to the proposal digest. A changed input or case needs a fresh proposal. Approval to omit data is separate.
+
+The screen covers a convex planar plate with a uniform section, zero offset, uniform normal pressure and a fully clamped straight side or perimeter. The minimum width to thickness ratio of 20 is a screening heuristic. The comparison accepts up to 512 triangles and source IDs through 4096. Each solve has a 20-second limit. Unsupported comparisons leave the ordinary conversion available.
+
+The new folder contains the unchanged S3 deck, a second deck with shared edge midpoints and a comparison at the same original node. Zero response or a normal force imbalance above 0.1% stops the comparison. On the [256-triangle test](#quadratic-triangle-trial), original node 153 gave 3.194161 with S3 and 420.9016 with S6. The difference calls for a refinement study before using the displacement for design.
+
+### Experimental shell transfer: unresolved bending error
+
+**Do not rely on equivalent bending response.** Three public inputs previously refused produced decks after selecting the static load case and consenting to named omissions. The displacement check failed on the triangle. All three are separate from the fixed input set.
+
+| Source and case | Vertical displacement, original to converted | Total vertical reaction |
+|---|---|---|
+| [MYSTRAN quadrilateral](https://github.com/MystranSolver/MYSTRANSolver/blob/85e09fd15e681d9927b0f092197a3b7eded2daa1/Build_Test_Cases/statics/cquad4_pshell_center.bdf), case 2, node 1013 | 1010.090 to 966.798 in CalculiX (−4.29%) | −2750 to −2749.994 |
+| [MYSTRAN triangle](https://github.com/MystranSolver/MYSTRANSolver/blob/85e09fd15e681d9927b0f092197a3b7eded2daa1/Build_Test_Cases/statics/ctria3_pshell_center.bdf), case 2, node 1013 | 832.3859 to 254.632 in CalculiX (−69.41%) | −1375 to −1375.0005 |
+| [CalculiX quadrilateral](https://github.com/SteveDoyle2/pyNastran/blob/dbe448e325e528121f875010b7b8ec9c0b2a41fd/pyNastran/converters/abaqus/models/force_cquad4.inp), nodes 2 and 3 | 0.00267289 to 0.002812544 in MYSTRAN (+5.22%) | −2 in both |
+
+The first two linear tests have one element each and deflections larger than the span. They test translation between solvers, not a physical design. The triangle discrepancy persists when both solvers bypass the converter (see below). A separate unit square with 12 by 12 quadrilaterals, clamped edges, thickness 0.04, modulus 1e7, Poisson ratio 0.3 and pressure −1 gave centre deflections of −2.18422e−5 (CalculiX) and −2.215088e−5 (MYSTRAN), versus −2.149875e−5 from thin plate theory.
+
+Scope: static isotropic shells with ordered nodes, thickness, offset, uniform face pressure, point forces and zero restraints on degrees of freedom 1 to 6. S3/S4 map to CTRIA3/CQUAD4 and SHELL181. CalculiX S8 maps to SHELL281 without reducing the order. The converter asks before omitting unused thermal data, stress allowables or nonstructural mass. It refuses mixed solids, laminates and unsupported loads. No commercial solver was run.
+
+#### Why the triangle differs
+
+The discrepancy follows the solver for this single-element clamp. Rewriting the original pressure deck for MYSTRAN preserved the tip displacement. An independently written CalculiX deck reproduced the converted result. Replacing pressure with identical nodal forces in both solvers preserved the gap.
+
+| Case 2 input | Solver | Tip displacement along Z | Total support reaction along Z |
+|---|---|---:|---:|
+| Original PLOAD2 | MYSTRAN 20.0.0 | 832.3859 | −1375 |
+| Converter PLOAD4 | MYSTRAN | 832.3859 | −1375 |
+| Independent FORCE | MYSTRAN | 832.3859 | −1375 |
+| Converted pressure | CalculiX 2.24 | 254.632 | −1375.00048 |
+| Handwritten pressure | CalculiX | 254.632 | −1375.00048 |
+| Independent CLOAD | CalculiX | 254.632 | −1375.00067 |
+
+To reproduce, use the linked triangle deck above, load 1993. The ordered XY vertices are (0, 0), (50, 0) and (50, 50) at Z = 0. Clamp all six degrees of freedom at the first two vertices. Use thickness 0.1, zero offset, elastic modulus 1e7 and Poisson ratio 0.25. Pressure 1.1 along +Z acts over area 1250. For the nodal controls replace pressure with 1375/3 along +Z at **each** vertex, including the two supports. Subtract the applied share at the supports from their summed CalculiX FORC to recover the reaction. Both faces at the free vertex had the same vertical displacement.
+
+The [CalculiX manual, section 6.2.11](https://www.dhondt.de/ccx_2.24.pdf#page=104) describes expansion of S3 into a wedge. [MYSTRAN has separate triangular shell bending routines](https://github.com/MystranSolver/MYSTRANSolver/blob/85e09fd15e681d9927b0f092197a3b7eded2daa1/Source/EMG/EMG4/TRIANGULAR_SHELL_ELEMENTS.f03#L155-L174). The test isolates a difference in the discrete response of the element and its supports. It does not identify a specific internal mechanism or establish which displacement is more accurate. Check mesh convergence before relying on bending results.
+
+#### Matched mesh refinement
+
+The two solvers did not converge together through 1,024 triangles. The table gives vertical tip displacement at (50, 50) in source length units. Changes use the previous mesh for each solver. The absolute gap uses MYSTRAN as the denominator, not as ground truth.
+
+| Triangles | MYSTRAN CTRIA3 | Change | CalculiX S3 | Change | Gap |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 832.3859 | — | 254.632 | — | 69.41% |
+| 4 | 540.6908 | -35.04% | 15.9695 | -93.73% | 97.05% |
+| 16 | 459.3186 | -15.05% | 1.2271 | -92.32% | 99.73% |
+| 64 | 436.649 | -4.94% | 0.905917 | -26.17% | 99.79% |
+| 256 | 430.2874 | -1.46% | 3.19416 | +252.59% | 99.26% |
+| 1024 | 428.3999 | -0.44% | 11.8977 | +272.48% | 97.22% |
+
+For case 2 above, divide each leg into 1, 2, 4, 8, 16 and 32 equal intervals. Split grid squares along the southwest to northeast diagonal and orient all faces toward +Z. Clamp all six degrees of freedom along Y = 0. Keep thickness and pressure unchanged. The converter wrote the CalculiX inputs from the corresponding MYSTRAN meshes. Checks covered node positions, ordered connectivity, material, offset, pressure and restraints. Total reaction balanced the applied 1375 within 0.001 at every level.
+
+The diagnostic required both absolute changes and the gap below 1% on two consecutive refinements. No level met all three conditions. MYSTRAN met its own change criterion once. CalculiX reached its lowest sampled displacement at 64 triangles and then rose sharply. An independent 64-triangle CalculiX input using equivalent nodal forces reproduced 0.905917 without conversion.
+
+At 4,096 triangles MYSTRAN failed to allocate memory during factorization under a 2 GiB process limit. There is no paired result at that level. This test establishes neither a common limit nor a physically accurate deflection.
+
+#### Quadratic triangle trial
+
+At 561 input nodes, 256 CalculiX S6 elements gave a tip displacement of 420.902. With the same node positions, 1,024 MYSTRAN CTRIA3 elements gave 428.3999 and 1,024 CalculiX S3 elements gave 11.8977. S6 needed fewer elements for close agreement in this case. Equal input node counts do not imply equal computational cost.
+
+These are direct [CalculiX 2.24 S6](https://www.dhondt.de/ccx_2.24.pdf#page=104) runs, separate from the converter. The gap uses the same saved MYSTRAN value of 428.3999 throughout. Change is relative to the preceding S6 mesh.
+
+| S6 elements | Input nodes | Tip displacement | Change | Absolute gap |
+|---:|---:|---:|---:|---:|
+| 1 | 6 | 404.218 | — | 5.645% |
+| 4 | 15 | 358.128 | -11.402% | 16.403% |
+| 16 | 45 | 365.121 | +1.953% | 14.771% |
+| 64 | 153 | 398.239 | +9.070% | 7.040% |
+| 256 | 561 | 420.902 | +5.691% | 1.750% |
+| 1024 | 2145 | 425.202 | +1.022% | 0.746% |
+| 4096 | 8385 | 426.487 | +0.302% | 0.447% |
+
+Only the last valid refinement met both 1% thresholds. The preceding change was 1.022%, so the two-successive-refinement test remains open. At 16,384 elements the solver reported completion but returned zero vertical displacements, zero vertical forces and a zero clamp total under nonzero pressure. We rejected that run. Reported peak job memory was 2,468 MiB despite a configured 2,048 MiB limit. The cause is unknown.
+
+To reproduce, retain the previous plate and pressure, share the exact midpoints of edges 12, 23 and 31, and clamp the midside nodes along Y = 0 as well. For N intervals per leg, subtract the pressure share 1375/(3N) from the solver's clamp force total in the DAT file. All seven accepted reactions balanced the load within 0.006. At 16 elements, replacing pressure with consistent nodal forces gave 365.119 versus 365.121. These linear results exceed the plate span and serve only as a numerical comparison.
+
 ### If the material is missing
 
 The agent asks before exporting a mesh without material data. After confirmation, retry `aieng.convert_file` with `mesh_only=true`. The output cannot be solved directly. Assign the material in the destination program. The converter reads back connectivity, named sets, links, supports and loads. It refuses a transfer that would discard an existing material or a set the target cannot represent.

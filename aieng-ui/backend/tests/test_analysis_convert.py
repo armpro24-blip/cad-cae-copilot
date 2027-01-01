@@ -577,3 +577,331 @@ def test_deformable_remote_connection_is_named(tmp_path):
     source = _connection(tmp_path, "cdb", _PILOT.replace("keyo,2,4,2", "keyo,2,4,1"))
     _, text, record = convert(source, "calculix")
     assert not text and any("remote pilot 7" in item for item in record["not_read"])
+
+
+def _plate(tmp_path, count=4):
+    path = tmp_path / "plate.inp"
+    nodes = [(0, 0), (1, 0), (1, 1), (0, 1), (.5, 0), (1, .5), (.5, 1), (0, .5)]
+    path.write_text("\n".join([
+        "*NODE", *(f"{i}, {x}, {y}, 0" for i, (x, y) in enumerate(nodes[:count], 1)),
+        f"*ELEMENT, TYPE=S{count}, ELSET=PLATE", "7, " + ", ".join(map(str, range(1, count + 1))),
+        STEEL, "*SHELL SECTION, ELSET=PLATE, MATERIAL=STEEL, OFFSET=SPOS", ".2",
+        "*BOUNDARY", "1, 1, 6", "*STEP", "*STATIC", "*DLOAD", "PLATE, P, -12",
+        "*CLOAD", "2, 1, 45", "*END STEP", "",
+    ]))
+    return path
+
+
+@pytest.mark.parametrize("count", [3, 4, 8])
+def test_shell_normal_offset_and_restraints(tmp_path, count):
+    name, data, _ = convert(_plate(tmp_path, count), "ansys")
+    assert name.endswith(".cdb") and "SECOFFSET,TOP" in data and "SFE,7,1,PRES,1,-12.0" in data
+    assert "D,1,ROTZ,0" in data and "F,2,FX,45.0" in data
+    source = tmp_path / name
+    source.write_text(data.replace("SFE,7,1,PRES,1,-12.0", "SFE,7,2,PRES,1,12.0"))
+    _, inp, _ = convert(source, "calculix")
+    assert f"TYPE=S{count}," in inp and "OFFSET=0.5\n0.2" in inp and "7, P, -12.0" in inp
+    assert "7, " + ", ".join(map(str, range(1, count + 1))) in inp
+    assert all(f"1, {i}, {i}" in inp for i in range(1, 7))
+    if count == 8:
+        with pytest.raises(AnalysisImportError, match="midside"):
+            convert(source, "nastran")
+        with pytest.raises(AnalysisImportError, match="S8R"):
+            convert(source, "abaqus")
+        return
+    name, bdf, _ = convert(source, "nastran")
+    assert ("CTRIA3*" if count == 3 else "CQUAD4*") in bdf
+    assert "-1.000000000E-01" in bdf and "SPC1,1,6,1" in bdf
+    source = tmp_path / name
+    source.write_text(bdf)
+    _, abaqus, _ = convert(source, "abaqus")
+    assert "OFFSET=0.5\n0.2" in abaqus and "7, P, -12.0" in abaqus and "2, 1, 45.0" in abaqus
+
+
+@pytest.mark.parametrize("old,new,issue", [
+    ("TYPE=S4", "TYPE=S4R", "S4R"),
+    ("*STEP", "*STEP, NLGEOM=YES", "NLGEOM"),
+    ("*DLOAD", "*INCLUDE, INPUT=extra.inp\n*DLOAD", "INCLUDE"),
+    ("PLATE, P,", "PLATE, P1,", "pressure"),
+    ("1, 1, 6", "1, 1, 7", "DOFs"),
+])
+def test_unsupported_shell_is_not_dropped(tmp_path, old, new, issue):
+    source = _plate(tmp_path)
+    source.write_text(source.read_text().replace(old, new))
+    result = analysis_convert.convert_file({"source_path": str(source), "target": "nastran"})
+    assert result["code"] == "not_converted" and issue in result["message"]
+    assert list(tmp_path.iterdir()) == [source]
+
+
+def test_shell_requires_selected_load_set(tmp_path):
+    name, data, _ = convert(_plate(tmp_path), "nastran")
+    source = tmp_path / name
+    source.write_text(data.replace("LOAD = 2", ""))
+    with pytest.raises(AnalysisImportError, match="Select one shell LOAD"):
+        convert(source, "calculix")
+
+
+def test_shell_initial_empty_reset_and_material_order(tmp_path):
+    source = _plate(tmp_path)
+    data = source.read_text().replace(STEEL, "*MATERIAL, NAME=STEEL\n*DENSITY\n7.85E-9\n*ELASTIC\n210000., .3\n")
+    data = data.replace("*STATIC", "*STATIC, SOLVER=PARDISO\n*CLOAD, OP=NEW")
+    source.write_text(data)
+    _, bdf, _ = convert(source, "nastran")
+    assert "7.850000000E-09" in bdf and "FORCE*" in bdf
+    source.write_text(data.replace("*END STEP", "*CLOAD, OP=NEW\n*END STEP"))
+    with pytest.raises(AnalysisImportError, match="OP"):
+        convert(source, "nastran")
+
+
+_SHELL_CASES = """SOL 101
+CEND
+SPC = 8
+SUBCASE 4
+LABEL = TIP
+LOAD = 1
+SUBCASE 7
+LABEL = PRESSURE
+LOAD = 2
+BEGIN BULK
+GRID,1,,0.,0.,0.
+GRID,2,,1.,0.,0.
+GRID,3,,1.,1.,0.
+CTRIA3,11,9,1,2,3
+MAT1,5,1000.,400.,.25,.1
++,200.,200.,200.
+PSHELL,9,5,.1,5,,5,,.3
+SPC1,8,123456,1,2
+FORCE,1,3,,3.,0.,0.,1.
+PLOAD2,2,4.,11
+ENDDATA
+"""
+
+
+def test_shell_case_and_exact_loss_consent(tmp_path):
+    source = tmp_path / "cases.bdf"
+    source.write_text(_SHELL_CASES)
+    options = dict(source_path=str(source), target="calculix")
+    tool = analysis_convert.convert_file
+    for case in (None, 1):
+        result = tool(dict(options, file_case=case))
+        assert result["code"] == "choose_case"
+        assert result["cases"] == [{"id": 4, "title": "TIP"}, {"id": 7, "title": "PRESSURE"}]
+    losses = ["MAT1 5 stress allowables (ST, SC, SS)", "PSHELL 9 nonstructural mass per area (NSM=.3)"]
+    for consent in (None, losses[:1], losses + ["extra"]):
+        result = tool(dict(options, file_case=7, accept_not_read=consent))
+        assert result["code"] == "not_read" and result["not_read"] == losses
+    assert list(tmp_path.iterdir()) == [source]
+    result = tool(dict(options, file_case=7, accept_not_read=losses))
+    assert result["status"] == "completed" and result["file_case"] == 7
+    output = Path(result["path"])
+    data = (output / "cases.inp").read_text()
+    assert "11, P, 4.0" in data and "*CLOAD" not in data and "2, 6, 6" in data
+    assert all(loss in (output / "README.md").read_text(encoding="utf-8") for loss in losses)
+    _, tip, _ = convert(source, "calculix", 4, losses)
+    assert "*DLOAD" not in tip and "3, 3, 3.0" in tip
+
+
+@pytest.mark.parametrize("old,new,issue", [
+    ("SOL 101", "SOL 103", "SOL 103"),
+    ("SOL 101", "", "explicit static"),
+    ("ENDDATA", "GRAV,2,,1.,0.,0.,-1.\nENDDATA", "GRAV"),
+    ("400.", "500.", "shear modulus"),
+])
+def test_shell_consent_cannot_remove_physics(tmp_path, old, new, issue):
+    source = tmp_path / "cases.bdf"
+    source.write_text(_SHELL_CASES)
+    losses = convert(source, "calculix", 7)[2]["not_read"]
+    source.write_text(_SHELL_CASES.replace(old, new))
+    with pytest.raises(AnalysisImportError, match=issue):
+        convert(source, "calculix", 7, losses)
+
+
+def test_shell_thermal_properties_are_named_but_temperature_loads_refused(tmp_path):
+    source = _plate(tmp_path)
+    data = source.read_text().replace(STEEL, STEEL + "*EXPANSION\n1.e-5\n*CONDUCTIVITY\n14.\n")
+    source.write_text(data)
+    _, result, record = convert(source, "nastran")
+    assert not result and record["not_read"] == ["*CONDUCTIVITY of material STEEL", "*EXPANSION of material STEEL"]
+    source.write_text(data.replace("*STATIC", "*STATIC\n*TEMPERATURE\n1, 200"))
+    with pytest.raises(AnalysisImportError, match="TEMPERATURE"):
+        convert(source, "nastran", accept=record["not_read"])
+
+
+_THIN = """*NODE
+1, 0, 0, 0
+2, 1, 0, 0
+3, 1, 1, 0
+4, 0, 1, 0
+*ELEMENT, TYPE=S3, ELSET=P
+7, 1, 2, 3
+8, 1, 3, 4
+*MATERIAL, NAME=M
+*ELASTIC
+200000, .3
+*SHELL SECTION, ELSET=P, MATERIAL=M
+.05
+*BOUNDARY
+1, 1, 6
+2, 1, 6
+*STEP
+*STATIC
+*DLOAD
+7, P, -12
+8, P, -12
+*END STEP
+"""
+
+
+def _paired_response():
+    return {"probe_node": 4, "applied": -12, "displacement_delta": -1,
+            "s3": {"probe_displacement": -1, "reaction": 12},
+            "s6": {"probe_displacement": -2, "reaction": 12}}
+
+
+def test_shell_upgrade_requires_exact_approval_and_compares_shared_midpoints(tmp_path, monkeypatch, tool):
+    source = tmp_path / "plate.inp"
+    source.write_text(_THIN)
+    options = dict(source_path=str(source), target="calculix")
+    calls = []
+
+    def compare(s3, s6, **kwargs):
+        calls.append((s3, s6, kwargs))
+        return _paired_response()
+
+    monkeypatch.setattr("app.shell_compare.compare", compare)
+    first = tool(**options)
+    assert first["files"] == ["plate.inp", "README.md"] and not first["opened_in_target"]
+    proposal = first["s6_proposal"]
+    assert "fully clamped" in proposal["question"] and "4 vs 9 nodes" in proposal["question"]
+    token = proposal["digest"]
+    for changed in [dict(confirm_s6="yes"), dict(confirm_s6=token, file_case=1),
+                    dict(confirm_s6=token, mesh_only=True), dict(confirm_s6=token, target="abaqus")]:
+        assert tool(**(options | changed))["code"] == "not_converted"
+    source.write_text("** new revision\n" + _THIN)
+    assert tool(**options, confirm_s6=token)["code"] == "not_converted"
+    assert not calls and list(tmp_path.glob("plate-for-*")) == [Path(first["path"])]
+    source.write_text(_THIN)
+    done = tool(**options, confirm_s6=token)
+    assert done["opened_in_target"] and done["comparison"]["probe_node"] == 4
+    folder = Path(done["path"])
+    [(linear, quadratic, args)] = calls
+    assert linear == (Path(first["path"]) / "plate.inp").read_text() == (folder / "plate.inp").read_text()
+    assert quadratic == (folder / "plate-S6.inp").read_text()
+    page = (folder / "README.md").read_text(encoding="utf-8")
+    assert "original node 4" in page and "| S6 | -2 | 12 | -12 |" in page
+    assert "7, 1, 2, 3, 5, 8, 6\n8, 1, 3, 4, 6, 9, 7" in quadratic
+    assert "6, 0.5, 0.5, 0.0" in quadratic and "5, 6, 6" in quadratic
+    assert args == dict(node_ids=[1, 2, 3, 4], normal=(0, 0, 1), clamped=[1, 2, 5],
+                        applied=-12, held_s3=-6, held_s6=-2)
+
+
+@pytest.mark.parametrize("old,new,issue", [
+    (".05", ".051", "width"),
+    ("*STATIC", "", "STATIC"),
+    ("*STATIC", "*STATIC\n*STATIC", "STATIC"),
+    ("*END STEP", "", "STATIC"),
+    ("*STEP\n*STATIC", "*STATIC\n*STEP", "STATIC"),
+    ("8, P, -12", "8, P, -11", "uniform"),
+    ("*END STEP", "*CLOAD\n3, 3, 1\n*END STEP", "nodal"),
+    ("MATERIAL=M", "MATERIAL=M, OFFSET=.1", "offset"),
+    ("2, 1, 6", "3, 1, 6", "clamp"),
+    ("1, 1, 6", "1, 1, 3", "clamp"),
+    ("4, 0, 1, 0", "4, 0, 1, .1", "planar"),
+    ("8, 1, 3, 4", "8, 1, 4, 3", "normals"),
+    ("8, 1, 3, 4", "8, 1, 2, 4", "conforming"),
+    ("8, ", "4097, ", "4096"),
+])
+def test_shell_no_unsafe_upgrade(tmp_path, old, new, issue):
+    source = tmp_path / "plate.inp"
+    source.write_text(_THIN.replace(old, new))
+    _, linear, record = convert(source, "calculix")
+    assert "TYPE=S3," in linear and "s6_proposal" not in record
+    assert any("No S6" in note and issue in note for note in record["notes"])
+
+
+@pytest.mark.parametrize("width", [2, 6])  # rounded onto a corner, or distinct but off-center
+def test_shell_recenter_before_offering_s6(tmp_path, width):
+    source = tmp_path / "plate.inp"
+    for origin in (10**16, 0):
+        nodes = [f"{i}, {origin + x}, {y}, 0" for i, (x, y) in enumerate(
+            [(0, 0), (width, 0), (width, 1), (0, 1)], 1)]
+        source.write_text("*NODE\n" + "\n".join(nodes) + "\n*ELEMENT" + _THIN.split("*ELEMENT")[1])
+        _, linear, record = convert(source, "calculix")
+        assert "TYPE=S3," in linear
+        if origin:
+            assert "s6_proposal" not in record and any("Recenter" in note for note in record["notes"])
+        else:
+            assert "s6_proposal" in record
+
+
+def test_shell_quoted_sets_cannot_merge_supports(tmp_path):
+    source = tmp_path / "plate.inp"
+    sets = '*NSET,NSET="Fix"\n1,2\n*NSET,NSET="FIX"\n3\n*BOUNDARY\n"Fix",1,6'
+    source.write_text(_THIN.replace("*BOUNDARY\n1, 1, 6\n2, 1, 6", sets))
+    with pytest.raises(AnalysisImportError, match="unquoted"):
+        convert(source, "calculix")
+
+
+def test_shell_enddata_allows_comments_not_trailing_loads(tmp_path):
+    source = tmp_path / "plate.bdf"
+    data = analysis_convert._write_shell_bdf(analysis_convert._shell_inp(_THIN)) + "  $ comment\n\n"
+    source.write_text(data)
+    _, linear, record = convert(source, "calculix")
+    assert "*CLOAD" not in linear and "s6_proposal" in record
+    source.write_text(data.replace("SOL 101", ""))
+    assert "s6_proposal" not in convert(source, "calculix")[2]
+    source.write_text(data + "FORCE,2,4,,100.,0.,0.,1.\n")
+    with pytest.raises(AnalysisImportError, match="ENDDATA"):
+        convert(source, "calculix")
+
+
+def test_shell_eblock_rejects_deactivated_elements(tmp_path):
+    source = tmp_path / "plate.cdb"
+    data = analysis_convert._write_shell_cdb(analysis_convert._shell_inp(_THIN))
+    source.write_text(data)
+    assert "s6_proposal" not in convert(source, "calculix")[2]
+    lines = (data + "ANTYPE,STATIC\n").splitlines()
+    source.write_text("\n".join(lines))
+    assert "s6_proposal" in convert(source, "calculix")[2]
+    row = lines.index("(19i10)") + 1
+    lines[row] = lines[row][:50] + f"{1:10}" + lines[row][60:]
+    source.write_text("\n".join(lines))
+    with pytest.raises(AnalysisImportError, match="EBLOCK flags.*element 7"):
+        convert(source, "calculix")
+
+
+def test_shell_upgrade_failure_delivers_nothing(tmp_path, monkeypatch):
+    source = tmp_path / "plate.inp"
+    source.write_text(_THIN)
+    options = dict(source_path=str(source), target="calculix")
+    assert analysis_convert.convert_file(dict(options, mesh_only=True))["code"] == "not_converted"
+    token = convert(source, "calculix")[2]["s6_proposal"]["digest"]
+
+    def fail(*args, **kwargs):
+        raise ValueError("solver unavailable")
+
+    monkeypatch.setattr("app.shell_compare.compare", fail)
+    result = analysis_convert.convert_file(dict(options, confirm_s6=token))
+    assert result["code"] == "not_converted" and "solver unavailable" in result["message"]
+    source.write_text('*ELEMENT, ELSET=P,\n TYPE="S6"\n1, 1, 2, 3, 4, 5, 6\n')
+    result = analysis_convert.convert_file(options)
+    assert result["code"] == "not_converted" and "S6" in result["message"]
+    assert list(tmp_path.iterdir()) == [source]
+
+
+def test_shell_upgrade_cleans_up_if_second_deck_cannot_be_written(tmp_path, monkeypatch):
+    source = tmp_path / "plate.inp"
+    source.write_text(_THIN)
+    token = convert(source, "calculix")[2]["s6_proposal"]["digest"]
+    write = Path.write_bytes
+
+    def fail_second(path, data):
+        if path.name == "plate-S6.inp":
+            raise OSError("disk full")
+        return write(path, data)
+
+    monkeypatch.setattr("app.shell_compare.compare", lambda *a, **kw: _paired_response())
+    monkeypatch.setattr(Path, "write_bytes", fail_second)
+    result = analysis_convert.convert_file(dict(source_path=str(source), target="calculix", confirm_s6=token))
+    assert result["code"] == "not_written" and "disk full" in result["message"]
+    assert list(tmp_path.iterdir()) == [source]
