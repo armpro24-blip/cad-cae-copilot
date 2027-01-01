@@ -27,6 +27,14 @@ Limits: 16 MiB input, 64 definitions, 512 occurrences, drawings for up to eight 
 
 The crank and vice below yielded 6 definitions in 29 positions and 10 in 16. The [FreeCAD nested assembly](https://github.com/FreeCAD/FreeCAD/blob/1a873a40628015bbe432133480b8b63f060e6f46/data/tests/Step/as1-ac-214.stp) yielded one plate, two brackets, six bolts, eight nuts and one rod. The first bolt in the second bracket mapped to (25, 75, 31.5) mm. We checked these exports with OpenCASCADE. Commercial CAD import remains untested.
 
+### Edit one length in an existing FreeCAD document
+
+Use a local MCP client that asks for approval. Before starting the server, set `AIENG_FREECAD_DOCUMENT` to the absolute path of one trusted, self-contained FCStd file. Set `FREECAD_CMD` as above if needed. The desktop executable must be beside FreeCADCmd. A separate profile is not a security sandbox.
+
+Call `cad_document_dimension` with `{}` to open a temporary copy in a new FreeCAD window. Choose a listed length, not an expression it drives. For example, send `{"session":"<returned session>","object":"Stock","property":"Pitch","mm":50}` within five minutes. FreeCAD recomputes, saves a separate revision and reopens it to check the length and shape. Copy the file at `path` out of temporary storage. If a reply is lost, check with `{}` instead of repeating the edit.
+
+One edit per server. Restart for another document or edit. Unset `AIENG_FREECAD_DOCUMENT` to remove this tool. It cannot attach to your open windows, edit sketch constraints or certify design intent.
+
 ### Which files drove the changes?
 
 The initial targeted sample had 14 of 25 Abaqus, 18 of 25 Nastran and 24 of 29 Ansys files blocked after case selection. The sample includes regression decks. It measures these files only. Four Abaqus files were blocked on prescribed motion alone. Rigid links in the Nastran sample occurred with other unsupported elements.

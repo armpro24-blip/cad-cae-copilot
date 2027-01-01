@@ -2070,6 +2070,16 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": True,
     },
+    "cad.document_dimension": {
+        "type": "object",
+        "properties": {
+            "session": {"type": "string"},
+            "object": {"type": "string"},
+            "property": {"type": "string"},
+            "mm": {"type": "number", "exclusiveMinimum": 0},
+        },
+        "additionalProperties": False,
+    },
     "cad.edit_parameters": {
         "type": "object",
         "required": ["project_id", "featureId", "expected_revision_id", "edits"],

@@ -1022,6 +1022,17 @@ def _build_mcp_server(
         tool_defs = [t for t in tool_defs if t["name"] in mcp_tool_surface.CAD_MCP_TOOLS]
     elif compact_surface:
         tool_defs = [t for t in tool_defs if mcp_tool_surface.is_essential_mcp_tool(t["name"])]
+    desktop = None
+    if document := os.environ.get("AIENG_FREECAD_DOCUMENT"):
+        from .freecad_desktop import Desktop
+        from .runtime_tool_schemas import TOOL_SCHEMAS
+
+        desktop = Desktop(document)
+        tool_defs.append(dict(
+            name="cad.document_dimension", requires_approval=True,
+            description="FreeCAD desktop copy: {} opens or checks status. Edit once: session, object, property, mm. Save as new file.",
+            input_schema=TOOL_SCHEMAS["cad.document_dimension"],
+        ))
     listed_tools = {t["name"]: t["name"].replace(".", "_") for t in tool_defs}
 
     instructions = _server_instructions(experimental_tools, cad_surface=cad_surface)
@@ -1167,6 +1178,10 @@ def _build_mcp_server(
             def _execute(args: dict[str, Any], scoped: bool) -> Any:
                 if name_ == "aieng.open_workbench":
                     return _coerce_result(_open_workbench(app, args))
+                if name_ == "cad.document_dimension" and desktop is not None:
+                    if scoped:
+                        return _coerce_result({"status": "error", "code": "local_approval_required"})
+                    return _finish(desktop(args))
                 local_point = name_ == "cae.extract_solver_results" and "point_query" in args
                 if scoped or (_BACKEND_URL and not local_point):
                     try:
