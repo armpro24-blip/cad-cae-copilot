@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import tempfile
 import time
@@ -44,11 +45,59 @@ def writable(obj, prop):
             and "Immutable" not in obj.getPropertyStatus(prop))
 
 
+def sheet_dimensions(sheet, rows, expressions, values):
+    # Keep every formula, alias and unrelated configuration cell intact.
+    cells = {a: (sheet.getAlias(a), sheet.getContents(a)) for a in sheet.getNonEmptyCells()}
+    for address, (alias, content) in cells.items():
+        key = sheet.Name, "cells." + address
+        expressions[key] = alias
+        values[key] = content
+    if not writable(sheet, "cells"):
+        return
+    for address, (alias, content) in cells.items():
+        if not alias:
+            continue
+        ref = re.fullmatch(r"=\.?([A-Z]+[1-9][0-9]*)", content)
+        source = ref[1] if ref else address
+        raw = cells.get(source, (None, ""))[1]
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw):
+            continue
+        mm = float(raw)
+        if not math.isfinite(mm) or mm <= 0:
+            continue
+        # A plain number is not necessarily a length. Require a direct
+        # dimensional consumer, never infer units from a heading or alias.
+        names = {sheet.Name + "." + alias, "<<" + sheet.Label + ">>." + alias}
+        uses = []
+        for obj in sheet.InList:
+            for path, expr in obj.ExpressionEngine:
+                if expr not in names:
+                    continue
+                path = path.lstrip(".")
+                match = re.fullmatch(r"Constraints\[([0-9]+)\]", path)
+                if match and obj.isDerivedFrom("Sketcher::SketchObject"):
+                    c = obj.Constraints[int(match[1])]
+                    if c.Type not in LENGTHS or not c.Driving or not c.IsActive or c.Value != mm:
+                        continue
+                elif (path not in obj.PropertiesList or obj.getTypeIdOfProperty(path) != "App::PropertyLength"
+                      or getattr(obj, path).Value != mm):
+                    continue
+                uses.append(obj.Name + "." + path)
+        if uses:
+            rows.append(dict(object=sheet.Name, property="cells." + source, mm=mm,
+                             kind="Spreadsheet", name=alias, via=address, drives=uses))
+
+
+LENGTHS = {"Distance", "DistanceX", "DistanceY", "Diameter", "Radius"}
+
+
 def snapshot():
     rows = []
     expressions = {}
     values = {}
     for obj in doc.Objects:
+        if obj.TypeId == "Spreadsheet::Sheet":
+            sheet_dimensions(obj, rows, expressions, values)
         driven = {path.lstrip("."): expr for path, expr in obj.ExpressionEngine}
         expressions[obj.Name] = driven
         for prop in obj.PropertiesList:
@@ -69,7 +118,7 @@ def snapshot():
                     or (c.Name and "Constraints." + c.Name in driven)):
                 continue
             values[obj.Name, prop] = c.Value
-            if (c.Type not in {"Distance", "DistanceX", "DistanceY", "Diameter", "Radius"}
+            if (c.Type not in LENGTHS
                     or not c.IsActive or c.InVirtualSpace or not writable(obj, "Constraints")
                     or blocked.intersection((c.First, c.Second, c.Third))
                     or not math.isfinite(c.Value) or c.Value <= 0):
@@ -81,7 +130,7 @@ def snapshot():
     return rows, expressions, values
 
 
-def validate(expected=None):
+def validate(expected=None, changes=None):
     doc.recompute()
     for obj in doc.Objects:
         if obj.isDerivedFrom("Sketcher::SketchObject") and obj.solve() != 0:
@@ -91,8 +140,13 @@ def validate(expected=None):
     tips = [obj.Shape for obj in doc.Objects if not obj.InList and hasattr(obj, "Shape")]
     if not tips or any(shape.isNull() or not shape.isValid() for shape in tips):
         raise Rejected("Invalid final shape")
-    if expected is not None and snapshot()[1:] != expected:
-        raise Rejected("Dimension verification failed")
+    if expected is not None:
+        rows, expressions, values = snapshot()
+        if (expressions, values) != expected:
+            raise Rejected("Dimension verification failed")
+        actual = {(r["object"], r["property"]): r["mm"] for r in rows}
+        if any(actual.get(key) != mm for key, mm in changes.items()):
+            raise Rejected("Driving length did not update")
 
 
 class Observer:
@@ -166,17 +220,21 @@ def edit():
     expected = baseline[1], {**baseline[2], **updates}
     for (name, prop), mm in updates.items():
         obj = doc.getObject(name)
-        if prop.startswith("Constraints["):
+        if prop.startswith("cells."):
+            address = prop.removeprefix("cells.")
+            obj.set(address, str(mm))
+            expected[1][name, prop] = obj.getContents(address)
+        elif prop.startswith("Constraints["):
             obj.setDatum(int(prop[12:-1]), mm)
         else:
             setattr(obj, prop, mm)
-    validate(expected)
+    validate(expected, updates)
     staged = Path(tempfile.mkdtemp(dir=root)) / revision.name
     doc.saveAs(str(staged))
     App.closeDocument(doc.Name)
     doc = None
     doc = App.openDocument(str(staged))
-    validate(expected)
+    validate(expected, updates)
     os.link(staged, revision)  # Publish only a verified revision, never replace.
     staged.unlink()
     result = {"changes": changes} if batch else data
@@ -218,7 +276,15 @@ def start():
             raise Rejected("Invalid GUI session")
         initial = fingerprint()
         doc = App.openDocument(str(source))
-        validate()
+        if any(o.TypeId == "Spreadsheet::Sheet" for o in doc.Objects):
+            stored = [(o, o.Shape.Volume) for o in doc.Objects
+                      if not o.InList and hasattr(o, "Shape") and o.Shape.Solids]
+            validate()
+            if not stored or any(not math.isclose(o.Shape.Volume, v, rel_tol=1e-8, abs_tol=1e-6)
+                                 for o, v in stored):
+                raise Rejected("Cannot confirm original solid volume after spreadsheet recompute")
+        else:
+            validate()
         restore_visibility()
         # Only the synchronous setup of our fresh copy precedes this baseline.
         Gui.activeDocument().Modified = False

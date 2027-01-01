@@ -107,3 +107,31 @@ def test_native_pitch(tmp_path, monkeypatch):
     finally:
         if session.process and session.process.poll() is None:
             (session.folder / "stop.json").touch()
+
+
+@pytest.mark.parametrize("fixture", ["TEST_FREECAD_SK60", "TEST_FREECAD_STRAIGHT"])
+def test_sheet_source(fixture, monkeypatch):
+    """Opt in with trusted FreeCAD-library SKXX and Straight_brackets files."""
+    if not os.getenv("TEST_FREECAD_GUI") or not os.getenv(fixture):
+        pytest.skip("requires native GUI and local FreeCAD library sample")
+    exe = Path(os.environ["TEST_FREECAD_GUI"]).resolve(strict=True)
+    monkeypatch.setenv("FREECAD_CMD", str(exe.with_name("FreeCADCmd" + exe.suffix)))
+    session = Desktop(os.environ[fixture])
+    try:
+        ready = session({})
+        if fixture == "TEST_FREECAD_STRAIGHT":
+            # FreeCAD 1.1.0 changes the stored 5.5 mm holes on recompute.
+            assert ready["status"] == "error" and "volume" in ready["message"], ready
+            assert not (session.folder / "revision.FCStd").exists()
+            return
+        rows = [r for r in ready["dimensions"] if r.get("kind") == "Spreadsheet"]
+        target, = [r for r in rows if r["mm"] == 120]
+        assert target["property"] == "cells.J15" and target["via"] == "J3"
+        assert not any(r["property"] in ("cells.J3", "cells.J14") for r in rows)
+        edit = dict(session=ready["session"], object=target["object"], mm=116)
+        assert session(dict(edit, property="cells.J3"))["status"] == "error"
+        result = session(dict(edit, property=target["property"]))
+        assert result["status"] == "completed" and result["original_unchanged"], result
+    finally:
+        if session.process and session.process.poll() is None:
+            (session.folder / "stop.json").touch()
