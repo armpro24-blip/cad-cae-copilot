@@ -453,6 +453,59 @@ def test_ansys_workbench_input_in_metres(beam, tmp_path) -> None:
                 assert ours[kind][key] == pytest.approx(load[key], rel=1e-6, abs=1e-9), key
 
 
+_TET = """ET,1,285
+MAT,4
+N,1,0,0,0
+N,2,1,0,0
+N,3,0,1,0
+N,4,0,0,1
+EBLOCK,5,COMPACT,1,1
+(5i2)
+ 1 1 2 3 4
+-1
+"""
+_TEMP = "MPTEMP,R5.0, 1, 1, 0.00000000,\n"
+_EX = _TEMP + "MPDATA,R5.0, 1,EX  , 4, 1, 2.10000000E+11,\n"
+_NU = _TEMP + "MPDATA,R5.0, 1,PRXY, 4, 1, 0.30000000,\n"
+
+
+@pytest.mark.parametrize("ratio", ["PRXY", "NUXY"])
+def test_ansys_r5_material(ratio):
+    from app.ansys_import import read_ansys
+
+    data = _EX + _NU.replace("PRXY", ratio) + _TEMP + "MPDATA,R5.0,1,DENS,4,1,7850."
+    archive = read_ansys(_TET + data)
+    simple = read_ansys(_TET + "MP,EX,4,210000000000\nMP,PRXY,4,.3\nMP,DENS,4,7850")
+    assert archive.used == {"4"}
+    assert archive.materials == simple.materials == {"4": {"modulus": 2.1e11, "poisson": .3, "density": 7850}}
+    assert not archive.mesh_issues and not archive.unread
+
+
+@pytest.mark.parametrize("data", [
+    _EX.removeprefix(_TEMP), _EX + _TEMP, _TEMP + _EX,
+    _EX.replace("1, 1, 0.00000000", "2, 1, 0,200"),
+    _EX.replace("0.00000000", "20"), _EX.replace("1,EX", "2,EX"),
+    _EX.replace("4, 1,", "4, 2,"), _EX.replace("4, 1,", "0, 1,"),
+    _EX + _NU + _TEMP + "MPDATA,R5.0,1,DENS,4,1,7850,7850",
+    _EX + _NU + _TEMP + "MPDATA,R5.0,1,DENS,4,1,,7850",
+    _EX + _NU + _TEMP + "MPDATA,R5.0,1,EY,4,1,2.1E11",
+    _EX + _NU + _TEMP + "MPDATA,R5.0,1,ALPX,4,1,1E-5",
+    _EX + _NU + _NU.replace("PRXY", "NUXY"), _EX + "MP,EX,4,1",
+    _EX.replace("2.10000000E+11", "1E999"), _EX.replace("2.10000000E+11", "-1"),
+    _NU.replace("0.30000000", ".5"), _NU.replace("0.30000000", "not_a_number"), _NU.replace("0.30000000", "1D-999"),
+    _EX + _NU + _TEMP + "MPDATA,R5.0,1,DENS,4,1,0",
+])
+def test_ansys_r5_refuses_unsupported_data(tmp_path, data):
+    from app.analysis_convert import convert_file
+
+    source = tmp_path / "tet.cdb"
+    source.write_text(_TET + data)
+    result = convert_file({"source_path": str(source), "target": "abaqus"})
+    assert result["status"] == "error" and result["code"] == "not_converted", result
+    assert "R5.0" in result["message"]
+    assert list(tmp_path.iterdir()) == [source]
+
+
 @pytest.mark.parametrize(("number", "face"), [(3, "right"), (4, "back"), (6, "top")])
 def test_ansys_archive_numbers_sides_as_documented(beam, tmp_path, number: int, face: str) -> None:
     """A .cdb archive with a pressure on numbered sides of the solid elements, no units and unblocked supports."""
@@ -595,3 +648,16 @@ solve
     load, = _stored(package)["loads"]
     assert load["value_n"] == pytest.approx(force) and load["direction"][2] == pytest.approx(-1)
     assert "1 to 3" in _read(pid, path)["message"]
+
+
+def test_ansys_r5_reports_untransferred_component_and_solid_option(tmp_path):
+    from app.analysis_convert import convert_file
+
+    source = tmp_path / "archive.cdb"
+    source.write_text(_TET.replace("MAT,4", "KEYOP,1,2,1\nMAT,4") + _EX + _NU
+                      + "CMBLOCK,FIXED,NODE,1\n(8i10)\n         1\n", encoding="ascii")
+    result = convert_file({"source_path": str(source), "target": "calculix"})
+    assert result["status"] == "completed"
+    notes = " ".join(result["notes"])
+    assert "NSET FIXED" in notes and "KEYOPT(2)=1" in notes
+    assert "Add supports" in notes

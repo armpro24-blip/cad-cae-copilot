@@ -99,6 +99,8 @@ class _Reader:
         self.values: dict[str, str] = {}
         self.tables: dict[str, dict[str, Any]] = {}
         self.names: dict[str, str] = {}
+        self.r5_materials: bool | None = None
+        self.r5_temperature_pending = False
         self.control: list[str] = []
         self.pushed: dict[tuple[int, int, tuple], float] = {}  # by element, side and SFCONTROL; the last one counts
         self.pressure: dict[frozenset, float] = defaultdict(float)
@@ -416,8 +418,48 @@ class _Reader:
         else:
             record[{"EX": "modulus", "DENS": "density"}.get(label, "poisson")] = given[0]
 
+    def r5_material(self, name: str, fields: list[str]) -> None:
+        # R5.0 archives prefix each property with its own temperature table and point count.
+        args = [v.strip().upper() for v in fields]
+        while args and not args[-1]:
+            args.pop()
+        if name == "MPTE":
+            if (self.r5_temperature_pending or len(args) != 4 or args[1:3] != ["1", "1"]
+                    or not re.fullmatch(r"[+-]?(?:0+(?:\.0*)?|\.0+)(?:[ED][+-]?[0-9]+)?", args[3])):
+                raise AnalysisImportError("MPTEMP R5.0 requires one temperature of zero at slot 1 per property.")
+            self.r5_temperature_pending = True
+            return
+        if not self.r5_temperature_pending:
+            raise AnalysisImportError("MPDATA R5.0 requires a preceding MPTEMP R5.0 for each property.")
+        self.r5_temperature_pending = False
+        if len(args) != 6 or args[1] != "1" or args[4] != "1" or not re.fullmatch("[1-9][0-9]*", args[3]):
+            raise AnalysisImportError("MPDATA R5.0 requires a positive material ID and one value at slot 1.")
+        label, number, _, raw = args[2:]
+        key = {"EX": "modulus", "PRXY": "poisson", "NUXY": "poisson", "DENS": "density"}.get(label)
+        if not key:
+            raise AnalysisImportError(f"MPDATA R5.0 supports only isotropic EX, PRXY or NUXY, and DENS; got {label}.")
+        record = self.file.materials.setdefault(number, {})
+        if key in record:
+            raise AnalysisImportError(f"MPDATA R5.0 repeats {key} for material {number}.")
+        raw = raw.replace("D", "E")
+        if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:E[+-]?[0-9]+)?", raw):
+            raise AnalysisImportError(f"MPDATA R5.0 {label} needs a numeric value.")
+        value = float(raw)
+        valid = -1 < value < 0.5 if key == "poisson" else value > 0
+        if not valid or not np.isfinite(value) or (value == 0 and re.search("[1-9]", raw.partition("E")[0])):
+            raise AnalysisImportError(f"Invalid MPDATA R5.0 {label}: {raw}.")
+        record[key] = value
+
     def command(self, name: str, a: list[str]) -> None:
         a = a or [""]
+        if name in ("MP", "MPDA", "MPTE"):
+            r5 = name != "MP" and a[0].strip().upper() == "R5.0"
+            if self.r5_materials is not None and r5 != self.r5_materials:
+                raise AnalysisImportError("Cannot mix R5.0 material tables with other MP, MPDATA or MPTEMP records.")
+            self.r5_materials = r5
+            if r5:
+                self.r5_material(name, a)
+                return
         padded = a + [""] * 12
         if name == "NBLO":
             self.read_nodes(a)
@@ -670,6 +712,8 @@ class _Reader:
 
     def finish(self) -> _File:
         file = self.file
+        if self.r5_temperature_pending:
+            raise AnalysisImportError("MPTEMP R5.0 has no matching MPDATA R5.0.")
         if self.solution not in ("0", "2"):
             raise AnalysisImportError("Only static and modal Ansys analyses are read.")
         if self.solution == "0":
@@ -677,6 +721,11 @@ class _Reader:
         elif not file.modes:
             file.modes = 6
         pairs: dict[str, tuple[list, list]] = defaultdict(lambda: ([], []))  # target elements, contact elements
+        solid_types = {kind for kind, *_ in self.raw.values() if self.types.get(kind) in _TETS | _BRICKS}
+        for (kind, index), value in sorted(self.options.items()):
+            if kind in solid_types and value not in ("", "0"):
+                file.told.append(f"SOLID{self.types[kind]} (type {kind}): KEYOPT({index})={value} "
+                                 "is not transferred. Check the target element formulation.")
         for name, (kind, material, _, nodes) in self.raw.items():
             sort = self.types.get(kind, "")
             if sort in _TETS | _BRICKS:
