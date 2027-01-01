@@ -175,6 +175,7 @@ def register_standards_tools(rt: Any, active_settings: Any, app_context: Any, _s
             output_path=inp.get("output_path"),
             material=str(inp.get("material") or "").strip() or None,
             folder=str(inp.get("folder") or "").strip() or None,
+            centre_of_mass=True,
         )
 
     rt.register_tool(

@@ -92,6 +92,59 @@ def test_cadmpeg_is_found_where_the_user_unpacked_it(tmp_path, monkeypatch):
     assert cad_convert._command() == str(program)
 
 
+def test_envelope_delivers_only_the_exterior_and_limitations(tmp_path):
+    source = tmp_path / "housing.STP"
+    body = b3d.Box(20, 20, 20) - b3d.Box(8, 8, 8)
+    bore = b3d.Pos(7, 0, 0) * b3d.Cylinder(1, 24)
+    assembly = b3d.Compound(children=[body - bore, b3d.Box(2, 2, 2)])
+    b3d.export_step(b3d.Pos(30, 0, 0) * assembly, source)
+    original = source.read_bytes()
+    existing = tmp_path / "housing-for-envelope"
+    existing.mkdir()
+    result = convert_file({"source_path": str(source), "target": "envelope"})
+    assert result["status"] == "completed", result
+    assert result["input_solids"] == 2 and result["output_solids"] == 1 and result["filled_shells"] == 1
+    assert result["bounds_mm"] == pytest.approx([20, -10, -10, 40, 10, 10], abs=1e-5)
+    folder = Path(result["path"])
+    assert folder == tmp_path / "housing-for-envelope-2" and not list(existing.iterdir())
+    assert result["files"] == ["envelope.step", "README.md"] and source.read_bytes() == original
+    solid, = b3d.import_step(folder / "envelope.step").solids()
+    assert solid.is_inside((30, 0, 0)) and not solid.is_inside((37, 0, 0))
+    notes = (folder / "README.md").read_text(encoding="utf-8")
+    for text in ["assembly metadata", "bores", "not automatic IP removal", "FEA", "mass", *result["retained"]]:
+        assert text in notes
+
+
+def test_envelope_rejects_unchanged_geometry_and_extra_options(tmp_path):
+    source = tmp_path / "block.step"
+    b3d.export_step(b3d.Box(10, 10, 10), source)
+    request = {"source_path": str(source), "target": "envelope"}
+    for extra in ({"file_case": 1}, {"k_factor": 0.4}, {"accept_not_read": ["holes"]}, {"mesh_only": True},
+                  {"source_path": source.name}, {"source_path": str(source.with_suffix(".zip"))}):
+        assert convert_file({**request, **extra})["code"] == "bad_input"
+    result = convert_file(request)
+    assert result["code"] == "not_usable" and result["problems"]
+    assert list(tmp_path.iterdir()) == [source]
+
+
+@pytest.mark.parametrize("invalid", [
+    {"input_solids": True}, {"output_solids": 2}, {"filled_shells": 0},
+    {"bounds_mm": [0, 0, 0, 1, 1, float("nan")]}, {"retained": "all"}, {"warnings": [None]},
+])
+def test_invalid_envelope_report_blocks_delivery(tmp_path, monkeypatch, invalid):
+    source = tmp_path / "housing.step"
+    b3d.export_step(b3d.Box(8, 8, 8) - b3d.Box(2, 2, 2), source)
+
+    def malformed(command):
+        b3d.export_step(b3d.Box(8, 8, 8), Path(command[-1]))
+        return {"input_solids": 1, "output_solids": 1, "filled_shells": 1, "bounds_mm": [-4]*3 + [4]*3,
+                "warnings": [], "retained": ["outer shell"], **invalid}
+
+    monkeypatch.setattr(cad_convert, "_checked", malformed)
+    assert convert_file({"source_path": str(source), "target": "envelope"})["code"] == "not_converted"
+    assert list(tmp_path.iterdir()) == [source]
+
+
 @pytest.mark.parametrize("names,reason", [
     (["root.CATProduct", "../escape.CATPart"], "flat native"),
     (["root.CATProduct", "C:\\outside.CATPart"], "flat native"),
