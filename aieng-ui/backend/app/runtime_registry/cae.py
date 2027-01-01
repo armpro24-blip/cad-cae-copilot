@@ -5255,7 +5255,8 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         cases = extracted.get("load_cases") or []
         findings["metrics"] = {
             case.get("id"): {
-                name: {"value": m.get("value"), "unit": m.get("unit")}
+                name: {"value": m.get("value"), "unit": m.get("unit"),
+                       **{k: m[k] for k in ("highest_tension_mpa", "highest_compression_mpa") if k in m}}
                 for name, m in (case.get("metrics") or {}).items() if isinstance(m, dict)
             }
             for case in cases if isinstance(case, dict)

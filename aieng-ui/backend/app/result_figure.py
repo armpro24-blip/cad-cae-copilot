@@ -261,7 +261,8 @@ def _contour(package_path: str | Path, read_values: Callable[[bytes], dict[int, 
     _draw(ax, nodes, faces, cmap(norm([sum(vm[n] for n in tri) / 3.0 for tri, _normal in faces])), view)
     if peak_xyz and peak_visible:
         ax.computed_zorder = False  # else matplotlib may draw the dot behind the part
-        ax.scatter(*peak_xyz, color="white", edgecolor="black", linewidth=1.5, s=55, depthshade=False, zorder=10)
+        ax.scatter(*peak_xyz, color="white", edgecolor="black", linewidth=1.5, s=55, depthshade=False, zorder=10,
+                   clip_on=False)
     fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, shrink=0.7, pad=0.02, label=label)
     return {
         "png_base64": _png(fig),
@@ -291,6 +292,21 @@ def _node_sets(deck: str, wanted: set[str]) -> dict[str, set[int]]:
     return sets
 
 
+def _held_one_by_one(deck: str) -> set[int]:
+    """Nodes restrained by their own number: a sliding, symmetry or hinge support, or one held in some directions."""
+    held: set[int] = set()
+    card = ""
+    for raw in deck.splitlines():
+        line = raw.strip()
+        if line.startswith("*"):
+            card = card if line.startswith("**") else line.upper().split(",")[0].strip()
+        elif card in ("*BOUNDARY", "*EQUATION"):
+            fields = line.split(",")
+            if len(fields) > 1 and fields[0].strip().isdigit():
+                held.add(int(fields[0]))
+    return held
+
+
 def render_setup_figure(package_path: str | Path) -> dict[str, Any] | None:
     """Where the source run was held (blue) and loaded (red), from two opposite sides.
 
@@ -309,8 +325,9 @@ def render_setup_figure(package_path: str | Path) -> dict[str, Any] | None:
         return None
     nodes, tets = _deck_mesh(deck)
     sets = _node_sets(deck, set(entities))
-    colours = {name: (0.16, 0.42, 0.85, 1.0) if any(i in restrained for i in entities[name]) else (0.88, 0.2, 0.16, 1.0)
-               for name in sets}
+    single = _held_one_by_one(deck)
+    colours = {name: (0.16, 0.42, 0.85, 1.0) if any(i in restrained for i in entities[name]) or (ids and ids <= single)
+               else (0.88, 0.2, 0.16, 1.0) for name, ids in sets.items()}
     surface = _outer_surface(nodes, tets)
     if not surface or not sets:
         return None
@@ -334,7 +351,7 @@ def render_setup_figure(package_path: str | Path) -> dict[str, Any] | None:
         # Room for the arrows, so that nothing is cut off at the edge of the picture.
         limits = [(first, limit[1]) for first, limit in zip(start, (ax.get_xlim(), ax.get_ylim(), ax.get_zlim()))]
         ax.set(xlim=limits[0], ylim=limits[1], zlim=limits[2])
-        ax.set_box_aspect([b - a for a, b in limits], zoom=0.95)
+        ax.set_box_aspect([b - a for a, b in limits], zoom=0.85)
         for axis, name in enumerate("XYZ"):
             tip = [value + reach * (i == axis) for i, value in enumerate(start)]
             ax.plot(*zip(start, tip), color="#334155", linewidth=1.2)

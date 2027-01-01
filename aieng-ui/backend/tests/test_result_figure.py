@@ -96,3 +96,11 @@ def test_the_setup_picture_needs_the_runs_own_record_of_its_faces(tmp_path: Path
         zf.writestr("simulation/runs/run_001/deck_provenance.json", json.dumps({
             "restraint_dofs": {"bc_001": [1, 3]}, "setup_nsets": {"HELD": ["bc_001"], "LOADED": ["load_001"]}}))
     assert base64.b64decode(render_setup_figure(tmp_path / "q.aieng")["png_base64"]).startswith(b"\x89PNG")
+
+
+def test_a_sliding_support_counts_as_held() -> None:
+    """It is written node by node, and its face was coloured as loaded."""
+    from app.result_figure import _held_one_by_one
+
+    deck = "*BOUNDARY\nBASE, 1, 3, 0\n** note\n7, 3, 3, 0\n*EQUATION\n2\n8, 1, 1, 8, 3, 1\n*STEP\n*CLOAD\n9, 3, -5\n"
+    assert _held_one_by_one(deck) == {7, 8}

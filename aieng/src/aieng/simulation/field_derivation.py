@@ -121,6 +121,18 @@ def principal_stresses(tensor: tuple[float, ...]) -> tuple[float, float, float]:
     return s1, s2, s3
 
 
+def principal_range(tensors: list[tuple[float, ...]]) -> tuple[float, float]:
+    """Highest tension (largest S1) and highest compression (smallest S3) among the tensors."""
+    import numpy as np
+
+    tensors = np.asarray(tensors, dtype=float)
+    if not np.isfinite(tensors).all():
+        raise ValueError("A stress is not a finite number.")
+    sxx, syy, szz, sxy, syz, szx = tensors.T
+    values = np.linalg.eigvalsh(np.stack([sxx, sxy, szx, sxy, syy, syz, szx, syz, szz], axis=1).reshape(-1, 3, 3))
+    return float(values.max()), float(values.min())
+
+
 def tresca(tensor: tuple[float, ...]) -> float:
     """Tresca equivalent stress = S1 - S3."""
     s1, _s2, s3 = principal_stresses(tensor)
