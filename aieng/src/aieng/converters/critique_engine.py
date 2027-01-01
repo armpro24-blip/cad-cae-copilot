@@ -524,7 +524,13 @@ def critique_geometry(
     min_wall_mm: float | None = None,
     min_corner_radius_mm: float | None = None,
     rule_pack: DfMRulePack | None = None,
+    walls: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """Audit a model against the rules of a process.
+
+    ``walls`` is the measured thinnest wall of each solid: ``body``, ``name``, ``thinnest_mm``, ``at_mm``.
+    Without it only parts named as a wall or plate are judged, by their outside size.
+    """
     mode = str(mode or "auto")
     requested_process = str(process or "cnc")
     process_key = resolve_rule_pack_key(requested_process)
@@ -645,6 +651,23 @@ def critique_geometry(
                         "it may be a typo that placed it far from the body.",
                     )
 
+    for wall in walls or []:
+        thinnest = wall["thinnest_mm"]
+        if thinnest < min_wall - 0.01:
+            counter = _add_finding(
+                findings,
+                counter,
+                "high" if thinnest < min_wall / 2 else "medium",
+                "manufacturing_rule",
+                "min_wall_thickness",
+                wall["name"],
+                wall["body"],
+                f"{wall['name']}: the thinnest wall measures {thinnest:.2f}mm, near "
+                f"({', '.join(f'{v:g}' for v in wall['at_mm'])}); {pack.name} minimum is {min_wall:.1f}mm.",
+                f"Thicken that wall to at least {min_wall:.1f}mm or use a process that allows thinner walls.",
+            )
+    measured = {wall["body"] for wall in walls or []}
+
     features = feature_graph.get("features", [])
     named_features = [f for f in features if is_named_part_feature(f)]
 
@@ -662,7 +685,7 @@ def critique_geometry(
             geo = feat.get("geometry_refs") or {}
             body_id = geo.get("body") if isinstance(geo, dict) else None
             body = bodies.get(body_id) if body_id else None
-            if not body:
+            if not body or body_id in measured:
                 continue
             bb = body.get("bounding_box") or []
             if len(bb) < 6:
@@ -824,7 +847,7 @@ def critique_geometry(
     }
     if severity_counts["high"] > 0:
         verdict = "fails_audit"
-    elif mode == "auto" and not engineering_eligible:
+    elif mode == "auto" and not engineering_eligible and not walls:
         verdict = "skipped"
     elif severity_counts["medium"] > 0:
         verdict = "passes_with_warnings"
@@ -862,6 +885,8 @@ def critique_geometry(
         },
         "fail_first_objections": fail_first,
         "findings": findings,
+        "walls": sorted(walls, key=lambda w: w["thinnest_mm"])[:10] if walls else
+        "No wall thickness was measured. Give process to measure the thinnest wall of each part.",
         "rules_applied": {
             "requested_process": requested_process,
             "process_key": rule_pack_key,

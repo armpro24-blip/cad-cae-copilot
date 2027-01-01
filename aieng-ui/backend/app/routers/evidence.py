@@ -1291,6 +1291,7 @@ def _read_result_evidence(
 
     has_computed_metrics = False
     holds = {}
+    raw: Any = None
     try:
         with zipfile.ZipFile(package_path, "r") as zf:
             has_computed_metrics = "results/computed_metrics.json" in zf.namelist()
@@ -1316,6 +1317,11 @@ def _read_result_evidence(
         key_results["max_von_mises_stress"] = _first_scalar(document, ["max_von_mises_stress", "von_mises_stress"])
         if (key_results["max_von_mises_stress"] or {}).get("load_case_id") in holds:
             key_results["max_von_mises_stress"] = None
+        if stress := key_results["max_von_mises_stress"]:
+            for case in raw.get("load_cases") or [] if isinstance(raw, dict) else []:
+                if case.get("id") == stress.get("load_case_id"):
+                    found = (case.get("metrics") or {}).get("max_von_mises_stress") or {}
+                    stress.update({k: found[k] for k in ("highest_tension_mpa", "highest_compression_mpa") if k in found})
         key_results["max_displacement"] = _first_scalar(document, ["max_displacement", "displacement"])
         key_results["safety_factor"] = _first_scalar(document, ["safety_factor", "min_safety_factor"])
 

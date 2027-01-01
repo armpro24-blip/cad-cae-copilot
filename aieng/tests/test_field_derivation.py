@@ -13,6 +13,7 @@ from aieng.simulation.field_derivation import (
     derive_node_values,
     derive_stress_value,
     max_shear,
+    principal_range,
     principal_stresses,
     safety_factor,
     tresca,
@@ -41,6 +42,15 @@ def test_pure_shear() -> None:
     assert s2 == pytest.approx(0.0, abs=1e-9)
     assert tresca(PURE_SHEAR) == pytest.approx(100.0)
     assert max_shear(PURE_SHEAR) == pytest.approx(50.0)
+
+
+def test_the_principal_range_covers_all_nodes() -> None:
+    skew = (10.0, -40.0, 5.0, 20.0, -7.0, 12.0)
+    s1, _, s3 = principal_stresses(skew)
+    assert principal_range([skew]) == pytest.approx((s1, s3))
+    assert principal_range([UNIAXIAL, PURE_SHEAR, skew]) == pytest.approx((100.0, min(s3, -50.0)))
+    with pytest.raises(ValueError):
+        principal_range([UNIAXIAL, (math.nan, 0, 0, 0, 0, 0)])
 
 
 def test_hydrostatic_has_zero_vm_and_shear() -> None:

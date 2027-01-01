@@ -213,6 +213,9 @@ def summary_html(payload: dict[str, Any], checks: dict[str, Any], figure_html: s
             metric = values.get(key)
             if isinstance(metric, dict) and isinstance(metric.get("value"), (int, float)):
                 rows.append((label, [f"{number(metric['value'])} {metric.get('unit') or unit}"]))
+                tension, compression = metric.get("highest_tension_mpa"), metric.get("highest_compression_mpa")
+                if tension is not None and compression is not None and tension > 0 > compression:
+                    rows.append(("Highest tension and compression", [f"{number(tension)} MPa and {number(-compression)} MPa"]))
         if margin:
             rows += [("Yield strength", [f"{number(margin['yield_mpa'])} MPa"]),
                      ("Safety factor against yield", [_down(margin["ratio"])])]

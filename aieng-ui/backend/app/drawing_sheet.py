@@ -108,6 +108,20 @@ class Callout:
     weld: bool | None = None  # a weld symbol; True when it runs all around
     tag: int = 0
 
+    @property
+    def lines(self) -> list[str]:
+        """The text, a long one in two lines: one 200 mm line halved the scale of a whole sheet."""
+        breaks = [m.start() for m in re.finditer(r"(?<=,) | (?=ON %%c)", self.text)] if len(self.text) > 45 and self.weld is None else []
+        if not breaks:
+            return [self.text]
+        at = min(breaks, key=lambda i: abs(2 * i - len(self.text)))
+        return [self.text[:at], self.text[at + 1:]]
+
+    @property
+    def rise(self) -> float:
+        """Paper mm from its line to the next callout's."""
+        return len(self.lines) * (TEXT + 3) - 1.5 * (len(self.lines) - 1)
+
 
 @dataclass(frozen=True)
 class Size:
@@ -689,6 +703,34 @@ def _levels(shape, rounds: list[Round], box, outlined: bool = False) -> tuple[li
     return levels, slanted
 
 
+def _flats_on_shaft(shape, rounds: list[Round], box, axes: set[tuple]) -> list[tuple[int, Size]]:
+    """Keyway floors and flats on a thinner step of a shaft: across the flats, or from the round side opposite.
+
+    The depth of a keyway is checked with a micrometer on its own diameter, not from the thickest step."""
+    from build123d import GeomType
+
+    places: dict[tuple, set[float]] = defaultdict(set)
+    for face in shape.faces() if len({axis for axis, _ in axes}) == 1 else []:
+        if face.geom_type != GeomType.PLANE:
+            continue
+        n, c = tuple(face.normal_at()), tuple(face.center())
+        i = max(range(3), key=lambda j: abs(n[j]))
+        here = [r for r in rounds if (r.axis, r.centre) in axes and i != r.axis and not r.concave and not r.is_cone
+                and r.turn > math.pi and r.lo < c[r.axis] < r.hi and abs(c[i] - r.centre[i]) < r.r]
+        if abs(n[i]) < 1 - 1e-6 or not here:
+            continue
+        r = min(here, key=lambda r: r.r)
+        if (c[i] - r.centre[i]) * n[i] > TOL and 2 * r.r < box[1][i] - box[0][i] - TOL:
+            middle = round(r.centre[i] - box[0][i], 3)
+            places[i, middle, r.r, round(c[r.axis], 2)].add(round(c[i] - box[0][i] - middle, 3))
+    found = set()
+    for (i, middle, radius, _), offsets in places.items():
+        for o in offsets:
+            other = -o if -o in offsets else -math.copysign(radius, o)
+            found.add((i, Size(*(round(middle + x, 3) for x in sorted((o, other))))))
+    return sorted(found, key=lambda f: (f[0], f[1].lo, f[1].hi))
+
+
 def _thread_fits(wanted: dict, callouts: list[str]) -> bool:
     size = re.match(r"M(\d+(?:\.\d+)?)", wanted["thread"])
     return any(f"{wanted['thread']}, DRILL " in text for text in callouts) and (
@@ -780,8 +822,15 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
                              "Hole classes are written in capitals (H7), shaft classes in small letters (k5).")
     levels, slanted = _levels(shape, rounds, box, bool(outlines))
     size = [b - a for a, b in zip(*box)]
+    # A round part's own axis is its datum; giving its distance from the edge repeats the radius.
+    round_centres = {
+        (r.axis, r.centre) for r in rounds
+        if not r.concave and r.turn >= 2 * math.pi * 0.99
+        and all(abs(2 * r.r - size[i]) < TOL for i in range(3) if i != r.axis)
+    }
+    flats = [] if outlines else _flats_on_shaft(shape, rounds, box, round_centres)
     toleranced = [_length(fit, [
-        {0.0, round(size[i], 3), *levels[i], *(round(r.centre[i] - box[0][i], 3) for r in rounds if r.axis != i and r.turn > math.pi * 0.99)}
+        {0.0, round(size[i], 3), *levels[i], *(o for axis, s in flats if axis == i for o in (s.lo, s.hi)), *(round(r.centre[i] - box[0][i], 3) for r in rounds if r.axis != i and r.turn > math.pi * 0.99)}
         for i in range(3)], _facing(shape, box)) for fit in lengths]
     slanted = max(0, slanted - slanted_keys)
     if sheet:  # outside sizes only: no second side of the sheet, no end of a bend
@@ -799,8 +848,8 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
             for i in (i for i in range(3) if i != r.axis):
                 for edge in (r.centre[i] - r.r, r.centre[i] + r.r):
                     levels[i].pop(round(edge - box[0][i], 3), None)
-    for *_, flats in keyways.values():
-        for i, place in flats:
+    for *_, sides in keyways.values():
+        for i, place in sides:
             levels[i].pop(round(place - box[0][i], 3), None)
     by_axis = {v.axis: v for v in views}
     front, top, side = views
@@ -843,12 +892,6 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         else:
             specs[r.axis, f"R{_num(r.r)}"].append((r, ""))
 
-    # A round part's own axis is its datum; giving its distance from the edge repeats the radius.
-    round_centres = {
-        (r.axis, r.centre) for r in rounds
-        if not r.concave and r.turn >= 2 * math.pi * 0.99
-        and all(abs(2 * r.r - size[i]) < TOL for i in range(3) if i != r.axis)
-    }
     centres: dict[int, set] = defaultdict(set)
     for (axis, text), group in specs.items():
         view = by_axis[axis]
@@ -882,6 +925,9 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         wanted = {round(size[axis], 3)} if flat and not given else set()
         spots = {round(p[axis] - box[0][axis], 3) for p in centres[view.axis]}
         steps = {o: a for o, a in levels[axis].items() if TOL < o < size[axis] - TOL} if flat else {}
+        across = {s for i, s in flats if i == axis and flat}
+        for o in {o for s in across for o in (s.lo, s.hi)}:
+            steps.pop(o, None)
         ranked = sorted(spots) + sorted(steps, key=lambda o: -steps[o])
         room = rows - len(wanted)
         kept = list(dict.fromkeys(ranked))
@@ -916,6 +962,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
             if o is not None and o not in fixed:
                 sizes.add(Size(0.0, o))
                 fixed.add(o)
+        sizes |= {s for s in across if not any((s.lo, s.hi) == (o.lo, o.hi) for o in sizes)}
         sizes |= {Size(0.0, o) for o in wanted if not any(s.lo == 0 and s.hi == o for s in sizes)}
         return sorted(sizes, key=lambda s: (s.long, s.lo))
 
@@ -1285,13 +1332,13 @@ def _layout(views: list[View], sheet: str, third_angle: bool, notes: float, cut:
         def pads(v: View) -> tuple[float, float, float, float]:
             left = (len(v.y_dims) * ROW + v.first[1] if v.y_dims else v.first[1] - 4) * k
             below = (len(v.x_dims) * ROW + v.first[0] if v.x_dims else v.first[0] - 4) * k
-            above = (len(v.callouts) * (TEXT + 3) + 5) * k
+            above = (sum(c.rise for c in v.callouts) + 5) * k
             for o in v.y_dims:
                 below = max(below, (_outside_width(o, k, bool(v.tags)) + 2) * k)
             spare = max((_outside_width(o, k, bool(v.tags)) * k for o in v.x_dims), default=0.0)
             for c in v.callouts:
                 u = max(v.flat(p)[0] for p in c.points) - v.lo[0]
-                spare = max(spare, u + (_text_width(c.text) + 2 * TAG * bool(c.tag)) * k - (v.hi[0] - v.lo[0]))
+                spare = max(spare, u + (max(map(_text_width, c.lines)) + 2 * TAG * bool(c.tag)) * k - (v.hi[0] - v.lo[0]))
             return left, below, above, spare + 4 * k
 
         box = {id(v): pads(v) for v in views}
@@ -1795,24 +1842,25 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
                     msp.add_line((cx - arm, cy), (cx + arm, cy), dxfattribs={"layer": "CENTRE"})
                     msp.add_line((cx, cy - arm), (cx, cy + arm), dxfattribs={"layer": "CENTRE"})
         # Rightmost first and each elbow further left, so no leader crosses another's text.
-        elbow = math.inf
+        elbow, level = math.inf, y + h + 5 * k
         spots.sort(key=lambda s: (-s[0][0], -s[1].r))
         for i, ((cx, cy), callout) in enumerate(spots):
             crowded = i + 1 < len(spots) and cx - spots[i + 1][0][0] < ROW * k
             elbow = min(cx + (2 * k if crowded else 0), elbow - ROW * k)
-            level = y + h + (5 + i * (TEXT + 3)) * k
             aim = math.atan2(level - cy, elbow - cx)
             reach_out = 0 if callout.mark else callout.r
             rim = (cx + reach_out * math.cos(aim), cy + reach_out * math.sin(aim))
-            end = elbow + (_text_width(callout.text) + 1) * k
+            end = elbow + (max(map(_text_width, callout.lines)) + 1) * k
             msp.add_leader([rim, (elbow, level), (end, level)], dimstyle="WORKSHOP", dxfattribs=on)
-            text((elbow + k, level + 0.8 * k), callout.text, layer="DIMENSIONS")
+            for up, line in enumerate(reversed(callout.lines)):
+                text((elbow + k, level + (0.8 + up * (TEXT + 1.5)) * k), line, layer="DIMENSIONS")
             if callout.weld is not None:
                 msp.add_line((elbow, level - 1.2 * k), (end, level - 1.2 * k), dxfattribs={"layer": "DIMENSIONS", "linetype": "DASHED"})
                 if callout.weld:
                     msp.add_circle((elbow, level), 1.5 * k, dxfattribs=on)
             if callout.tag:
                 tag((end + TAG * k, level), callout.tag)
+            level += callout.rise * k
 
     from ezdxf.enums import TextEntityAlignment
 

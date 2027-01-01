@@ -337,6 +337,21 @@ def archived_cload_resultant(deck: str, nodes: dict, sets: dict) -> dict:
                      "Archived node sets only; not CAD face forces, areas or proof of uniformity."}
 
 
+def _by_set(reactions: dict[str, list[float]], sets: dict) -> dict[str, list[float]]:
+    """Add up reactions stated node by node under the restraint set that holds the nodes.
+
+    A direction held on an inclined or sliding face is written for each node. One plate
+    then listed a reaction for every one of its 1,900 edge nodes. Nodes on the edge
+    between two faces belong to both sets and are listed under both names.
+    """
+    held = {name: set(ids) for name, ids in sets.items() if name.upper().startswith("BC_") and name not in reactions}
+    grouped: dict[str, list[list[float]]] = defaultdict(list)
+    for name, force in reactions.items():
+        owners = [s for s, ids in held.items() if int(name) in ids] if name.isdigit() else []
+        grouped["+".join(sorted(owners)) or name].append(force)
+    return {name: [math.fsum(axis) for axis in zip(*forces)] for name, forces in grouped.items()}
+
+
 def force_balance(deck: str, datasets: list[dict], *, load_set_names: list[str] | None = None) -> dict:
     """Compare support RF with independently summed loads from the solved deck."""
     try:
@@ -412,7 +427,7 @@ def force_balance(deck: str, datasets: list[dict], *, load_set_names: list[str] 
                 "moment_origin_mm": origin, "applied_moment_n_mm": applied_moment,
                 "reaction_moment_n_mm": reaction_moment,
                 "moment_residual_n_mm": moment_residual, "moment_tolerance_n_mm": moment_tolerance,
-                "supports_n": reactions, "applied_n": applied, "reaction_n": reaction,
+                "supports_n": _by_set(reactions, sets), "applied_n": applied, "reaction_n": reaction,
                 "residual_n": residual, "tolerance_n": tolerance}
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         return {"status": "unknown", "reason": f"Missing or unsupported force evidence: {exc}"}

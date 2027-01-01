@@ -118,6 +118,12 @@ def test_gravity_and_sliding_share_a_loaded_node():
     assert result["status"] == "balanced"
     assert result["supports_n"]["4"] == pytest.approx([2/9, 0, 2/9])
     assert result["applied_n"] == pytest.approx([0, 0, -4])
+    # The deck names the restraint by a node set: the reaction goes under that name. A node of two sets gets both.
+    for sets, name in (("*NSET,NSET=BC_002\n4\n", "BC_002"),
+                       ("*NSET,NSET=BC_002\n4\n*NSET,NSET=BC_003\n3,4\n", "BC_002+BC_003")):
+        named = _check(_TET.replace("*BOUNDARY", sets + "*BOUNDARY"), values)
+        assert named["supports_n"].keys() == {"BASE", name}
+        assert named["supports_n"][name] == pytest.approx([2/9, 0, 2/9])
     assert _check(_TET.replace("4,3,1", "4,3,-1"), values)["status"] == "unknown"
     values[4][0] = 0
     assert _check(_TET, values)["status"] != "balanced"

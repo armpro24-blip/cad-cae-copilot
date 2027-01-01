@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ..schema_versions import FRD_COMPUTED_METRICS_SCHEMA
-from .field_derivation import stress_tensor_from_frd, von_mises
+from .field_derivation import principal_range, stress_tensor_from_frd, von_mises
 from .parse_once import parse_once
 
 METRICS_PATH = "results/computed_metrics.json"
@@ -422,11 +422,13 @@ def _extract_step_metrics(
         max_vm: float | None = None
         retain_vm = retain_peaks and not stress_dataset.get("invalid_block")
         locations = []
+        tensors = []
         for node, vals in node_data.items():
             tensor = stress_tensor_from_frd(components, vals)
             if tensor is None or None in tensor:
                 retain_vm = False
                 continue
+            tensors.append(tensor)
             vm = von_mises(tensor)
             retain_vm = retain_vm and math.isfinite(vm)
             if max_vm is None or vm > max_vm:
@@ -439,6 +441,14 @@ def _extract_step_metrics(
             metrics["max_von_mises_stress"] = {
                 "value": round(max_vm, 4), "unit": "MPa", "basis": _STRESS_BASIS,
             }
+            # A hand-calculated bending or membrane stress is a principal stress, not von Mises.
+            try:
+                tension, compression = principal_range(tensors)
+            except (ImportError, ValueError):  # no numpy, which parsing does not need, or a stress that is no number
+                pass
+            else:
+                metrics["max_von_mises_stress"].update(
+                    highest_tension_mpa=round(tension, 4), highest_compression_mpa=round(compression, 4))
             if retain_vm:
                 metrics["max_von_mises_stress"]["_peak"] = max_vm
             if locations:

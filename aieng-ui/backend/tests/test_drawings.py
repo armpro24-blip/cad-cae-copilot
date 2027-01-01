@@ -96,7 +96,7 @@ def test_a_thread_is_named_on_the_sheet_and_only_where_it_fits(workbench) -> Non
             "project_id": project_id, "threads": [{"hole_diameter_mm": diameter, "thread": thread}]})
 
     _, texts = _sheet(draw(6.8, "M8")["drawing"]["dxf_path"])
-    assert "4x M8, DRILL %%c6.8 THRU, CBORE %%c15 x 4 DEEP" in texts
+    assert {"4x M8, DRILL %%c6.8 THRU,", "CBORE %%c15 x 4 DEEP"} <= set(texts)
     assert "%%c12 x 6 DEEP" in texts  # the plain hole stays plain
     # No such hole; a clearance hole for M6, not a tap hole; a hole far too small for the thread.
     for diameter, thread in ((8.5, "M10"), (6.8, "M6"), (6.8, "M12")):
@@ -194,7 +194,7 @@ result.label = "flange"
     assert {"Raised face Ra 3.2", "\u53bb\u6bdb\u523a"} <= set(texts)
     assert sizes == [20.0]  # the circle locates the holes, so no positions from the rim
     _, texts = draw(flange.replace("COUNT", "6").replace("START", "10"))
-    assert "6x %%c18 THRU ON %%c125 BOLT CIRCLE, FIRST AT 10%%d" in texts
+    assert {"6x %%c18 THRU ON %%c125 BOLT CIRCLE,", "FIRST AT 10%%d"} <= set(texts)
 
 
 def test_holes_that_are_no_bolt_circle_keep_their_positions() -> None:
@@ -855,6 +855,40 @@ result = Cylinder(20, 300) + Pos(0, 0, 20) * Cylinder(25, 200)
     drawn = runtime.invoke_tool("cad.generate_drawing", asked)["drawing"]
     assert drawn["overall_size_mm"] == [300.0, 50.0, 50.0] and "lies_along" in drawn, drawn
     assert drawn["toleranced_lengths"][0]["view"] == "front"
+
+
+def test_the_depth_of_a_keyway_is_given_from_its_own_seat(workbench) -> None:
+    """It was given from the thickest step, where no micrometer reaches it."""
+    project_id = _project("""
+from build123d import *
+result = Cylinder(16, 120) + Pos(0, 0, -80) * Cylinder(10, 40) + Pos(0, 0, 80) * Cylinder(12, 40)
+result -= Pos(6.5 + 5, 0, -80) * Box(10, 6, 24)
+result -= [Pos(s * 15, 0, 90) * Box(10, 40, 10) for s in (1, -1)]
+""", "Shaft")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id})["drawing"]
+    lengths = [size for sizes in drawn["dimensions_mm"].values() for size in sizes]
+    assert 16.5 in lengths and 22.5 not in lengths, drawn["dimensions_mm"]
+    assert 20.0 in lengths and not {6.0, 26.0} & set(lengths), drawn["dimensions_mm"]  # across the two flats
+
+
+def test_a_long_callout_takes_two_lines(workbench) -> None:
+    """One line of 200 mm halved the scale of the whole sheet."""
+    project_id = _project("""
+from build123d import *
+result = Cylinder(55, 10) + Pos(0, 0, 12) * Cylinder(30, 14) - Cylinder(22, 60)
+with BuildPart() as screws:
+    with PolarLocations(42, 4, 45):
+        Cylinder(4.5, 40)
+        with Locations((0, 0, 2.75)):
+            Cone(4.5, 9, 4.5)
+result -= screws.part
+""", "Cover")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id})["drawing"]
+    assert drawn["scale"] == "1:1", drawn
+    text = next((c for c in drawn["callouts"] if c.startswith("4x")), None); assert text, drawn["callouts"]
+    _, texts = _sheet(drawn["dxf_path"])
+    first = next(t for t in texts if t.startswith("4x"))
+    assert len(first) < len(text) and any("ON %%c84 BOLT CIRCLE" in t and t != first for t in texts), texts
 
 
 def test_item_numbers_do_not_cover_each_other() -> None:

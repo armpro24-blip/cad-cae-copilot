@@ -10497,6 +10497,25 @@ def search_reference_image(
 # ── critique: deterministic engineering audit ────────────────────────────────
 
 
+def _measured_walls(package: Path, topology: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The thinnest wall of each solid, under the id and name the topology map gives that solid."""
+    from .wall_thickness import thinnest_walls
+
+    try:
+        with zipfile.ZipFile(package) as archive:
+            step = _assembly_step(archive, topology)
+        found = thinnest_walls(step) if step else None
+    except Exception:  # noqa: BLE001 - the other checks still hold without it, and the reply says nothing was measured
+        return None
+    solids = [e for e in topology.get("entities", []) if e.get("type") == "solid" and len(e.get("bounding_box") or []) == 6]
+    walls = []
+    for number, wall in enumerate(found or [], 1):
+        solid = min(solids, key=lambda e: math.dist(e["bounding_box"], wall["box"]), default={})
+        walls.append({"body": solid.get("id"), "name": solid.get("name") or f"part {number}",
+                      "thinnest_mm": wall["thinnest_mm"], "at_mm": wall["at_mm"]})
+    return walls
+
+
 def critique(
     settings: Any,
     project_id: str,
@@ -10549,11 +10568,13 @@ def critique(
     except Exception as exc:
         return {"status": "error", "code": "read_failed", "message": f"{exc}"}
 
+    process = payload.get("process") or (recall(pkg_path.parent) or {}).get("process")
     result = critique_geometry(
         topo,
         fg,
+        walls=_measured_walls(pkg_path, topo) if process else None,
         mode=str(payload.get("mode", "auto")),
-        process=str(payload.get("process") or (recall(pkg_path.parent) or {}).get("process") or "cnc"),
+        process=str(process or "cnc"),
         min_wall_mm=payload.get("min_wall_mm"),
         min_corner_radius_mm=payload.get("min_corner_radius_mm"),
     )
