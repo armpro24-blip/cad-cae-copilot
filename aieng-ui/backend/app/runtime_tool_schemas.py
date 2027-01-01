@@ -1105,7 +1105,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                            "description": "X/Y of every hole from this corner, also as CSV."},
             "assembly_steps": {
                 "type": "array", "minItems": 1,
-                "description": "Instead: assembly instructions, a picture per step in this order.",
+                "description": "Instead: assembly instructions, a picture per step.",
                 "items": {
                     "type": "object",
                     "required": ["parts", "text"],
@@ -1117,12 +1117,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     },
                 },
             },
-            "section": {"type": "string", "description": "Hatched cut A-A: front, top or side, through the largest bores, or at a place: front 12.5 (mm)."},
-            "inspection": {"type": "boolean", "description": "Numbers every size and adds an Excel test sheet with limits."},
+            "section": {"type": "string", "description": "Hatched cut A-A: front, top or side, or at a place: front 12.5 (mm)."},
+            "inspection": {"type": "boolean", "description": "Numbers the sizes; adds an Excel test sheet."},
             "output_path": {"type": "string", "description": "The user's full path, .pdf. The DXF goes beside it."},
             "fits": {
                 "type": "array",
-                "description": "Tolerance of a diameter or keyway width. Roughness goes in notes.",
+                "description": "Tolerance of a diameter, width or length (as diameter_mm).",
                 "items": {
                     "type": "object",
                     "required": ["diameter_mm", "tolerance"],
@@ -1130,7 +1130,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "diameter_mm": {"type": "number"},
                         "tolerance": {"type": "string",
                                       "pattern": "^([A-Za-z]{1,2}[0-9]{1,2}|[±+-][0-9.±+/ -]{1,19})$",
-                                      "description": "Shaft k5, hole H7, ±0.02"},
+                                      "description": "Shaft k5, hole H7, ±0.02, +0.14/0"},
+                        "axis": {"type": "string", "enum": ["X", "Y", "Z"], "description": "Of a length."},
                     },
                     "additionalProperties": False,
                 },

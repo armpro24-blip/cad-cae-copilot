@@ -20,12 +20,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SHEETS = {"A4": (297, 210), "A3": (420, 297), "A2": (594, 420), "A1": (841, 594)}
-SCALES = (10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001)  # ISO 5455
+SCALES = (10, 5, 2, 1, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001)  # ISO 5455, and 1:2.5 and 1:4 before a step down to 1:5
 TEXT, ROW, MAX_ROWS = 3.5, 8.0, 8  # paper mm, paper mm, dimensions per view side
 FIRST = 8.0  # paper mm from the outline to the first dimension line
 TITLE_W, TITLE_H = 180.0, 40.0
 FRAME, FRAME_LEFT = 10.0, 20.0
 PARTS_ONLY = "holes, radii and shapes of the single parts"
+OUTSIDE_ONLY = "everything that is not seen from outside, and the shapes of the single parts"
 MAX_ROUNDS = 40  # cylindrical walls of an assembly that are still sized on its sheet
 PART_ROW, BALLOON = 5.5, 4.0  # paper mm: height of a parts-list row, radius of an item number
 TAG = 2.5  # paper mm: radius of the number of a size, for the inspection sheet
@@ -101,21 +102,38 @@ class Callout:
     tag: int = 0
 
 
+@dataclass(frozen=True)
+class Size:
+    """A dimension along one model axis, in mm from the low end of the part."""
+    lo: float
+    hi: float
+    tolerance: str = ""
+    count: int = 1
+
+    @property
+    def long(self) -> float:
+        return round(self.hi - self.lo, 3)
+
+    @property
+    def text(self) -> str:
+        return (f"{self.count}x " if self.count > 1 else "") + _num(self.long) + (f" {self.tolerance}" if self.tolerance else "")
+
+
 @dataclass
 class View:
     name: str
     direction: tuple
     up: tuple
     origin: tuple = ()
-    x_dims: list[float] = field(default_factory=list)
-    y_dims: list[float] = field(default_factory=list)
+    x_dims: list[Size] = field(default_factory=list)
+    y_dims: list[Size] = field(default_factory=list)
     callouts: list[Callout] = field(default_factory=list)
     holes: list[dict] = field(default_factory=list)  # with a hole table: label, point, r, x, y, size
     corner: tuple = ()  # and the corner that X and Y start from
     lo: tuple = ()
     hi: tuple = ()
     at: tuple = (0.0, 0.0)
-    tags: dict[tuple[str, float], int] = field(default_factory=dict)  # numbers of the x and y dimensions
+    tags: dict[tuple[str, Size], int] = field(default_factory=dict)  # numbers of the x and y dimensions
     first: tuple = (FIRST, FIRST)  # paper mm to the first dimension line below and to the left
 
     @property
@@ -248,14 +266,16 @@ def _shoulder_radii(shape) -> list[tuple[int, tuple, float, float, float, int]]:
 def _chamfer(cone: Round, rounds: list[Round]) -> str | None:
     """Length and angle of a small outside cone that starts at a dimensioned diameter."""
     long, deep = cone.hi - cone.lo, abs(cone.r_hi - cone.r_lo)
-    joined = any(
-        not (r.concave or r.is_cone) and r.turn >= math.tau * 0.99 and (r.axis, r.centre) == (cone.axis, cone.centre)
-        and (abs(r.hi - cone.lo) < TOL and abs(r.r - cone.r_lo) < TOL
-             or abs(r.lo - cone.hi) < TOL and abs(r.r - cone.r_hi) < TOL)
-        for r in rounds)
-    if cone.concave or cone.turn < math.tau * 0.99 or not joined or max(long, deep) > cone.r / 2:
+    shafts = [r for r in rounds if not (r.concave or r.is_cone) and r.turn >= math.tau * 0.99
+              and (r.axis, r.centre) == (cone.axis, cone.centre)]
+    below = any(abs(r.hi - cone.lo) < TOL and abs(r.r - cone.r_lo) < TOL for r in shafts)
+    above = any(abs(r.lo - cone.hi) < TOL and abs(r.r - cone.r_hi) < TOL for r in shafts)
+    angle = math.degrees(math.atan2(deep, long))
+    if cone.concave or cone.turn < math.tau * 0.99 or not (below or above) or max(long, deep) > cone.r / 2:
         return None
-    return f"{_num(long)} x {_num(math.degrees(math.atan2(deep, long)))}%%d"
+    if below and above and angle > 60:  # the flank of a belt groove, not a broken edge
+        return None
+    return f"{_num(long)} x {_num(angle)}%%d"
 
 
 def _half_bore(r: Round) -> bool:
@@ -339,9 +359,19 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
     for r in rounds:
         if r.concave:
             lines[r.axis, r.centre].append(r)
+    # A recess round a hub shares the axis of the bore in the hub, and both exist at the same height.
+    nested = []
+    for key, members in lines.items():
+        chains: list[list[Round]] = []
+        for r in sorted(members, key=lambda r: r.r):
+            home = next((c for c in chains if all(r.hi <= o.lo + TOL or r.lo >= o.hi - TOL for o in c)), None)
+            if home is None:
+                chains.append(home := [])
+            home.append(r)
+        nested += [(key, chain, i > 0) for i, chain in enumerate(chains)]
     holes, unclear = [], 0
     bounds = shape.bounding_box()
-    for (axis, centre), members in lines.items():
+    for (axis, centre), members, round_hub in nested:
         if not any(r.turn > math.pi * 1.01 for r in members if not r.is_cone or r.turn >= math.tau * 0.99):
             continue  # ordinary arcs, not bores
 
@@ -360,6 +390,18 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
             return shape.distance_to(Edge.make_line(*ends)) > TOL
 
         outside = tuple(bounds.min)[axis] - 1, tuple(bounds.max)[axis] + 1
+
+        def recess(stack: list[Round]) -> tuple[str, int] | None:
+            """A round pocket with something standing in it, open to one side."""
+            one = stack[0]
+            if len(stack) > 1 or one.is_cone or not one.complete:
+                return None
+            for way, mouth, end in ((-1, one.lo, outside[0]), (1, one.hi, outside[1])):
+                beside = [c + (one.r - 10 * TOL if i == (axis + 1) % 3 else 0) for i, c in enumerate(centre)]
+                ends = [tuple(z if i == axis else c for i, c in enumerate(beside)) for z in (mouth + way * 10 * TOL, end)]
+                if shape.distance_to(Edge.make_line(*ends)) > TOL:
+                    return f"{_diameter(2 * one.r, True, fits)} x {_num(one.hi - one.lo)} DEEP", way
+            return None
 
         def in_order(stack: list[Round], from_lo: bool) -> str:
             """Every diameter and cone of a stepped bore, from one side to the other."""
@@ -415,14 +457,33 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                 stacks[-1].append(r)
             else:
                 stacks.append([r])
+        if round_hub:
+            for stack in stacks:
+                if found := recess(stack):
+                    holes.append((stack, *found))
+                else:
+                    unclear += 1
+            continue
         # An enclosed passage between stacks is not evidence that either
         # diameter continues through it. A solid web or open air separates holes.
         interrupted = set()
         for i, (lower, upper) in enumerate(zip(stacks, stacks[1:])):
             if enclosed((max(r.hi for r in lower) + upper[0].lo) / 2):
-                if i not in interrupted:
-                    unclear += 1
                 interrupted.update((i, i + 1))
+        if interrupted:
+            # Holes in the walls of a housing. Each is known from the side on which it opens to the outside.
+            plain = [len(s) == 1 and not s[0].is_cone and s[0].complete for s in stacks]
+            if all(plain) and max(s[0].r for s in stacks) - min(s[0].r for s in stacks) < TOL and clear(*outside):
+                one = stacks[0][0]
+                holes.append(([s[0] for s in stacks], f"{_thread(2 * one.r, threads)}{_diameter(2 * one.r, True, fits)} THRU "
+                              f"{'BOTH' if len(stacks) == 2 else 'ALL'} WALLS", 0))
+                continue
+            for i in interrupted:
+                one, way = stacks[i][0], -1 if i == 0 else 1
+                if plain[i] and i in (0, len(stacks) - 1) and clear(*((outside[0], one.hi) if way < 0 else (one.lo, outside[1]))):
+                    holes.append((stacks[i], f"{_thread(2 * one.r, threads)}{_diameter(2 * one.r, True, fits)} THRU ONE WALL", way))
+                else:
+                    unclear += 1
         for i, stack in enumerate(stacks):
             if i in interrupted:
                 continue
@@ -458,11 +519,21 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
             open_lo, open_hi = opening(lo, stack[0].r_lo), opening(hi, stack[-1].r_hi)
             cylinders = sorted((r for r in stack if not r.is_cone), key=lambda r: r.r)
             if not cylinders or None in (open_lo, open_hi) or not (open_lo or open_hi):
-                unclear += 1
+                if found := recess(stack):
+                    holes.append((stack, *found))
+                else:
+                    unclear += 1
                 continue
-            # A circular rim may open into a larger enclosed pocket, not outside.
-            if (open_lo and enclosed(lo - TOL)) or (open_hi and enclosed(hi + TOL)):
-                unclear += 1
+            # A rim inside a pocket is an opening when one can look into it from outside; inside a closed housing it is not.
+            seen_lo = not open_lo or not enclosed(lo - TOL) or clear(outside[0], lo)
+            seen_hi = not open_hi or not enclosed(hi + TOL) or clear(hi, outside[1])
+            if not (seen_lo and seen_hi):
+                if open_lo and open_hi and len(stack) == 1 and (seen_lo or seen_hi):
+                    one = stack[0]
+                    holes.append((stack, f"{_thread(2 * one.r, threads)}{_diameter(2 * one.r, True, fits)} THRU ONE WALL",
+                                  1 if seen_hi else -1))
+                else:
+                    unclear += 1
                 continue
             # Only a mouth counterbore/countersink or a blind drill tip
             # has an unambiguous depth in this callout format.
@@ -569,12 +640,17 @@ def _bolt_circle(points: list[tuple], centres: set[tuple], view: View, square_to
 
 
 def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: list[dict] = (),
-                outlines: list[tuple] = (), corner: str | None = None) -> list[str]:
+                outlines: list[tuple] = (), corner: str | None = None, seen_rims: set[tuple] | None = None) -> list[str]:
     """Put every dimension in one view; return what carries no dimension.
 
     ``outlines`` are the boxes of an assembly's parts: then only where each part starts and ends is given,
-    and holes and radii only while there are few; they belong on the drawings of the parts."""
+    and holes and radii only while there are few; they belong on the drawings of the parts.
+    ``seen_rims`` are the circles these views show; given for a machine, whose inside belongs on other drawings."""
     rounds, freeform = _rounds(shape)
+    if seen_rims is not None:
+        by = {v.axis: v for v in views}
+        rounds = [r for r in rounds if r.turn > math.tau * 0.99 and not r.is_cone
+                  and _rim(by[r.axis].name, by[r.axis].flat(r.centre), r.r) in seen_rims]
     bare = len(rounds) > MAX_ROUNDS and bool(outlines) and not threads and not fits
     if bare:
         rounds = []
@@ -595,16 +671,24 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     sized += [(width, True) for width, *_ in keyways.values()]
     slots = _slots(rounds)
     sized += [(2 * one.r, True) for one, _ in slots]
+    lengths = []
     for fit in fits:
         if "ra_um" in fit:
             raise ValueError("fits takes diameter_mm and tolerance only. Write a roughness in notes, naming its surface.")
-        if not any(_fit_applies(fit, *at) for at in sized):
+        if fit.get("axis") or not any(_fit_applies(fit, *at) for at in sized):
+            if fit.get("axis") or not fit["tolerance"][:1].isalpha():
+                lengths.append(fit)
+                continue
             listed = {kind: ", ".join(_num(d) for d in sorted({d for d, concave in sized if concave == hole})) or "none"
                       for kind, hole in (("Shaft", False), ("Hole", True))}
             raise ValueError(f"No diameter on this drawing takes {fit['tolerance']} at {_num(fit['diameter_mm'])} mm. "
                              f"Shaft diameters here: {listed['Shaft']}. Hole diameters here: {listed['Hole']}. "
                              "Hole classes are written in capitals (H7), shaft classes in small letters (k5).")
     levels, slanted = _levels(shape, rounds, box)
+    size = [b - a for a, b in zip(*box)]
+    toleranced = [_length(fit, [
+        {0.0, round(size[i], 3), *levels[i], *(round(r.centre[i] - box[0][i], 3) for r in rounds if r.axis != i and r.turn > math.pi * 0.99)}
+        for i in range(3)], _facing(shape, box)) for fit in lengths]
     slanted = max(0, slanted - slanted_keys)
     if outlines:
         levels = [{o: a for o, a in level.items() if any(
@@ -618,7 +702,6 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     for *_, flats in keyways.values():
         for i, place in flats:
             levels[i].pop(round(place - box[0][i], 3), None)
-    size = [b - a for a, b in zip(*box)]
     by_axis = {v.axis: v for v in views}
     front, top, side = views
     missing = []
@@ -632,7 +715,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     cones = 0
     # Seen from the side: text -> where each chamfer or fillet sits along and away from its axis.
     breaks: dict[tuple, list[tuple[float, float]]] = defaultdict(list)
-    for axis, centre, along, away, radius, faces in [] if bare else _shoulder_radii(shape):
+    for axis, centre, along, away, radius, faces in [] if bare or seen_rims is not None else _shoulder_radii(shape):
         breaks[axis, centre, f"R{_num(radius)}"].append((along, away))
         freeform -= faces
     for one, other in slots:
@@ -687,7 +770,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         count = f"{len(marks)}x " if len(marks) > 1 else ""
         view.callouts.append(Callout(count + text, [mark], 0.0, mark))
 
-    def offsets(view: View, horizontal: bool, flat: bool) -> list[float]:
+    def offsets(view: View, horizontal: bool, flat: bool) -> list[Size]:
         direction = view.right if horizontal else view.up
         axis = max(range(3), key=lambda i: abs(direction[i]))
         given = any(a != axis for a, _ in round_centres)  # the diameter already says it
@@ -701,7 +784,18 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
             kept = []
         elif len(kept) > room:
             missing.append(f"{len(kept) - room} position(s) along {'XYZ'[axis]} in the {view.name} view")
-        return sorted(wanted | set(kept[:room]))
+        own = [(s, pairs) for i, s, pairs in toleranced if i == axis and flat]
+        sizes = {s for s, _ in own}
+        # A place that the toleranced lengths already fix gets no second dimension: the chain must stay open.
+        fixed = {0.0}
+        for o in sorted(set(kept[:room]) - wanted) + [None]:
+            while more := {p for _, pairs in own for pair in pairs if fixed & set(pair) for p in pair} - fixed:
+                fixed |= more
+            if o is not None and o not in fixed:
+                sizes.add(Size(0.0, o))
+                fixed.add(o)
+        sizes |= {Size(0.0, o) for o in wanted if not any(s.lo == 0 and s.hi == o for s in sizes)}
+        return sorted(sizes, key=lambda s: (s.long, s.lo))
 
     front.x_dims, front.y_dims = offsets(front, True, True), offsets(front, False, True)
     side.x_dims, side.y_dims = offsets(side, True, True), offsets(side, False, False)
@@ -709,12 +803,69 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
 
     if bare:
         return [PARTS_ONLY]
+    if seen_rims is not None:
+        return [OUTSIDE_ONLY]
     for count, what in ((slanted, "slanted flat face(s)"), (cones, "conical face(s)"),
                         (freeform, "free-form, spherical, toroidal or tilted round face(s)"),
                         (unclear, "enclosed or irregular hole(s)")):
         if count:
             missing.append(f"{count} {what}")
     return missing
+
+
+def _rim(view: str, at: tuple[float, float], radius: float) -> tuple:
+    return view, *(round(x * 10) for x in (*at, radius))
+
+
+def _circles(name: str, edges) -> set[tuple]:
+    """Every circle among the edges that a view shows, whichever kind of curve the projection made of it."""
+    found = set()
+    for edge in edges:
+        (ax, ay, _), (bx, by, _), (cx, cy, _) = (tuple(edge.position_at(t)) for t in (0.1, 0.4, 0.8))
+        d = 2 * ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax))
+        if abs(d) < 1e-6:
+            continue
+        b, c = (bx - ax) ** 2 + (by - ay) ** 2, (cx - ax) ** 2 + (cy - ay) ** 2
+        u, v = ((cy - ay) * b - (by - ay) * c) / d, ((bx - ax) * c - (cx - ax) * b) / d
+        found.add(_rim(name, (ax + u, ay + v), math.hypot(u, v)))
+    return found
+
+
+def _facing(shape, box) -> set[tuple[int, float, bool]]:
+    """Axis, place and side of every flat step: True where the material ends going up the axis."""
+    found = set()
+    for face in shape.faces():
+        if face.geom_type.name == "PLANE":
+            n, c = tuple(face.normal_at()), tuple(face.center())
+            axis = max(range(3), key=lambda i: abs(n[i]))
+            if abs(n[axis]) > 1 - 1e-6:
+                found.add((axis, round(c[axis] - box[0][axis], 3), n[axis] > 0))
+    return found
+
+
+def _length(fit: dict, places: list[set[float]], facing: set[tuple[int, float, bool]]) -> tuple[int, Size, list]:
+    """The one distance between two flat steps or hole centres that a tolerance was given for: its axis, the size and all its places.
+
+    The same distance between neighbours, as for two equal grooves, is given once with its count."""
+    long, named = fit["diameter_mm"], str(fit.get("axis") or "")
+    found = [(i, a, b) for i, spots in enumerate(places) if named in ("", "XYZ"[i])
+             for a in sorted(spots) for b in sorted(spots) if abs(b - a - long) < 0.006]
+    gaps = [f for f in found if (f[0], f[1], True) in facing and (f[0], f[2], False) in facing]
+    ends = [float(n) for n in re.findall(r"[+-]\d+(?:\.\d+)?", fit["tolerance"]) if float(n)]
+    if gaps and len(gaps) < len(found) and len(ends) == 1:
+        # A groove takes +0.1/0 and a collar 0/-0.1, so an equal collar beside the groove stays out of it.
+        found = gaps if ends[0] > 0 else [f for f in found if f not in gaps]
+    mixed = 0 < len([f for f in found if f in gaps]) < len(found)
+    near = [(i, a, b) for i, a, b in found if not any(a < p < b for p in places[i])]
+    if len({i for i, *_ in found}) == 1 and not mixed and (len(found) == 1 or len(near) == len(found)):
+        axis, lo, hi = found[0]
+        return axis, Size(lo, hi, fit["tolerance"], len(found)), [(a, b) for _, a, b in found]
+    if not found:
+        raise ValueError(f"No diameter and no distance between flat steps or hole centres{f' along {named}' if named else ''} "
+                         f"is {_num(long)} mm, so {fit['tolerance']} has no place.")
+    where = "; ".join(f"{'XYZ'[i]} {_num(a)} to {_num(b)}" for i, a, b in found[:6])
+    raise ValueError(f"{_num(long)} mm stands more than once: {where} (mm from the low end). "
+                     f"{'Add axis to that entry of fits. ' if len({i for i, *_ in found}) > 1 else ''}Or write the tolerance in notes, naming the place.")
 
 
 def _far(view: View, mouth: int) -> str:
@@ -752,10 +903,10 @@ def _text_width(text: str) -> float:
     return fonts.make_font(FONT, TEXT).text_width(text.replace("%%c", "Ø").replace("%%d", "°"))
 
 
-def _outside_width(offset: float, k: float, tagged: bool = False) -> float:
+def _outside_width(size: Size, k: float, tagged: bool = False) -> float:
     """Room beside the witness lines for a size that does not fit between them, or 0."""
-    width, tag = _text_width(_num(offset)) + 4, 2 * TAG + 1 if tagged else 0
-    return width + tag if offset < (width + 2 * tag) * k else 0
+    width, tag = _text_width(size.text) + 4, 2 * TAG + 1 if tagged else 0
+    return width + tag if size.long < (width + 2 * tag) * k else 0
 
 
 def _number_sizes(views: list[View], box) -> list[dict]:
@@ -766,10 +917,12 @@ def _number_sizes(views: list[View], box) -> list[dict]:
             axis = max(range(3), key=lambda i: abs(direction[i]))
             edge = "lower" if way == "y" else "left" if direction[axis] > 0 else "right"
             for size in sizes:
-                whole = abs(size - (box[1][axis] - box[0][axis])) < TOL
+                whole = abs(size.long - (box[1][axis] - box[0][axis])) < TOL
                 view.tags[way, size] = len(found) + 1
-                found.append({"no": len(found) + 1, "view": view.name, "size": round(size, 2),
-                              "what": f"Overall size along {'XYZ'[axis]}" if whole else f"Distance from the {edge} edge"})
+                found.append({"no": len(found) + 1, "view": view.name, "size": round(size.long, 2), "tolerance": size.tolerance,
+                              "count": size.count, "what": f"Overall size along {'XYZ'[axis]}" if whole else
+                              f"Length along {'XYZ'[axis]}, {_num(size.lo)} to {_num(size.hi)}" if size.lo else
+                              f"Distance from the {edge} edge"})
         for callout in view.callouts:
             callout.tag = len(found) + 1
             found.append({"no": callout.tag, "view": view.name, "text": _plain(callout.text)})
@@ -934,8 +1087,12 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         view.hi = tuple(max(p[i] for p in flat) for i in (0, 1))
         eye = tuple(c - reach * d for c, d in zip(centre, view.direction))
         projected.append(shape.project_to_viewport(eye, view.up, centre))
-    missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [],
-                          [b for part in parts for b in part["boxes"]], info.get("hole_table"))
+    solids = shape.solids()
+    machine = not parts and len(solids) > 1 and len(_rounds(shape)[0]) > MAX_ROUNDS
+    outlines = [(*tuple(b.min), *tuple(b.max)) for b in (s.bounding_box() for s in solids)] if machine else [
+        b for part in parts for b in part["boxes"]]
+    missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [], outlines, info.get("hole_table"),
+                          set().union(*(_circles(v.name, visible) for v, (visible, _) in zip(views, projected))) if machine else None)
     holes = [hole for view in views for hole in view.holes]
     if info.get("hole_table") and not holes:
         raise ValueError("The part has no hole along X, Y or Z to list. Leave hole_table out.")
@@ -970,7 +1127,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     for view, (visible, hidden) in zip(views, projected):
         move = Location((view.at[0] - view.lo[0], view.at[1] - view.lo[1], 0))
         # Inside a machine, hidden lines cover each other.
-        for layer, edges in (("VISIBLE", visible), ("HIDDEN", [] if missing == [PARTS_ONLY] else hidden)):
+        for layer, edges in (("VISIBLE", visible), ("HIDDEN", [] if missing in ([PARTS_ONLY], [OUTSIDE_ONLY]) else hidden)):
             for edge in edges:
                 exporter.add_shape(edge.moved(move), layer=layer)
     k_cut, cut_faces = 0.0, []
@@ -1081,16 +1238,19 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         w, h = view.hi[0] - view.lo[0], view.hi[1] - view.lo[1]
         # Offsets run from the low end of the model axis, which a view may show on its right.
         flip = sum(view.right) < 0
-        for i, offset in enumerate(view.x_dims):
-            a, b = (x + w, x + w - offset) if flip else (x, x + offset)
+        for i, size in enumerate(view.x_dims):
+            a, b = (x + w - size.hi, x + w - size.lo) if flip else (x + size.lo, x + size.hi)
             line = y - (view.first[0] + ROW * i) * k
-            dim = msp.add_linear_dim(base=(x, line), p1=(min(a, b), y), p2=(max(a, b), y),
+            dim = msp.add_linear_dim(base=(x, line), p1=(a, y), p2=(b, y), text=size.text if size.tolerance else "<>",
                                      dimstyle="WORKSHOP", dxfattribs=on)
-            number, half = view.tags.get(("x", offset)), _text_width(_num(offset)) / 2
+            number, half = view.tags.get(("x", size)), _text_width(size.text) / 2
             middle = (a + b) / 2
-            if width := _outside_width(offset, k, bool(number)):
-                # Clear the longer dimensions' witness lines too.
-                edge = x + (w if flip else max(view.x_dims))
+            if width := _outside_width(size, k, bool(number)):
+                # In the first gap between the longer dimensions' witness lines, else beyond them.
+                edge = b
+                for end in sorted(x + (w - e if flip else e) for s in view.x_dims[i + 1:] for e in (s.lo, s.hi)):
+                    if edge - TOL < end < edge + (width + 1) * k:
+                        edge = end
                 middle = edge + (2 + half) * k
                 # Renderer-only placement: keep the measured WORKSHOP dimension unmodified.
                 dim["user_location"] = (middle, line + (1 + TEXT / 2) * k)
@@ -1098,23 +1258,28 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             if number:
                 tag((middle + (half + beside_text) * k, line + (1 + TEXT / 2) * k), number)
             if width:
-                dim.dimension.get_geometry_block().add_line((max(a, b), line), (edge + width * k, line))
-            measured[view.name].append(offset)
-        for i, offset in enumerate(view.y_dims):
+                dim.dimension.get_geometry_block().add_line((b, line), (edge + width * k, line))
+            measured[view.name].append(size.long)
+        for i, size in enumerate(view.y_dims):
             line = x - (view.first[1] + ROW * i) * k
-            dim = msp.add_linear_dim(base=(line, y), p1=(x, y), p2=(x, y + offset), angle=90,
+            a, b = y + size.lo, y + size.hi
+            dim = msp.add_linear_dim(base=(line, y), p1=(x, a), p2=(x, b), angle=90, text=size.text if size.tolerance else "<>",
                                      dimstyle="WORKSHOP", dxfattribs=on)
-            number, half = view.tags.get(("y", offset)), _text_width(_num(offset)) / 2
-            middle, onward = y + offset / 2, 1
-            if width := _outside_width(offset, k, bool(number)):
-                middle, onward = y - (2 + half) * k, -1
+            number, half = view.tags.get(("y", size)), _text_width(size.text) / 2
+            middle, onward = (a + b) / 2, 1
+            if width := _outside_width(size, k, bool(number)):
+                edge = a
+                for end in sorted((y + e for s in view.y_dims[i + 1:] for e in (s.lo, s.hi)), reverse=True):
+                    if edge - (width + 1) * k < end < edge + TOL:
+                        edge = end
+                middle, onward = edge - (2 + half) * k, -1
                 dim["user_location"] = (line - (1 + TEXT / 2) * k, middle)
             dim.render()
             if number:
                 tag((line - (1 + TEXT / 2) * k, middle + onward * (half + beside_text) * k), number)
             if width:
-                dim.dimension.get_geometry_block().add_line((line, y), (line, y - width * k))
-            measured[view.name].append(offset)
+                dim.dimension.get_geometry_block().add_line((line, a), (line, edge - width * k))
+            measured[view.name].append(size.long)
         for hole in view.holes:
             (cx, cy), arm = view.place(hole["point"]), hole["r"] + 2 * k
             msp.add_line((cx - arm, cy), (cx + arm, cy), dxfattribs={"layer": "CENTRE"})
@@ -1182,6 +1347,9 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         "dimensions_mm": dict(measured),
         "callouts": [_plain(c.text) for v in views for c in v.callouts],
         "not_dimensioned": missing,
+        **({"toleranced_lengths": lengths} if (lengths := [
+            {"length": s.text, "view": v.name, "from_mm": s.lo, "to_mm": s.hi} for v in views for s in (*v.x_dims, *v.y_dims) if s.tolerance])
+           else {}),
         **({"section": {"parallel_to": cut.name, "at_mm": round(cut_at, 3), "axis": "XYZ"[cut.axis]}} if cut else {}),
         **({"parts_list": [{"item": i, "name": p["name"], "quantity": p["quantity"]} for i, p in enumerate(parts, 1)]}
            if parts else {}),

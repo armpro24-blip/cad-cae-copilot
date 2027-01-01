@@ -4,6 +4,8 @@ A project lives inside the application's data folder, and nobody looks for a dra
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 import tempfile
 from pathlib import Path
@@ -58,7 +60,7 @@ def copies(settings: Settings, project_id: str, made: list[str], *, prefix: bool
     original = get_project(settings, project_id).get("original_file")
     if not original or not Path(original).parent.is_dir():
         return {}
-    return _place(made, Path(original), prefix)
+    return _place_documents(made, Path(original), prefix, project_dir(settings, project_id)) if prefix else _place(made, Path(original), prefix)
 
 
 def _copy_bytes(content: bytes, target: Path) -> str:
@@ -79,8 +81,44 @@ def _place(made: list[str], original: Path, prefix: bool, ours: frozenset[str] =
         return {"user_files_not_written": f"{original.parent}: {exc.strerror or exc}"}
 
 
+def _place_documents(made: list[str], original: Path, prefix: bool, project: Path) -> dict[str, Any]:
+    """``_place`` for what a project writes again after a correction: the new version takes the place of the old.
+
+    Only of a file that this project wrote and nobody changed since; ``user_files.json`` keeps what it wrote.
+    """
+    ledger = project / "user_files.json"
+    try:
+        known = json.loads(ledger.read_text("utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    placed: dict[str, Any] = {"user_files": []}
+    for path in made:
+        target = original.parent / (f"{original.stem}-{Path(path).name}" if prefix else Path(path).name)
+        mine = known.get(str(target).casefold())
+        if mine and target.is_file() and mine == hashlib.sha256(target.read_bytes()).hexdigest() and not _same(Path(path), target):
+            staged = target.with_name(f".{target.name}.new")
+            try:
+                shutil.copyfile(path, staged)
+                staged.replace(target)
+                placed["user_files"].append(str(target))
+                placed.setdefault("replaced", []).append(str(target))
+            except OSError:  # Open in a viewer: the new version goes beside it.
+                staged.unlink(missing_ok=True)
+                mine = None
+        else:
+            mine = None
+        if not mine:
+            one = _place([path], original, prefix)
+            if "user_files" not in one:
+                return one
+            placed["user_files"] += one["user_files"]
+    known |= {path.casefold(): hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in placed["user_files"] if Path(path).is_file()}
+    ledger.write_text(json.dumps(known, ensure_ascii=False, indent=1), "utf-8")
+    return placed
+
+
 def save(settings: Settings, project_id: str, output_path: str, content: bytes) -> dict[str, Any]:
-    """Write a finished table to exports/ and place it where the user wants it, under a free name."""
+    """Write a finished table to exports/ and place it where the user wants it."""
     wanted = Path(output_path)
     if wanted.drive.startswith("\\\\"):
         raise ValueError("Use a folder on a drive with a letter.")
@@ -88,7 +126,7 @@ def save(settings: Settings, project_id: str, output_path: str, content: bytes) 
     target = _destination(settings, project_id, f"{wanted.stem if named else output_path.removesuffix(wanted.suffix)}.step")
     target.parent.mkdir(exist_ok=True)
     made = [_copy_bytes(content, target.with_suffix(wanted.suffix))]
-    return {"path": made[0], **(_place(made, wanted, prefix=False) if named else copies(settings, project_id, made))}
+    return {"path": made[0], **(_place_documents(made, wanted, False, project_dir(settings, project_id)) if named else copies(settings, project_id, made))}
 
 
 def wanted_file(output_path: Any, suffixes: tuple[str, ...]) -> Path:
@@ -99,12 +137,14 @@ def wanted_file(output_path: Any, suffixes: tuple[str, ...]) -> Path:
     return wanted
 
 
-def place(content: bytes, wanted: Path) -> dict[str, Any]:
-    """Write a finished document where the user wants it. A file that is already there stays: the next free name is used."""
+def place(content: bytes, wanted: Path, project: Path | None = None) -> dict[str, Any]:
+    """Write a finished document where the user wants it. A file that is already there stays: the next free name is used.
+
+    With ``project`` (its folder) the project's own earlier version is replaced."""
     with tempfile.TemporaryDirectory(prefix="aieng-document-") as folder:
         made = Path(folder) / wanted.name
         made.write_bytes(content)
-        return _place([str(made)], wanted, prefix=False)
+        return _place_documents([str(made)], wanted, False, project) if project else _place([str(made)], wanted, prefix=False)
 
 
 def export(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:

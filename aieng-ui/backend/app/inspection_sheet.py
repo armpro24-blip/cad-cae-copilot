@@ -18,7 +18,7 @@ def _sizes(segment: str) -> list[tuple[str, str, float, str, float]] | None:
     """What one piece of a callout gives to measure: name, kind, nominal, its own tolerance, shorter side of an angle."""
     if segment in ("FROM FAR SIDE", "DRILL TIP"):
         return []
-    if m := re.fullmatch(rf"(?P<name>CBORE |CSK )?Ø(?P<d>{_N}){_TOL}(?P<how> THRU(?: ONE WALL)?)?(?: x (?P<long>{_N})(?P<deg>°)?(?: DEEP(?: INTO CROSS HOLE)?)?)?"
+    if m := re.fullmatch(rf"(?P<name>CBORE |CSK )?Ø(?P<d>{_N}){_TOL}(?P<how> THRU(?: (?:ONE|BOTH|ALL) WALLS?)?)?(?: x (?P<long>{_N})(?P<deg>°)?(?: DEEP(?: INTO CROSS HOLE)?)?)?"
                          rf"(?: ON Ø(?P<circle>{_N}) BOLT CIRCLE)?", segment):
         what = {"CBORE ": "Counterbore ", "CSK ": "Countersink "}.get(m["name"], "")
         found = [(f"{what}{'d' if what else 'D'}iameter", "length", float(m["d"]), m["tol"] or "", 0.0)]
@@ -80,8 +80,10 @@ def rows(sheet: dict[str, Any], note: str | None) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     for item in sheet.get("numbered") or []:
         if "size" in item:
-            found.append({"no": str(item["no"]), "view": item["view"], "feature": item["what"], "nominal": item["size"], "unit": "mm",
-                          "tolerance": "", "limits": general("length", item["size"], note)})
+            own, size = item["tolerance"], item["size"]
+            found += [{"no": str(item["no"]), "view": item["view"], "nominal": size, "unit": "mm", "tolerance": own,
+                       "feature": item["what"] if item["count"] == 1 else f"{'Length' if i else item['what']}, {i + 1} of {item['count']}",
+                       "limits": written(own, size) if own else general("length", size, note)} for i in range(item["count"])]
         else:
             found += _measures(str(item["no"]), item["view"], item["text"], note)
     for hole in sheet.get("hole_table") or []:

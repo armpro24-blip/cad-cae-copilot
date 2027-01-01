@@ -219,10 +219,10 @@ def test_holes_that_are_no_bolt_circle_keep_their_positions() -> None:
     for part in (square, disc):
         view = top(part)
         assert not any("CIRCLE" in c.text for c in view.callouts)
-        assert {15.0, 65.0} <= set(view.x_dims)
+        assert {15.0, 65.0} <= {size.long for size in view.x_dims}
 
 
-def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
+def test_holes_that_meet_in_a_cavity_go_through_one_wall_each() -> None:
     from build123d import Box, Cylinder, Pos
 
     from app.drawing_sheet import FRONT, FROM_LEFT, TOP, View, _fill_views
@@ -233,9 +233,10 @@ def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
         plate -= Pos(x, 0, 0) * Box(5, 5, 2)
         plate -= Pos(x, 0, 4) * Cylinder(4, 6)
     views = [View("front", *FRONT), View("top", *TOP), View("side", *FROM_LEFT)]
-    missing = _fill_views(plate, views, ((-15, -10, -6), (15, 10, 6)))
-    assert not [c.text for v in views for c in v.callouts]
-    assert any("irregular hole" in line for line in missing)
+    for view in views:
+        view.origin = (0, 0, 0)
+    assert not _fill_views(plate, views, ((-15, -10, -6), (15, 10, 6)))
+    assert {c.text for v in views for c in v.callouts} == {"2x %%c8 THRU ONE WALL", "2x %%c4 THRU ONE WALL, FROM FAR SIDE"}
 
 
 def test_bores_of_hubs_and_housings_are_called_out() -> None:
@@ -252,7 +253,7 @@ def test_bores_of_hubs_and_housings_are_called_out() -> None:
         missing = _fill_views(part, views, (tuple(bounds.min), tuple(bounds.max)),
                               fits=[{"diameter_mm": d, "tolerance": t} for d, t in fits])
         assert not missing
-        return {c.text for v in views for c in v.callouts}, {d for v in views for d in v.x_dims + v.y_dims}
+        return {c.text for v in views for c in v.callouts}, {d.long for v in views for d in v.x_dims + v.y_dims}
 
     hub = Cylinder(27.5, 40) - Cylinder(15, 40)
     hub = chamfer([e for e in hub.edges().filter_by(GeomType.CIRCLE) if abs(e.radius - 15) < 1e-6], 1)
@@ -283,12 +284,11 @@ def test_trimmed_bore_is_not_a_through_hole_or_a_shorter_blind_hole() -> None:
     interrupted = stepped - Pos(0, 0, 0.5) * Cone(2, 4, 1)
     # A side pocket trims the transition, but the drill still stops above the web.
     for part in (blind - Pos(6, 0, 2) * Box(10, 4, 1),
-                 blind - Pos(0, 0, -3) * Box(8, 8, 2),
                  interrupted - Pos(6, 0, 0.5) * Box(10, 10, 2)):
         holes, unclear = _holes(part, _rounds(part)[0])
         assert not holes
         assert unclear == 1
-    for part, expected in ((blind, "%%c4 x 9 DEEP"), (stepped, "%%c4 x 9 DEEP, CBORE %%c8 x 5 DEEP")):
+    for part, expected in ((blind, "%%c4 x 9 DEEP"), (blind - Pos(0, 0, -3) * Box(8, 8, 2), "%%c4 THRU ONE WALL"), (stepped, "%%c4 x 9 DEEP, CBORE %%c8 x 5 DEEP")):
         holes, unclear = _holes(part, _rounds(part)[0])
         assert not unclear
         assert [text for _, text, _ in holes] == [expected]
@@ -733,3 +733,91 @@ result = block
     assert sorted(drawn["callouts"]) == ["2x G1/4, DRILL Ø11.8 x 14 DEEP, Ø8 x 20 DEEP INTO CROSS HOLE",
                                          "2x G1/4, DRILL Ø11.8 x 14 DEEP, Ø8 x 40 DEEP INTO CROSS HOLE"]
     assert not drawn["not_dimensioned"] and "without_limits" not in drawn["inspection"]
+
+
+def _sheet_of(project_id: str, **options) -> dict:
+    made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, **options})
+    assert made["status"] == "completed", made
+    return made["drawing"]
+
+
+def test_a_length_takes_a_tolerance_and_the_chain_stays_open(workbench, tmp_path) -> None:
+    """A circlip shaft: two grooves 1.3 wide and a collar of the same 1.3 behind the second."""
+    project_id = _project("""
+from build123d import *
+def ring(x):
+    return Pos(x, 0, 0) * Rot(0, 90, 0) * (Cylinder(12, 1.3, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                                          - Cylinder(9.5, 1.3, align=(Align.CENTER, Align.CENTER, Align.MIN)))
+result = Rot(0, 90, 0) * Cylinder(10, 101.3, align=(Align.CENTER, Align.CENTER, Align.MIN)) - ring(40) - ring(98.7)
+result.label = "shaft"
+""")
+    fits = [{"diameter_mm": 1.3, "tolerance": "+0.14/0"}, {"diameter_mm": 57.4, "tolerance": "±0.04"}]
+    sheet = _sheet_of(project_id, fits=fits, inspection=True, general_tolerance="ISO 2768-m")
+    assert [t["length"] for t in sheet["toleranced_lengths"]] == ["2x 1.3 +0.14/0", "57.4 ±0.04"]
+    # 41.3, 98.7 and 100 follow from these; giving them too would contradict the tolerances.
+    assert sheet["dimensions_mm"]["front"] == [1.3, 40, 57.4, 101.3]
+    rows = [row for row in _cells(Path(sheet["xlsx_path"])) if len(row) > 7 and row[3] in (1.3, 57.4)]
+    assert [(row[3], row[6], row[7]) for row in rows] == [(1.3, 1.3, 1.44), (1.3, 1.3, 1.44), (57.4, 57.36, 57.44)]
+
+    for wrong, said in ((57.3, "has no place"), (1.3, "more than once")):
+        refused = runtime.invoke_tool("cad.generate_drawing", {
+            "project_id": project_id, "fits": [{"diameter_mm": wrong, "tolerance": "±0.1"}]})
+        assert refused["status"] == "error" and said in refused["message"], refused
+
+
+def test_bores_behind_a_rim_and_holes_in_a_housing_are_sized(workbench) -> None:
+    """A belt pulley with a web between two recesses, and a box with holes in its walls."""
+    pulley = _sheet_of(_project("""
+from build123d import *
+body = Cylinder(60, 40) - Pos(0, 0, 15) * (Cylinder(50, 10) - Cylinder(20, 10)) - Pos(0, 0, -15) * (Cylinder(50, 10) - Cylinder(20, 10))
+body -= Cylinder(10, 40)
+for at in PolarLocations(35, 6):
+    body -= at * Cylinder(8, 40)
+groove = Polyline((60.01, -6), (60.01, 6), (50.5, 2), (50.5, -2), (60.01, -6))
+body -= revolve(make_face(Plane.XZ * groove), Axis.Z)
+result = body
+result.label = "pulley"
+"""))
+    said = " | ".join(pulley["callouts"])
+    assert "Ø20 THRU" in said and "6x Ø16 THRU ON Ø70 BOLT CIRCLE" in said
+    assert "Ø100 x 10 DEEP" in said and "Ø100 x 10 DEEP, FROM FAR SIDE" in said
+    assert not re.search(r"x \d+(\.\d+)?°", said)  # the flank of a belt groove is no chamfer
+
+    box = _sheet_of(_project("""
+from build123d import *
+body = Box(100, 80, 60) - Box(90, 70, 50)
+body -= Pos(0, 0, 30) * Cylinder(5, 20) + Pos(30, 0, 0) * Cylinder(4, 80)
+result = body
+result.label = "box"
+"""))
+    assert {"Ø10 THRU ONE WALL", "Ø8 THRU BOTH WALLS"} <= set(box["callouts"])
+
+
+def test_a_machine_gets_an_outline_drawing(workbench) -> None:
+    """More bores than a sheet can hold, nearly all inside: only the flange that is seen has sizes."""
+    sheet = _sheet_of(_project("""
+from build123d import *
+cover = Pos(0, 0, 25) * Box(120, 100, 10) - GridLocations(100, 80, 2, 2).locations[0] * Pos(0, 0, 25) * Cylinder(4, 10)
+cover.label = "cover"
+inside = [Pos(x * 10 - 45, y * 10 - 25, 0) * (Cylinder(2 + (x + y) / 10, 30) - Cylinder(1 + (x + y) / 20, 30)) for x in range(10) for y in range(5)]
+for i, pin in enumerate(inside):
+    pin.label = f"pin_{i}"
+result = Compound(children=[cover, *inside])
+"""))
+    assert sheet["callouts"] == ["Ø8 THRU"] and sheet["overall_size_mm"] == [120, 100, 45]
+    assert "not seen from outside" in sheet["not_dimensioned"][0]
+
+
+def test_a_corrected_document_takes_the_place_of_the_old_one(workbench, tmp_path) -> None:
+    project_id, wanted = _project(), tmp_path / "desk" / "sheet.pdf"
+    ask = {"project_id": project_id, "output_path": str(wanted)}
+    wanted.parent.mkdir()
+    runtime.invoke_tool("cad.generate_drawing", {**ask, "title": "Brackt"})
+    old = wanted.read_bytes()
+    again = runtime.invoke_tool("cad.generate_drawing", {**ask, "title": "Bracket"})
+    assert again["replaced"][0] == str(wanted) and wanted.read_bytes() != old
+    assert sorted(p.name for p in wanted.parent.iterdir()) == ["sheet.dxf", "sheet.pdf"]
+
+    wanted.write_bytes(b"signed by the user")
+    third = runtime.invoke_tool("cad.generate_drawing", {**ask, "title": "Bracket 3"})
+    assert wanted.read_bytes() == b"signed by the user" and str(wanted.with_name("sheet-2.pdf")) in third["user_files"]
