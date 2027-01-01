@@ -465,8 +465,11 @@ def _notes(file: _File, model: dict[str, Any], kind: str, target: str) -> list[s
         notes = [_MISSING, "Source output requests are not transferred."]
         if file.used - {""}:
             notes.append("Unresolved material references are not assigned: " + ", ".join(sorted(file.used - {""})) + ".")
-    notes.append(f"The numbers are in {file.unit}, as in the source." if file.unit else
-                 "The numbers are unchanged and the source names no unit. Use the unit system of the source.")
+    if file.unit_comment:
+        notes.append(f"Source unit comment (unverified): {file.unit_comment}. Numbers unchanged.")
+    else:
+        notes.append(f"The numbers are in {file.unit}, as in the source." if file.unit else
+                     "The numbers are unchanged and the source names no unit. Use the unit system of the source.")
     if model["renumbered"]:
         notes.append("Nodes and elements were numbered anew, because several parts used the same numbers.")
     if file.tractions:
@@ -570,6 +573,9 @@ def convert(source: Path, target: str, case: int | None = None,
         text = _nastran_deck({**model, "title": title}) if target == "nastran" else _inp(model, target)
     except HandoffError as exc:
         raise AnalysisImportError(str(exc)) from exc
+    if file.unit_comment:
+        marker = "$" if target == "nastran" else "**"
+        text = f"{marker} {file.unit_comment}\n" + text
     record.update(checks=_compare(model, text, target), warnings=_loose(model), notes=_notes(file, model, kind, target))
     record["surface_checks"] = _surface_checks(model)
     record["notes"] += [f"CalculiX has no element {old}, so {new} is used." for old, new in sorted(changed)]
