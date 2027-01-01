@@ -483,6 +483,19 @@ def _notes(file: _File, model: dict[str, Any], kind: str, target: str) -> list[s
                      "The stress right at a bond can be uneven.")
     if not model["mesh_only"] and file.sets:
         notes.append("Named sets omitted: " + ", ".join(f"{k} {label}" for k, label in sorted(file.sets)) + ".")
+    if file.element_surfaces:
+        count = len(file.element_surfaces)
+        labels = []
+        for name in file.element_surfaces[:16]:
+            label = "".join(c if c.isprintable() and c != "`" else "?" for c in name[:80])
+            labels.append(f"`{label}{'...' if len(name) > 80 else ''}`")
+        if count > len(labels):
+            labels.append(f"and {count - len(labels)} more")
+        notes.append(f"Named element surface definitions omitted ({count}): " + ", ".join(labels) + ".")
+        if not model["modes"] and model["pressures"]:
+            notes.append("Pressure loads are preserved on element sides without the original surface names.")
+    if file.thermal_properties:
+        notes.append("Thermal properties omitted: " + ", ".join(f"`*{p}`" for p in sorted(file.thermal_properties)) + ".")
     notes += file.told
     if not model["held"] and not model["moving"] and not model["springs"]:
         notes.append("The source holds nothing. Add supports before you solve.")

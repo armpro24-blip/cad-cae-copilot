@@ -266,6 +266,30 @@ def test_mesh_only_does_not_discard_material_or_accept_unsupported_cards(tmp_pat
     assert not (tmp_path / "beam-for-abaqus").exists()
 
 
+def test_omitted_definitions_are_reported_but_pressure_is_kept(tmp_path):
+    surfaces = "".join(f"*SURFACE, TYPE=ELEMENT, NAME=FACE_{i}\nTOP, S2\n" for i in range(8))
+    path = _source(tmp_path, "C3D8", "*STATIC\n*DSLOAD\nFACE_0, P, 2.\n",
+                   STEEL + "*Specific Heat\n10.\n*Conductivity\n5.\n" + surfaces)
+    result = analysis_convert.convert_file({"source_path": str(path), "target": "nastran"})
+    assert result["status"] == "completed" and not result["not_read"]
+    folder = Path(result["path"])
+    for text in (" ".join(result["notes"]), (folder / "README.md").read_text(encoding="utf-8")):
+        assert "element surface definitions omitted (8)" in text and all(f"FACE_{i}" in text for i in range(8))
+        assert "Thermal properties omitted" in text and "*SPECIFIC HEAT" in text and "*CONDUCTIVITY" in text
+        assert "Pressure loads are preserved" in text
+    back, _ = read_file(folder / "beam.bdf")
+    _, cells = _mesh("C3D8")
+    assert back.pressures == [{frozenset(cells[i][4:]): 2.0 for i in range(13, 25)}]
+
+
+def test_surface_notes_bound_source_names_and_count(tmp_path):
+    surfaces = "".join(f"*SURFACE, NAME=FACE_{i}`{'X' * 200}\nTOP, S2\n" for i in range(20))
+    notes = convert(_source(tmp_path, material=STEEL + surfaces), "nastran")[2]["notes"]
+    note = next(n for n in notes if "surface definitions omitted" in n)
+    assert "FACE_0?" in note and "X" * 81 not in note and "and 4 more" in note
+    assert not any("Thermal properties omitted" in n for n in notes)
+
+
 def test_mesh_only_rejects_lost_sets_and_non_boolean_consent(tmp_path, monkeypatch):
     source = _source(tmp_path, material="", sections="")
     args = {"source_path": str(source), "target": "abaqus"}
