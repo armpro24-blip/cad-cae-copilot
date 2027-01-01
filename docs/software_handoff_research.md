@@ -189,6 +189,21 @@ The agent asks before exporting a mesh without material data. After confirmation
 
 Three Ansys archives that used to stop at the missing material now produce files. The sector mesh retained its 25-node REFINE set in Abaqus format. The Bazis hex went to CalculiX and the four-element stetoskop mesh went to Nastran. None had loads or supports. A separate 24-element test retained five sets, nine held nodes, one equation and a total force of (0, 0, −15). These are file checks, not solver results.
 
+### Read displacement at the same point in two saved results
+
+Ask “How far did the point at (40, 0, 0) move along global X in case 1?” Supply the matching result and input deck for each run. Confirm the units, revision, global frame and physical load case first. Identical node numbers do not establish that two points coincide.
+
+Use `cae.extract_solver_results` with `point_query` alone. An empty object lists the registered readers. For example:
+
+```json
+{"point_query":{"model":"bar","revision":"A","case":1,"xyz":[40,0,0],"axis":"X","unit":"mm","result_path":"/work/bar.dat","deck_path":"/work/bar.inp"}}
+```
+
+- **CalculiX:** supply DAT and INP. The supported layout has one global node block, one static step and one all-node displacement print at increment 1, time 1.
+- **MYSTRAN:** substitute the OP2 and BDF paths. Supply one real SOL 101 displacement case with GRID positions and translations in the basic frame. This reader uses an existing compatible pyNastran installation (tested with 1.4.1 and NumPy 1.24.3). If unavailable, the DAT reader still works.
+
+Both files must be explicit local files, each at most 64 MiB. The optional `provider` restricts the reader. The query requires a unique node at the requested coordinates and returns a signed component in the declared file unit (mm, m or in). It records both file hashes but cannot prove they came from the same run. It neither rescales values nor reruns a solver.
+
 ## Reading files from other programs
 
 Geometry: use the [conversion table](#convert-a-file) for checked STEP delivery. The earlier geometry-only import path, `aieng.convert`, reads IGES, BREP and FreeCAD. Use `aieng.convert_file` with cadmpeg for the proprietary part formats tested above.

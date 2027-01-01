@@ -2514,23 +2514,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "cae.extract_solver_results": {
         "type": "object",
-        "required": ["project_id"],
-        "description": (
-            "Defaults to newest package FRD filtered by run_id. Set frd_path only for external FRD."
-        ),
         "properties": {
+            "point_query": {"type": "object", "description": "result_path+deck_path (DAT+INP/OP2+BDF), model, revision, case (int), xyz [x,y,z], axis X/Y/Z, unit mm/m/in; optional provider."},
             "project_id": {"type": "string"},
-            "frd_path": {"type": "string", "description": "Absolute path to the CalculiX .frd file."},
-            "run_id": {
-                "type": "string",
-                "description": (
-                    "Pin run or fail. Omission selects newest package FRD, possibly a re-solve."
-                ),
-            },
+            "frd_path": {"type": "string", "description": "External FRD."},
+            "run_id": {"type": "string", "description": "Pin run or use newest package FRD."},
             "load_case_id": {"type": "string", "description": "Default load_case_001."},
-            "software": {"type": "string", "description": "Solver software, default CalculiX."},
-            "overwrite": {"type": "boolean", "description": "Overwrite existing computed_metrics.json."},
-            "refresh_result_summary": {"type": "boolean", "description": "Refresh the human-readable result summary."},
+            "software": {"type": "string"},
+            "overwrite": {"type": "boolean"},
+            "refresh_result_summary": {"type": "boolean"},
         },
         "additionalProperties": True,
     },
