@@ -807,6 +807,8 @@ result = Compound(children=parts)
     assert "Sizes along Z in the front view go to the middle of the parts." in texts
     import ezdxf
 
+    assert drawn["sheet"] == "A2", "the ladder is 11 mm wide on A3"
+    assert runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "parts_list": True, "sheet": "A3"})["drawing"]["sheet"] == "A3"
     assert "9x 300 (= <>)" in {d.dxf.text for d in ezdxf.readfile(drawn["dxf_path"]).modelspace().query("DIMENSION")}
 
 

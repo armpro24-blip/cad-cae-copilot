@@ -1199,10 +1199,11 @@ def _section_scale(view: View, room: tuple, scale: float) -> float | None:
 
 
 def _layout(views: list[View], sheet: str, third_angle: bool, notes: float, cut: View | None = None, other: View | None = None,
-            small: bool = False) -> tuple[float, tuple]:
+            small: bool = False, least: tuple[float, float] = (25, 0)) -> tuple[float, tuple]:
     """Largest standard scale at which everything fits; ``notes`` is the height above the title block.
 
-    ``cut`` takes the room of the picture; ``other`` stands at its left at the scale of the sheet, or smaller if ``small``."""
+    ``cut`` takes the room of the picture; ``other`` stands at its left at the scale of the sheet, or smaller if ``small``.
+    ``least`` is the paper mm that the longest and the second longest side need before a larger sheet is better."""
     front, top, side = views
     width, height = SHEETS[sheet]
     for scale in SCALES:
@@ -1278,7 +1279,8 @@ def _layout(views: list[View], sheet: str, third_angle: bool, notes: float, cut:
                 continue
             other.at = (picture[0] + ol, picture[3] - oa - (other.hi[1] - other.lo[1]))
             picture = (other.at[0] + other.hi[0] - other.lo[0] + o_r, *picture[1:])
-        if scale < 1 and max(*w.values(), *h.values()) * scale < 25 and sheet != "A1":
+        sides = sorted((w[id(front)], h[id(front)], w[id(side)]), reverse=True)
+        if scale < 1 and sheet != "A1" and any(side_mm * scale < need for side_mm, need in zip(sides, least)):
             break  # the sheet is full of text and the part a speck
         return scale, picture
     raise ValueError(f"The part does not fit an {sheet} sheet with its dimensions; use a larger sheet.")
@@ -1494,7 +1496,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     for sheet in [info["sheet"]] if info.get("sheet") else ["A3", "A2", "A1"]:
         try:
             scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + table, cut,
-                                     flat or (other and other[0]), bool(flat))
+                                     flat or (other and other[0]), bool(flat), (50, 12) if parts and not info.get("sheet") else (25, 0))
             break
         except ValueError:
             if info.get("sheet") or sheet == "A1":

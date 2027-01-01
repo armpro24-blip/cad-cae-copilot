@@ -1078,7 +1078,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "drawn_by": {"type": "string"},
             "general_tolerance": {"type": "string", "description": "e.g. ISO 2768-mK"},
             "material": {"type": "string"},
-            "sheet": {"type": "string", "enum": ["A4", "A3", "A2", "A1"], "description": "Default A3."},
+            "sheet": {"type": "string", "enum": ["A4", "A3", "A2", "A1"], "description": "Only if the user names one."},
             "projection": {
                 "type": "string",
                 "enum": ["first_angle", "third_angle"],
@@ -1111,7 +1111,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "required": ["parts", "text"],
                     "properties": {
                         "parts": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "New in this step."},
-                        "text": {"type": "string", "description": "What to do, in the worker's language."},
+                        "text": {"type": "string", "description": "In the worker's language."},
                         "from": {"type": "string", "enum": ["+X", "-X", "+Y", "-Y", "+Z", "-Z"],
                                  "description": "Side it comes from. Default: found."},
                     },
