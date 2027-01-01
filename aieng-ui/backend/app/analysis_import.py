@@ -205,6 +205,7 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
         return {"nodes": {}, "elements": {}, "nset": defaultdict(set), "elset": defaultdict(set), "sections": [], "kinds": {}}
 
     root = scope()  # a flat file, or the assembly
+    has_assembly = False
     here, place = root, ""
     surfaces: dict[str, list[tuple[str, str]]] = {}
     material: dict[str, float] = {}
@@ -245,6 +246,10 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
             found = {(name, int(number))} & (file.nodes if kind == "nset" else file.elements).keys()
             if found:
                 return found
+        if has_assembly and label.count(".") >= 2:
+            details = f" Not read: {'; '.join(file.unread)}." if file.unread else ""
+            raise AnalysisImportError(
+                f"Assembly-qualified references such as {label} are not supported." + details)
         raise AnalysisImportError(f"The file uses the set {label} but does not define it.")
 
     instance: tuple[str, str, list] | None = None
@@ -258,6 +263,8 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
         if name == "PART":
             here = parts[options["NAME"]] = scope()
         elif name in ("END PART", "ASSEMBLY"):
+            if name == "ASSEMBLY":
+                has_assembly = True
             here = root
         elif name == "INSTANCE":
             instance = (options["NAME"], options["PART"], rows)
