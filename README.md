@@ -50,6 +50,19 @@ You can read the dimensions and passage check in chat. In the workbench, look fo
 
 [Workbench exercises](docs/exercises.md#english) · [Install with simulation](INSTALL.md) · [All docs](docs/README.md) · [Contribute](CONTRIBUTING.md)
 
+<details>
+<summary>Change a motor mount and check the exported STEP</summary>
+
+Open a copy of the [build123d motor bracket](https://github.com/build123d/build123d/blob/9aa1952a300e7f0d6adde258a24af177ad8c9f6b/docs/how_to/assets/topology_selection/nema-17-bracket.step) in a new project. Ask:
+
+> Move the four motor holes to a 30 mm square around the same shaft. Keep the hole diameters, mounting face and frame interface. Export a separate STEP, reopen it and verify the change. Undo the edit and check the original.
+
+In our trial the pitch changed from 31 to 30 mm. All four holes stayed 3.3 mm in diameter. Filling those holes in both solids left no measurable difference. Undo restored the original geometry.
+
+Try a 30 × 32 mm pattern without specifying orientation. Both orientations fit, so the agent should ask which dimension runs parallel to the foot. A 40 mm square puts each hole 1.15 mm past a side edge. Stop and resolve the conflict before editing.
+
+</details>
+
 ## Proof, not just screenshots
 
 [Convert a CAD or CAE file and check what survived](docs/software_handoff_research.md#convert-a-file) · [Three views to STEP and editable Python](docs/three-view.md)
