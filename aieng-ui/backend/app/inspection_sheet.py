@@ -104,7 +104,7 @@ def write(sheet: dict[str, Any], shown: dict[str, Any], measured: list[dict[str,
     at = [name for name, _ in _COLUMNS].index("Measured")
     columns = [*_COLUMNS[:at], *([_COLUMNS[at]] if pieces == 1 else [(f"Piece {i}", 10) for i in range(1, pieces + 1)]), *_COLUMNS[at + 1:]]
     head = [["Inspection sheet", "", shown.get("title") or ""], ["Drawing no.", "", shown.get("drawing_number") or "-"],
-            ["Model revision", "", shown.get("revision") or "-"], ["Material", "", shown.get("material") or "-"],
+            ["Revision" if shown.get("issued") else "Model revision", "", shown.get("revision") or "-"], ["Material", "", shown.get("material") or "-"],
             ["General tolerance", "", note or "none given: fill in the limits"],
             ["Part / serial no." if pieces == 1 else "Order / batch no.", "", "", "", "", "Inspected by", "", "", "Date"], []]
     start = len(head) + 1

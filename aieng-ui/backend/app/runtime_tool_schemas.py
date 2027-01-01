@@ -1075,6 +1075,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "title": {"type": "string"},
             "drawing_number": {"type": "string"},
             "drawn_by": {"type": "string"},
+            "revision": {"type": "string", "description": "e.g. B"},
             "general_tolerance": {"type": "string", "description": "e.g. ISO 2768-mK"},
             "material": {"type": "string"},
             "sheet": {"type": "string", "enum": ["A4", "A3", "A2", "A1"], "description": "Only if the user names one."},

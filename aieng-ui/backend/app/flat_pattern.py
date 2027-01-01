@@ -285,7 +285,12 @@ def unfold(path: str, target: str, k_factor: float) -> dict:
             ends = np.array([[0, along.min()], [0, along.max()]]) @ turn.T + shift
             way = "down" if face.out > 0 else "up"
             space.add_line(*ends, dxfattribs={"layer": f"BEND_{way.upper()}"})
-            bends.append({"angle_deg": round(math.degrees(face.angle), 2), "inner_radius_mm": round(inner(face), 3),
+            # Measured outside, as the press brake and the customer do: a flap that no other bend follows.
+            reach = (inner(face) + thick) * math.tan(min(face.angle, math.pi / 2) / 2)
+            flaps = [float(np.ptp(np.concatenate([_points(edge) for _, edge, _ in around[j]]) @ np.cross(faces[j].n, face.axis))) + reach
+                     for j in {j for e, _, j in around[i] if e in folds and j in placed and faces[j].kind == GeomAbs_Plane}
+                     if j != root and sum(e in folds for e, _, _ in around[j]) == 1]
+            bends.append({**({"flange_outside_mm": round(flaps[0], 2)} if flaps else {}), "angle_deg": round(math.degrees(face.angle), 2), "inner_radius_mm": round(inner(face), 3),
                           "direction": way, "length_mm": round(float(np.ptp(along)), 2)})
     if (spot := _crossing(lines)) is not None:
         raise NotASheet(f"The flat pattern overlaps itself near ({spot[0]:.1f}, {spot[1]:.1f}). The part needs a relief or a gap there.")
