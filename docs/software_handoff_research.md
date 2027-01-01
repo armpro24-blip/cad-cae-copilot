@@ -15,6 +15,16 @@ The agent calls `aieng.convert_file` with an absolute `source_path` and a `targe
 | Move a solid analysis | Targets `abaqus`, `ansys`, `calculix` or `nastran`. The Ansys handoff uses a flat input deck. Check separate mesh pieces, bonds, material, forces and restraints. Confirm source units. | [Mesh, bonded interfaces and readback](../aieng-ui/backend/tests/test_analysis_convert.py) |
 | Locate a loaded or held region | Read `surface_checks` for node bounds and approximate mesh area in squared source units. A nodal force does not identify a face. | [Patch checks](https://github.com/armpro24-blip/cad-cae-copilot/pull/1272): cube faces at Z=0 and Z=10, area 100 each. MYSTRAN rejected the cube pressure syntax. |
 
+### Split a STEP assembly for supplier review
+
+Ask: **Give me a STEP for each part, the quantities and positions, and third-angle preview drawings.** Use `target=parts`. Omit `parts_projection` for STEP only. Choose `first_angle` or `third_angle` for PDF and DXF drafts. Check the warnings and dimensions before sharing. The DXFs show drawing views, not cutting paths.
+
+Inside `parts.zip`, match each local STEP to its quantity in `parts.csv`. The identifiers apply to this export only. Repeated references share one file. Separate definitions stay separate even if their names match. Each path in `placements.json` has a 3 × 4 matrix. Multiply it by local [x, y, z, 1] to get assembly coordinates in mm.
+
+Use a self-contained STEP with one assembly root, explicit rigid placements and one solid per leaf definition. Limits: 16 MiB input, 64 definitions, 512 occurrences, drawings for up to eight definitions. Check materials, tolerances and supplier numbers separately. The package omits mates and feature history.
+
+The crank and vice below yielded 6 definitions in 29 positions and 10 in 16. The [FreeCAD nested assembly](https://github.com/FreeCAD/FreeCAD/blob/1a873a40628015bbe432133480b8b63f060e6f46/data/tests/Step/as1-ac-214.stp) yielded one plate, two brackets, six bolts, eight nuts and one rod. The first bolt in the second bracket mapped to (25, 75, 31.5) mm. We checked these exports with OpenCASCADE. Commercial CAD import remains untested.
+
 ### Which files drove the changes?
 
 The initial targeted sample had 14 of 25 Abaqus, 18 of 25 Nastran and 24 of 29 Ansys files blocked after case selection. The sample includes regression decks. It measures these files only. Four Abaqus files were blocked on prescribed motion alone. Rigid links in the Nastran sample occurred with other unsupported elements.
