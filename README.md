@@ -10,15 +10,17 @@
   <img src="docs/assets/images/crank.webp" width="100%" alt="A bicycle crank arm opened from a STEP file, 219 g. A slot makes it 170 g. Under a 1,500 N rider it reaches 667 MPa and would stay bent, because the metal yields at 276 MPa. Asked to make it hold but keep it light, the agent gives two answers. Milled 2 mm lower on both faces, it weighs 185 g and reaches 218 MPa. Printed hollow in metal, it weighs 166 g and reaches 185 MPa, and that metal yields at 228 MPa. Both hold."/>
 </a>
 
+<sub>Will the crank spring back when the rider lifts their foot? Red marks areas where stress exceeds the material's yield strength, so the crank may stay bent. The animation magnifies movement 6×. The milled arm uses Al 6061-T6 and the printed arm uses AlSi10Mg. The [recorded runs](scripts/bench/demo/README.md) cover one push on the pedal, not fatigue life. The dialogue is illustrative.</sub>
+
 **[See it in your browser](https://armpro24-blip.github.io/cad-cae-copilot/)** · [Quick start](#quick-start) · [What to say](docs/prompt-guide.md) · [中文](README.zh.md)
 
 </div>
 
-You describe the part, the load or the change in plain words. Claude Code, Codex, Cursor, Copilot or another MCP agent does the modeling with [build123d](https://github.com/gumyr/build123d) and the simulation with [CalculiX](http://www.calculix.de/). You get real STEP files and solver results. CAD and simulation run locally. A cloud agent may send tool results to its provider.
+Give your agent a 3D model (a STEP file). Tell it what to change, where the part is held and how much force it must carry. You can get back an updated model, drawings and a simulation report.
+
+Claude Code, Codex, Cursor, Copilot and other agents use MCP to run [build123d](https://github.com/gumyr/build123d) for modeling and [CalculiX](http://www.calculix.de/) for simulation on your computer. A cloud agent may send tool results to its provider.
 
 **Got a revised STEP from a supplier?** Ask which holes changed and which parts just moved. Or split an assembly into individual STEP files with quantities and placements. [Try these handoff prompts](docs/prompt-guide.md#work-with-supplier-files) with the [full setup](INSTALL.md) for conversion.
-
-<sub>Red on the crank marks stress above the yield strength. The geometry and numbers come from [recorded runs](scripts/bench/demo/README.md). The sentences were written for the demo. The milled arm is Al 6061-T6 and the printed one is AlSi10Mg. Movement is drawn 6 times larger. The check covers one push on the pedal and leaves out fatigue.</sub>
 
 ## Quick start
 
@@ -32,7 +34,7 @@ First use downloads dependencies. This review needs no server registration or re
 
 <img src="docs/assets/images/motor.webp" width="100%" alt="Both motors have the same outside dimensions. The shaft moved 1 mm to the right and hits both sides of the case. The report marks both overlaps."/>
 
-<sub>Red marks where the shaft hits each half of the new housing. We moved the shaft 1 mm in a copy of the [Adafruit 3777 motor](https://github.com/adafruit/Adafruit_CAD_Parts/tree/0be074c1c4855bdb660f1d18809d5897756d6f3c/3777%20TT%20Motor) for this demo. [Model license](docs/assets/images/motor-LICENSE.txt)</sub>
+<sub>Both motors have the same outside dimensions. We moved the shaft 1 mm to the right in a copy of the [Adafruit 3777 motor](https://github.com/adafruit/Adafruit_CAD_Parts/tree/0be074c1c4855bdb660f1d18809d5897756d6f3c/3777%20TT%20Motor). Red shows where the shaft overlaps each half of the case. Your supplier can open the report in a browser. [Model license](docs/assets/images/motor-LICENSE.txt)</sub>
 
 <details>
 <summary>No STEP files? Try a hole edit on the sample plate</summary>
@@ -85,7 +87,7 @@ Try a 30 × 32 mm pattern without specifying orientation. Both orientations fit,
 
 - [Drawing](docs/three-view.md): We rebuilt a 100 × 50 × 12 mm plate from a dimensioned workbench DXF and moved each 10 mm through hole out by 5 mm. Rebuilding from the new drawing gave 50 mm between centres. This checks the plate, not a complete motor assembly.
 - [Fixture](docs/software_handoff_research.md): One base, one cover, four sleeves and four pins. We reopened all four STEP files and matched each volume to its source. The exploded view illustrates how the pieces fit together.
-- [Solver handoff](docs/software_handoff_research.md#convert-a-file): A 40 × 10 × 10 mm steel bar with four brick elements, fixed at the left. Each of four nodes on the right carries 250 N in tension. After conversion to Nastran, axial displacement at node 17 went from 1.952827 to 1.962887 µm. The 0.52% difference applies to this coarse mesh.
+- [Switching solvers](docs/software_handoff_research.md#convert-a-file): Fix the left end of a steel bar and pull the right end with 1,000 N. We ran CalculiX, converted the input to Nastran format and ran MYSTRAN. The same point on the right (node 17) moved 1.952827 and 1.962887 µm along the bar, respectively. The 0.52% difference applies to this 40 × 10 × 10 mm bar with four brick elements and 250 N at each of four end nodes.
 
 </details>
 
