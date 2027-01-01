@@ -172,6 +172,20 @@ def test_prescribed_translations_keep_values_and_zero_supports(tmp_path, target)
     assert "LOAD = 2" not in text
 
 
+@pytest.mark.parametrize(("kind", "target"), [("S6", "Eall"), ("S3", "Eall"), ("S6", "Absent")])
+def test_gravity_distinguishes_skipped_elements_from_missing_set(tmp_path, kind, target):
+    source = tmp_path / "gravity.inp"
+    nodes = "1, 2, 3, 4, 5, 6" if kind == "S6" else "1, 2, 3"
+    source.write_text(f"*ELEMENT, TYPE={kind}, ELSET=Eall\n1, {nodes}\n"
+                      f"*STEP\n*STATIC\n*DLOAD\n{target}, GRAV, 9810., 0., 0., -1.\n*END STEP\n")
+    result = analysis_convert.convert_file({"source_path": str(source), "target": "nastran"})
+    assert result["code"] == "not_converted"
+    if target == "Absent":
+        assert "set ABSENT but does not define it" in result["message"]
+    else:
+        assert f"ELSET EALL: unsupported element type {kind}" in result["message"]
+
+
 @pytest.mark.parametrize(("step", "reason"), [
     ("*STATIC\n*BOUNDARY\n1, 1, 1, 1.", "Conflicting"),
     ("*STATIC\n*BOUNDARY\n7, 1, 4, 1.", "axes 1 to 3"),
