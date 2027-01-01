@@ -322,6 +322,10 @@ def test_air_on_one_face_and_a_fixed_temperature_on_the_other(bench, analysis) -
     # The same flux crosses the bar (L/k = 0.05) and the air film (1/h = 0.05): half the 80 degrees each.
     surface = [t for n, t in field.items() if abs(nodes[n][0] - last) < 1e-6]
     assert surface and all(t == pytest.approx(50, abs=0.05) for t in surface)
+    # The report shows the temperatures, and says in which unit.
+    page = bench["runtime"].invoke_tool("report.generate", {"project_id": pid, "include_html": True})["html"]
+    assert "Temperature contour" in page and "Calculated temperature in °C" in page and "90 °C" in page
+    assert ("Von Mises stress contour" in page) == (analysis == "thermal_structural")
 
 
 def test_a_part_that_can_still_move_is_refused_by_name(bench) -> None:

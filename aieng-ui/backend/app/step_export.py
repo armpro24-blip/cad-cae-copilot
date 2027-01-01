@@ -38,6 +38,16 @@ def current_step(settings: Settings, project_id: str) -> tuple[bytes, str | None
     raise NoGeometry("The project has no STEP geometry to export.")
 
 
+def _wanted_geometry(settings: Settings, inp: dict[str, Any], pid: str) -> tuple[bytes, str | None]:
+    """The whole current model, or the one part of it that ``part`` names."""
+    content, geometry_id = current_step(settings, pid)
+    if inp.get("part"):
+        from .drawings import part_step
+
+        content = part_step(settings, pid, str(inp["part"]))
+    return content, geometry_id
+
+
 @contextmanager
 def _validated_snapshot(settings: Settings, pid: str):
     from .runtime_registry.aieng import _copy_valid_package
@@ -116,7 +126,7 @@ def export_stl(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
         return {"status": "error", "code": "invalid_request", "message": "STL holds the current geometry only."}
     try:
         wanted = _destination(settings, pid, str(Path(str(inp["output_path"])).with_suffix(".step"))).with_suffix(".stl")
-        content, geometry_id = current_step(settings, pid)
+        content, geometry_id = _wanted_geometry(settings, inp, pid)
         with tempfile.TemporaryDirectory(prefix="aieng-stl-") as work:
             step = Path(work) / "model.step"
             step.write_bytes(content)
@@ -176,6 +186,8 @@ def _export_step(settings: Settings, inp: dict[str, Any], stack: ExitStack) -> d
     if not isinstance(changes, bool) or (changes and (member != "current" or overwrite)):
         return {"status": "error", "code": "invalid_include_changes",
                 "message": "include_changes must be boolean; true requires current without overwrite."}
+    if inp.get("part") and (changes or member != "current"):
+        return {"status": "error", "code": "invalid_request", "message": "part exports one part of the current geometry only."}
     try:
         target = _destination(settings, pid, str(inp.get("output_path") or ""))
         companion = target.with_suffix(".changes.md")
@@ -213,7 +225,7 @@ def _export_step(settings: Settings, inp: dict[str, Any], stack: ExitStack) -> d
                 return {"status": "error", "code": "source_unavailable",
                         "message": f"Cannot export geometry/source.step: {exc}"}
         else:
-            content, geometry_id = current_step(settings, pid)
+            content, geometry_id = _wanted_geometry(settings, inp, pid)
             identity = {"geometry_id": geometry_id}
         target.parent.mkdir(exist_ok=True)
         if overwrite:

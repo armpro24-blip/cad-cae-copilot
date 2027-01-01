@@ -122,7 +122,12 @@ def export(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
             return {"status": "error", "code": "file_exists",
                     "message": "Choose a new filename. A file that this project did not write is never replaced."}
         inp = {**inp, "output_path": wanted.name}
-    result = (export_stl if wanted.suffix.lower() == ".stl" else export_step)(settings, inp)
+    from .drawings import DrawingError
+
+    try:
+        result = (export_stl if wanted.suffix.lower() == ".stl" else export_step)(settings, inp)
+    except DrawingError as exc:
+        return {"status": "error", "code": "unknown_part", "message": str(exc)}
     if result["status"] != "completed":
         return result
     pid = inp["project_id"]
@@ -131,10 +136,11 @@ def export(settings: Settings, inp: dict[str, Any]) -> dict[str, Any]:
         return {**result, **copies(settings, pid, made)}
     placed = _place(made, wanted, prefix=False, ours=ours)
     project = get_project(settings, pid)
-    if "user_files" in placed and not project.get("original_file"):
+    if "user_files" in placed and not project.get("original_file") and not inp.get("part"):
         # Built from scratch: from now on this folder is where the user keeps the part.
         save_project(settings, {**project, "original_file": str(wanted)})
         drawings = [project_dir(settings, pid) / "drawings" / name for name in ("drawing.pdf", "drawing.dxf")]
-        if all(path.is_file() for path in drawings):
+        if all(path.is_file() for path in drawings) and not any(
+                _same(drawings[0], other) for other in wanted.parent.glob("*.pdf")):
             placed["user_files"] += copies(settings, pid, [str(path) for path in drawings], prefix=True).get("user_files", [])
     return {**result, **placed}

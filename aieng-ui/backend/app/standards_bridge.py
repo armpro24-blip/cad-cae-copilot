@@ -15,12 +15,12 @@ import re
 import zipfile
 from pathlib import Path
 from typing import Any
-from xml.sax.saxutils import escape as _xml_escape
 
 from .bar_cuts import end_angles
 from .beside_original import save
 from .materials_bridge import get_material_details, library_name
 from .part_table import part_rows
+from .xlsx_file import workbook
 from aieng.standards import (
     DEEP_GROOVE_BALL_BEARING_PRESETS,
     METRIC_BOLT_PRESETS,
@@ -85,30 +85,6 @@ def _bom_line_items(bom: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
-def _excel_col(index: int) -> str:
-    col = ""
-    while index:
-        index, rem = divmod(index - 1, 26)
-        col = chr(65 + rem) + col
-    return col
-
-
-def _xlsx_cell(ref: str, value: Any) -> str:
-    if isinstance(value, bool):
-        text = "true" if value else "false"
-        return f'<c r="{ref}" t="inlineStr"><is><t>{text}</t></is></c>'
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return f'<c r="{ref}"><v>{value}</v></c>'
-    text = _xml_escape(str(value or ""))
-    return f'<c r="{ref}" t="inlineStr"><is><t>{text}</t></is></c>'
-
-
-def _xlsx_row(row_idx: int, values: list[Any]) -> str:
-    cells = "".join(_xlsx_cell(f"{_excel_col(col_idx)}{row_idx}", value)
-                    for col_idx, value in enumerate(values, start=1))
-    return f'<row r="{row_idx}">{cells}</row>'
-
-
 def _bom_xlsx_bytes(
     rows: list[dict[str, Any]],
     *,
@@ -116,67 +92,15 @@ def _bom_xlsx_bytes(
     unique_parts: int,
     total_weight_kg: float | None = None,
 ) -> bytes:
-    worksheet_rows = [
-        _xlsx_row(1, list(_BOM_COLUMNS)),
-        *[
-            _xlsx_row(idx + 2, [row.get(column, "") for column in _BOM_COLUMNS])
-            for idx, row in enumerate(rows)
-        ],
-        _xlsx_row(len(rows) + 4, ["total_parts", total_parts]),
-        _xlsx_row(len(rows) + 5, ["unique_parts", unique_parts]),
-        _xlsx_row(
-            len(rows) + 6,
-            ["total_weight_kg", "not complete" if total_weight_kg is None else total_weight_kg],
-        ),
-        _xlsx_row(
-            len(rows) + 7,
-            ["limitations", "Best-effort semantic recognition; not a supplier BOM or validation claim."],
-        ),
-    ]
-    sheet_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-        "<sheetData>"
-        + "".join(worksheet_rows)
-        + "</sheetData></worksheet>"
-    )
-    workbook_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
-        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-        '<sheets><sheet name="BOM" sheetId="1" r:id="rId1"/></sheets></workbook>'
-    )
-    rels_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
-        'Target="xl/workbook.xml"/></Relationships>'
-    )
-    workbook_rels_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
-        'Target="worksheets/sheet1.xml"/></Relationships>'
-    )
-    content_types_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-        '<Default Extension="xml" ContentType="application/xml"/>'
-        '<Override PartName="/xl/workbook.xml" '
-        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-        '<Override PartName="/xl/worksheets/sheet1.xml" '
-        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
-        "</Types>"
-    )
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("[Content_Types].xml", content_types_xml)
-        zf.writestr("_rels/.rels", rels_xml)
-        zf.writestr("xl/workbook.xml", workbook_xml)
-        zf.writestr("xl/_rels/workbook.xml.rels", workbook_rels_xml)
-        zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
-    return buffer.getvalue()
+    return workbook([
+        list(_BOM_COLUMNS),
+        *([row.get(column, "") for column in _BOM_COLUMNS] for row in rows),
+        [],
+        ["total_parts", total_parts],
+        ["unique_parts", unique_parts],
+        ["total_weight_kg", "not complete" if total_weight_kg is None else total_weight_kg],
+        ["limitations", "Best-effort semantic recognition; not a supplier BOM or validation claim."],
+    ], "BOM", [16 if column != "part_name" else 32 for column in _BOM_COLUMNS], (1, len(rows) + 1))
 
 
 # ── part type registry ────────────────────────────────────────────────────────
@@ -701,7 +625,7 @@ def to_bom_frontend_payload(
 def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """List leg_1 .. leg_4 as four of one part when size, volume and material agree.
 
-    Bars that the saw cuts alike are one line under any name.
+    Bars that the saw cuts alike, and bought parts alike in kind and size, are one line under any name.
     """
     from .part_table import _same
 
@@ -711,14 +635,18 @@ def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         bodies = item.get("bodies") or [item["part_name"]]
         unnamed = item["part_type"] == "body" and item["part_name"] in bodies
         saw = item.get("saw") or {}
+        bought = item["part_type"] == "standard_part" and {"bought": (item.get("canonical_type"), item.get("designation"))}
         stem = stem and stem[1] or (item["part_name"] if saw else None)
-        if item["part_type"] not in ("named_part", "body") or unnamed or not stem or not {"size_mm", "volume_mm3"} <= item.keys():
+        if bought:
+            stem = re.sub(r"[ _-]+\d+$", "", item["part_name"])  # bolt_M8x30_2, but not the 8 of bolt_M8
+        if (item["part_type"] not in ("named_part", "body", "standard_part") or unnamed or not stem
+                or not {"size_mm", "volume_mm3"} <= item.keys()):
             rows.append(item)
             continue
         size = sorted(item["size_mm"])
-        alike = saw if not saw.get("left_and_right_differ") else None
+        alike = bought or (saw if not saw.get("left_and_right_differ") else None)
         twin = next((row for row in rows if row.get("_stem") and row["material"] == item["material"]
-                     and (row["_stem"] == stem or (alike and row.get("saw") == alike))
+                     and (row["_alike"] == alike if bought else row["_stem"] == stem or (alike and row["_alike"] == alike))
                      and _same(row["volume_mm3"], item["volume_mm3"])
                      and all(abs(a - b) < 0.05 for a, b in zip(sorted(row["size_mm"]), size))), None)
         if twin:
@@ -727,16 +655,19 @@ def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             twin["_names"].append(item["part_name"])
             twin["_mixed"] = twin["_mixed"] or twin["_stem"] != stem
         else:
-            rows.append({**item, "_stem": stem, "_mixed": False, "_names": [item["part_name"]], "bodies": bodies})
+            rows.append({**item, "_stem": stem, "_alike": alike, "_mixed": False, "_names": [item["part_name"]], "bodies": bodies})
     stems = [row.pop("_stem", None) for row in rows]
     for row, stem_name in zip(rows, stems):
         names, mixed = row.pop("_names", []), row.pop("_mixed", False)
+        bought = "bought" in (row.pop("_alike", None) or {})
         if stem_name and len(names) == 1:
-            if row["part_type"] == "named_part":
+            if row["part_type"] != "body":
                 del row["bodies"]
         elif stem_name:
             # Where leg_5 is longer than the others, "leg" would not tell which are meant.
             alone = not mixed and stems.count(stem_name) == 1 and all(other["part_name"] != stem_name for other in rows)
+            if mixed and bought:  # bolt_top and bolt_bottom say enough for sixteen bolts
+                names = list(dict.fromkeys(re.sub(r"[ _-]+\d+$", "", name) for name in names))
             row["part_name"] = stem_name if alone else ", ".join(names)
     return rows
 
