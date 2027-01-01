@@ -169,6 +169,12 @@ _FIT_POINT_PROPERTIES = {
 }
 
 
+_DIMENSION = {
+    "object": {"type": "string"},
+    "property": {"type": "string"},
+    "mm": {"type": "number", "exclusiveMinimum": 0},
+}
+
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "cae.export_recipe": {
         "type": "object",
@@ -2074,9 +2080,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "properties": {
             "session": {"type": "string"},
-            "object": {"type": "string"},
-            "property": {"type": "string"},
-            "mm": {"type": "number", "exclusiveMinimum": 0},
+            **_DIMENSION,
+            "changes": {
+                "type": "array", "minItems": 1, "maxItems": 12,
+                "items": {"type": "object", "properties": _DIMENSION,
+                          "required": list(_DIMENSION), "additionalProperties": False},
+            },
         },
         "additionalProperties": False,
     },

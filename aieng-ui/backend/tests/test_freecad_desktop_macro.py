@@ -42,6 +42,12 @@ def test_session(tmp_path):
     for patch in (dict(session="other"), dict(property="Code"), dict(path="other"),
                   dict(mm=True), dict(mm=float("nan")), dict(mm=-1)):
         assert session({**edit, **patch})["status"] == "error"
+    row = {k: edit[k] for k in ("object", "property", "mm")}
+    batch = dict(session=session.key, changes=[row])
+    for invalid in ([], [row, row], [row, {**row, "property": "Constraints[1]"}],
+                    [{**row, "script": "no"}], [row] * 13, None):
+        assert session({**batch, "changes": invalid})["status"] == "error"
+    assert session({**batch, **row})["status"] == "error"
     source.write_bytes(b"changed")
     assert "changed" in session(edit)["message"]
     assert not (tmp_path / "edit.json").exists()
@@ -51,6 +57,29 @@ def test_session(tmp_path):
     (tmp_path / "revision.FCStd").write_bytes(b"revision")
     assert session({})["original_unchanged"] is False
     assert session(edit)["status"] == "error"
+
+
+def test_batch_submits_one_request(tmp_path, monkeypatch):
+    source = tmp_path / "input.FCStd"
+    source.write_bytes(b"fixture")
+    session = Desktop(str(source))
+    session.folder = tmp_path
+    session.copy = source
+    session.revision = _digest(source)
+    session.process = SimpleNamespace(poll=lambda: None)
+    changes = [dict(object="Pad", property="Length", mm=5),
+               dict(object="Sketch", property="Constraints[3]", mm=6.5)]
+
+    def respond(name):
+        if name == "ready.json":
+            return dict(status="ready", dimensions=[{**c, "mm": 4} for c in changes])
+        assert json.loads((tmp_path / "edit.json").read_text()) == {"changes": changes}
+        return dict(status="completed", changes=changes)
+
+    monkeypatch.setattr(session, "_wait", respond)
+    request = dict(session=session.key, changes=changes)
+    assert session(request)["changes"] == changes
+    assert session(request)["status"] == "error"
 
 
 @pytest.mark.skipif(not (os.getenv("TEST_FREECAD_GUI") and os.getenv("TEST_FREECAD_PLATE40")),

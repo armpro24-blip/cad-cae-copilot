@@ -93,17 +93,27 @@ class Desktop:
             raise ValueError(state.get("message", "The desktop session is closed."))
         if not args:
             return state
-        if args.get("session") != self.key or set(args) != {"session", "object", "property", "mm"}:
-            raise ValueError("Expected this session, object, property and mm.")
-        value = args["mm"]
-        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
-            raise ValueError("Expected a finite positive length in mm.")
-        if not any(all(row[k] == args[k] for k in ("object", "property")) for row in state["dimensions"]):
-            raise ValueError("Choose a listed dimension.")
+        if args.get("session") != self.key:
+            raise ValueError("Expected this session.")
+        payload = {k: v for k, v in args.items() if k != "session"}
+        changes = payload["changes"] if set(payload) == {"changes"} else [payload]
+        if not isinstance(changes, list) or not 1 <= len(changes) <= 12:
+            raise ValueError("Submit one to twelve dimensions.")
+        available = {(row["object"], row["property"]) for row in state["dimensions"]}
+        for change in changes:
+            if not isinstance(change, dict) or set(change) != {"object", "property", "mm"}:
+                raise ValueError("Expected object, property and mm.")
+            target = change["object"], change["property"]
+            if target not in available:
+                raise ValueError("Choose each listed dimension at most once.")
+            available.remove(target)
+            value = change["mm"]
+            if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+                raise ValueError("Expected a finite positive length in mm.")
         if _digest(self.source) != self.revision or _digest(self.copy) != self.revision:
             raise ValueError("Document changed. Start over from the current revision.")
         request = edit.with_suffix(".tmp")
         with request.open("x", encoding="utf-8") as stream:
-            json.dump({k: args[k] for k in ("object", "property", "mm")}, stream)
+            json.dump(payload, stream)
         request.rename(edit)
         return self._wait("done.json")
