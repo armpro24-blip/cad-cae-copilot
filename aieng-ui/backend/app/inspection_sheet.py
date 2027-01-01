@@ -56,8 +56,8 @@ def _measures(number: str, view: str, text: str, note: str | None) -> list[dict[
     repeated = re.match(r"(\d+)x (.*)", text)
     count, text = (int(repeated[1]), repeated[2]) if repeated else (1, text)
     rows: list[dict[str, Any]] = []
-    if thread := re.match(r"([^Ø,]+), DRILL (.*)", text):
-        text = thread[2]
+    if thread := re.match(r"([^Ø,]+), (DRILL|OUTSIDE) (.*)", text):
+        text = thread[3]
         rows.append({"feature": "Thread", "nominal": thread[1], "unit": "", "tolerance": "", "limits": None, "remark": "Gauge"})
     for segment in re.sub(r"^FROM (THIS|FAR) SIDE: ", "", text).split(", "):
         sizes = _sizes(segment)
@@ -68,7 +68,7 @@ def _measures(number: str, view: str, text: str, note: str | None) -> list[dict[
             rows.append({"feature": name, "nominal": size, "unit": "°" if kind == "angle" else "mm", "tolerance": own, "limits": limits})
     if thread:
         for row in rows[1:2]:
-            row["feature"] = "Tap drill diameter"
+            row["feature"] = "Tap drill diameter" if thread[2] == "DRILL" else "Thread, outside diameter"
     for i, row in enumerate(rows):
         row["no"] = f"{number}{chr(97 + i) if len(rows) < 27 else f'.{i + 1}'}" if len(rows) > 1 else number
     return [{**row, "view": view, "feature": row["feature"] + (f", {i} of {count}" if count > 1 and not _once(row["feature"]) else "")}

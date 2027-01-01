@@ -1085,7 +1085,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "units": {"type": "string", "enum": ["mm", "inch"], "description": "Tolerances too."},
             "threads": {
                 "type": "array",
-                "description": "Threaded holes, modelled at tap drill.",
+                "description": "Holes at tap drill; outside threads at thread size.",
                 "items": {
                     "type": "object",
                     "required": ["hole_diameter_mm", "thread"],

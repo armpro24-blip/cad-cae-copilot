@@ -1231,3 +1231,32 @@ result = spur_gear(2, 24, 15, bore=20, key_width=6, key_depth=2.8); result.label
     _, texts = _sheet(sheet["dxf_path"])
     assert {"%%c52 OVER 24 TEETH", "%%c43"} <= set(texts) and not any(t.startswith("R") for t in texts)
     assert len(sheet["not_dimensioned"]) == 1 and "24 teeth" in sheet["not_dimensioned"][0]
+
+
+def test_an_outside_thread_is_named_on_the_round_it_is_cut_on(workbench) -> None:
+    project_id = _project("""
+from build123d import *
+stud = Cylinder(10, 30) + Pos(0, 0, 35) * Cylinder(13, 40) + Pos(0, 0, 65) * Cylinder(10.4775, 20) - Pos(0, 0, 65) * Cylinder(8, 20)
+result = stud
+result.label = "stud"
+""")
+    made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "inspection": True, "threads": [
+        {"hole_diameter_mm": 20, "thread": "M20x1.5"}, {"hole_diameter_mm": 20.955, "thread": "R1/2"}]})
+    callouts = made["drawing"]["callouts"]
+    assert any("M20x1.5, OUTSIDE Ø20" in text for text in callouts) and any("R1/2, OUTSIDE Ø20.95" in text for text in callouts)
+    assert not any("DRILL" in text for text in callouts)
+    # The bore of the stub is no drill for a 1/2 inch pipe thread.
+    refused = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "threads": [{"hole_diameter_mm": 16, "thread": "R1/2"}]})
+    assert refused["status"] == "error" and "outside thread" in refused["message"]
+
+
+def test_the_reply_for_a_plate_names_the_file_for_the_cutter(workbench) -> None:
+    plate = _project("""
+from build123d import *
+result = Box(200, 100, 6) - Pos(50, 0, 0) * Cylinder(9, 6)
+result.label = "plate"
+""")
+    sheet = runtime.invoke_tool("cad.generate_drawing", {"project_id": plate})["drawing"]
+    assert sheet["flat_plate"]["thickness_mm"] == 6 and "target flat" in sheet["for_cutting"]
+    shaft = _project("from build123d import *\nresult = Cylinder(10, 80) + Pos(0, 0, 60) * Cylinder(7, 40)\nresult.label = 'shaft'")
+    assert "for_cutting" not in runtime.invoke_tool("cad.generate_drawing", {"project_id": shaft})["drawing"]

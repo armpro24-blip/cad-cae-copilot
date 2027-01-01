@@ -29,6 +29,10 @@ TITLE_W, TITLE_H = 180.0, 40.0
 FRAME, FRAME_LEFT = 10.0, 20.0
 PARTS_ONLY = "holes, radii and shapes of the single parts"
 OUTSIDE_ONLY = "everything that is not seen from outside, and the shapes of the single parts"
+MAX_CUT = 40  # mm; a thicker plate is hardly cut to shape by laser or waterjet
+# ISO 228-1: smallest inside and largest outside diameter in mm, which ISO 7-1 shares at its gauge plane.
+PIPE_THREADS = {"1/8": (8.566, 9.728), "1/4": (11.445, 13.157), "3/8": (14.950, 16.662), "1/2": (18.631, 20.955), "3/4": (24.117, 26.441),
+                "1": (30.291, 33.249), "1 1/4": (38.952, 41.910), "1 1/2": (44.845, 47.803), "2": (56.656, 59.614)}
 MAX_ROUNDS = 40  # cylindrical walls of an assembly that are still sized on its sheet
 PART_ROW, BALLOON = 5.5, 4.0  # paper mm: height of a parts-list row, radius of an item number
 TAG = 2.5  # paper mm: radius of the number of a size, for the inspection sheet
@@ -356,6 +360,26 @@ def _thread(diameter: float, threads: list[dict]) -> str:
     """The thread the user gave for holes drilled at this diameter, as the callout starts."""
     named = next((t["thread"] for t in threads if abs(t["hole_diameter_mm"] - diameter) < 0.01), None)
     return f"{named}, DRILL " if named else ""
+
+
+def _thread_limits(thread: str) -> tuple[float, float] | None:
+    """Smallest sensible drill and the outside diameter of a metric or pipe thread; None for another kind."""
+    if metric := re.match(r"M(\d+(?:\.\d+)?)", thread):
+        return 0.7 * float(metric[1]), float(metric[1])
+    pipe = re.match(r"(?:G|Rp|Rc|R)\s*(\d[ -]\d/\d|\d/\d|\d)", thread)
+    minor, major = PIPE_THREADS.get(pipe[1].replace("-", " ") if pipe else "", (0, 0))
+    return (minor - 0.8, major) if major else None  # the drill of a taper thread is a little smaller
+
+
+def _outside_threads(threads: list[dict], rounds: list[Round]) -> dict[float, str]:
+    """Threads on the outside of a round length, by its diameter: the thread has the size of the round itself."""
+    found = {}
+    for wanted in threads:
+        d, limits = wanted["hole_diameter_mm"], _thread_limits(wanted["thread"])
+        on = {r.concave for r in rounds if not r.is_cone and r.turn > math.pi * 1.01 and abs(2 * r.r - d) < 0.01}
+        if False in on and (0.96 < d / limits[1] < 1.02 if limits else True not in on):
+            found[round(d, 2)] = wanted["thread"]
+    return found
 
 
 def _fit_applies(fit: dict, diameter: float, concave: bool) -> bool:
@@ -748,9 +772,9 @@ def _flats_on_shaft(shape, rounds: list[Round], box, axes: set[tuple]) -> list[t
 
 
 def _thread_fits(wanted: dict, callouts: list[str]) -> bool:
-    size = re.match(r"M(\d+(?:\.\d+)?)", wanted["thread"])
+    limits = _thread_limits(wanted["thread"])
     return any(f"{wanted['thread']}, DRILL " in text for text in callouts) and (
-        size is None or 0.7 * float(size[1]) < wanted["hole_diameter_mm"] < float(size[1]))
+        limits is None or limits[0] < wanted["hole_diameter_mm"] < limits[1])
 
 
 def _bolt_circle(points: list[tuple], centres: set[tuple], view: View, square_too: set[tuple], uneven: bool = False
@@ -809,13 +833,16 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     keyways = {id(r): key for r in rounds if r.concave and not r.is_cone and math.pi * 1.01 < r.turn < math.tau * 0.99
                and (key := _keyway(shape, r))}
     from_low = tuple(next(v.direction[v.axis] > 0 for v in views if v.axis == i) for i in range(3))
+    outside = _outside_threads(threads, rounds)
+    threads = [t for t in threads if outside.get(round(t["hole_diameter_mm"], 2)) != t["thread"]]
     holes, unclear = _holes(shape, rounds, threads, fits, from_low, keyways)
     drilled = [r.r for stack, *_ in holes for r in stack if not r.is_cone]
     for wanted in threads:
         if not _thread_fits(wanted, [text for _, text, _ in holes]):
             sizes = ", ".join(sorted({_num(2 * r) for r in drilled})) or "none"
             raise ValueError(f"No hole fits {wanted['thread']} at {_num(wanted['hole_diameter_mm'])} mm. Hole diameters here: {sizes}. "
-                             "Give the drilled diameter, which is smaller than the thread.")
+                             "Give the drilled diameter, which is smaller than the thread; for an outside thread, the diameter of the "
+                             "round it is cut on, modelled at the size of the thread.")
     slanted_keys = 3 * sum(not flats for *_, flats in keyways.values())  # said in the callout instead
     in_hole = {id(r) for stack, *_ in holes for r in stack}
     sized = [(2 * r.r, r.concave) for r in rounds if not r.is_cone
@@ -901,7 +928,8 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
                 cones += 1
         elif r.turn > math.pi * 1.01:
             if not r.concave:
-                specs[r.axis, _diameter(2 * r.r, False, fits)].append((r, ""))
+                thread = outside.get(round(2 * r.r, 2))
+                specs[r.axis, (f"{thread}, OUTSIDE " if thread else "") + _diameter(2 * r.r, False, fits)].append((r, ""))
         elif r in rims:
             tip = all(r.r >= o.r for o in rims if (o.axis, o.centre) == (r.axis, r.centre))
             specs[r.axis, f"%%c{_len(2 * r.r)}" + (f" OVER {r.faces} TEETH" if tip else "")].append((r, ""))
@@ -1001,7 +1029,8 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         slanted = freeform = 0
     for count, what in ((slanted, "slanted flat face(s)"), (cones, "conical face(s)"),
                         (freeform, "free-form, spherical, toroidal or tilted round face(s)"),
-                        (unclear, "enclosed or irregular hole(s)")):
+                        (unclear, "bore(s) inside the parts, which the drawing of each part gives" if outlines else
+                         "enclosed or irregular hole(s)")):
         if count:
             missing.append(f"{count} {what}")
     return missing
@@ -1309,7 +1338,7 @@ def _weld_callouts(shape, parts: list[dict], wanted: list[dict], views: list[Vie
 
 
 def _flat_pattern(step: Path, shape, k_factor: float, alone: bool) -> tuple[dict, Any] | None:
-    """Record and drawing of a bent sheet laid flat; None for any other part."""
+    """Record and drawing of a sheet laid flat, which a plate already is; None for any other part."""
     import ezdxf
     from build123d import export_step
 
@@ -1326,7 +1355,7 @@ def _flat_pattern(step: Path, shape, k_factor: float, alone: bool) -> tuple[dict
             record = flat_pattern.unfold(str(step), str(target), k_factor)
         except Exception:  # noqa: BLE001 - most parts are no bent sheet, and the sheet is complete without it
             return None
-        return (record, ezdxf.readfile(target)) if record["bends"] else None
+        return record, ezdxf.readfile(target)
 
 
 def _section_scale(view: View, room: tuple, scale: float) -> float | None:
@@ -1589,9 +1618,11 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     other = _other_side(shape, views, projected, box, reach) if machine else None
     if machine and info.get("hole_table"):
         raise ValueError("hole_table is for one part. Leave it out: the views then give the holes that are seen from outside.")
-    bent = None
+    bent = plate = None
     if len(solids) == 1 and not parts and not info.get("section") and not machine:
         bent = _flat_pattern(step, shape, info.get("k_factor") or K_FACTOR, bool(info.get("part")))
+        if bent and not bent[0]["bends"]:
+            bent, plate = None, bent[0]["sheet"]
     missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [], outlines, info.get("hole_table"),
                           set().union(*(_circles(v.name, visible) for v, (visible, _) in zip(views, projected))) if machine else None,
                           bent and bent[0], 12 if lying else MAX_ROWS)
@@ -1915,6 +1946,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         **({"extra_view": OPPOSITE[other[0].name].lower()} if other else {}),
         **({"flat_pattern": {**{key: bent[0]["sheet"][key] for key in ("thickness_mm", "size_mm", "k_factor")}, "bends": bent[0]["bends"]}}
            if bent else {}),
+        **({"flat_plate": {key: plate[key] for key in ("thickness_mm", "size_mm")}} if plate and plate["thickness_mm"] <= MAX_CUT else {}),
         **({"lies_along": "X: the turned part stands along Z in the model, so Z there is X on this sheet"} if lying else {}),
         "not_dimensioned": missing,
         **({"toleranced_lengths": lengths} if (lengths := [
