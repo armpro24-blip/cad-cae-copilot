@@ -11,7 +11,9 @@ import html
 import json
 import math
 import re
+import tempfile
 import zipfile
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +32,7 @@ from .step_load_cases import read_case_screen
 
 REPORT_SCHEMA_VERSION = "0.1"
 CLAIM_ADVANCEMENT = "none"
+MAX_OVERLAPS = 12  # pictures in one report
 RESULTS_SCOPE = (
     "Key results and any yield margin use only the saved metrics extraction, "
     "not a governing envelope across all load cases or runs. "
@@ -668,12 +671,81 @@ def _render_markdown_subset(markdown: str | None, line_break: str = " ") -> str:
     return "\n".join(blocks)
 
 
+def _calculation_lines(markdown: str) -> str:
+    return "\n".join(re.sub(r"^#+ ", "## ", line) for line in markdown.splitlines() if not line.strip().startswith("```"))
+
+
 def _calculation_html(markdown: str) -> str:
     """The calculation the engineer or the agent did by hand, line by line as written."""
-    lines = [re.sub(r"^#+ ", "## ", line) for line in markdown.splitlines() if not line.strip().startswith("```")]
     return ('<section class="section" style="break-inside: auto"><h2>Hand calculation</h2>'
             '<p class="muted">Entered with the report. This program did not check it.</p>'
-            f'{_render_markdown_subset(chr(10).join(lines), "<br>")}</section>')
+            f'{_render_markdown_subset(_calculation_lines(markdown), "<br>")}</section>')
+
+
+def _model_pictures(pkg: Path, pairs: list[list[list[float]]]) -> dict[str, Any] | None:
+    """Line pictures of the model and of each overlap. A picture must never break the report."""
+    from .drawings import DrawingError, _drawn
+    from .simulation_runner import GEOMETRY_STEP_MEMBERS
+
+    step = next(filter(None, (_read_package_member(pkg, member) for member in GEOMETRY_STEP_MEMBERS)), None)
+    if not step:
+        return None
+    with tempfile.TemporaryDirectory(prefix="aieng_pictures_") as tmp:
+        files = [Path(tmp) / name for name in ("model.step", "pairs.json", "result.json")]
+        files[0].write_bytes(step)
+        files[1].write_text(json.dumps(pairs), "utf-8")
+        try:
+            _drawn("model_pictures.py", files, timeout=60)
+            return json.loads(files[2].read_text("utf-8"))
+        except (DrawingError, OSError, ValueError):
+            return None
+
+
+def _name_parts(review: dict[str, Any], targets: list[dict[str, Any]], pkg: Path) -> list[dict[str, Any]]:
+    """Put the part names beside each target and return the overlaps, each with the boxes of its two parts."""
+    topology = _read_package_json(pkg, "geometry/topology_map.json") or {}
+    solids = [e for e in topology.get("entities") or [] if e.get("type") == "solid"]
+    names = Counter(str(e.get("name")) for e in solids)
+
+    def find(wanted: Any) -> dict[str, Any] | None:
+        found = [e for e in solids if str(wanted).casefold() in (str(e.get("id")).casefold(), str(e.get("name")).casefold())]
+        return found[0] if len(found) == 1 else None
+
+    def name(wanted: Any) -> str:
+        solid = find(wanted)
+        if solid is None or not solid.get("name"):
+            return str(wanted)
+        return str(solid["name"]) if names[str(solid["name"])] == 1 else f"{solid['name']} ({solid.get('id')})"
+
+    overlaps = []
+    for item, target in zip(review["targets"], targets):
+        wanted = [target[key] for key in ("part_a", "part_b") if key in target]
+        if len(wanted) != 2:
+            continue
+        item["parts"] = " and ".join(map(name, wanted))
+        if item["kind"] == "no_interference" and item["status"] == "fail":
+            boxes = [(find(one) or {}).get("bounding_box") for one in wanted]
+            volume = item.get("measured")
+            overlaps.append({"parts": item["parts"], "boxes": boxes,
+                             "volume": volume if isinstance(volume, (int, float)) else None})
+    return overlaps
+
+
+def _overlaps_html(overlaps: list[dict[str, Any]], pictures: dict[str, Any] | None) -> str:
+    """One picture of everything, then the two parts of each overlap with its size and place."""
+    if not pictures or not any(pictures["pairs"]):
+        return ""
+    cells = []
+    for number, (one, drawn) in enumerate(zip(overlaps, pictures["pairs"]), 1):
+        size = f", {report_summary.number(one['volume'])} mm³" if one["volume"] else ""
+        where = f"<br>{', '.join(f'{axis} {a:g} to {b:g}' for axis, a, b in zip('XYZ', drawn['box'], drawn['box'][3:]))} mm" if drawn else ""
+        picture = f'<img src="data:image/png;base64,{drawn["png"]}" alt="Overlap {number}" />' if drawn else ""
+        cells.append(f'<figure>{picture}<figcaption><strong>{number}. {html.escape(one["parts"])}</strong>{size}{where}'
+                     "</figcaption></figure>")
+    return ('<section class="section" style="break-inside: auto"><h2>Where parts overlap</h2>'
+            f'<figure><img src="data:image/png;base64,{pictures["whole"]}" alt="Model with its overlaps" />'
+            "<figcaption>The overlaps are red, also where a part hides them.</figcaption></figure>"
+            f'<div class="overlaps">{"".join(cells)}</div></section>')
 
 
 def _section_status_class(status: str) -> str:
@@ -726,6 +798,7 @@ def _cad_evidence(value: Any) -> str:
             continue
         label = {
             "part": "Component",
+            "intersection_volume_mm3": "Overlap in mm³",
             "min_radial_clearance_mm": "Minimum radial gap",
             "max_radial_clearance_mm": "Maximum radial gap",
             "overlap_length_mm": "Axial overlap length",
@@ -745,6 +818,8 @@ def _cad_row(item: dict[str, Any]) -> dict[str, str]:
         return ", ".join(f"{axis} {n:.12g}" for axis, n in zip("XYZ", values)) + " mm"
 
     row = {key: _cad_text(item[key]) for key in ("id", "kind", "status")}
+    if item.get("parts"):
+        row["parts"] = _cad_text(item["parts"])
     row["detail"] = _cad_text(item.get("detail", ""))
     expected, measured = item.get("expected"), item.get("measured")
     if row["kind"] in ("overall_size", "part_size", "part_center") and triple(expected) and triple(measured):
@@ -787,9 +862,11 @@ def _cad_review_html(review: dict[str, Any]) -> str:
             "pin_passage": "Nominal pin passage (one solid)",
             "radial_fit_within": "Local fit (pin/bore only)",
         }.get(kind, kind.replace("_", " "))
+        # A number that the checker gave says less than the names of the parts.
+        named = "" if item.get("parts") and re.fullmatch(r"target_\d+", item["id"]) else item["id"]
         rows.append(
             f"<tr><td><strong>{escape(item['status'].upper())}</strong></td>"
-            f"<td>{escape(item['id'])}<br>{escape(label)}</td>"
+            f"<td>{escape(' '.join(filter(None, (named, item.get('parts')))))}<br>{escape(label)}</td>"
             f"<td>{escape(item['expected'])}</td><td>{escape(item['measured'])}</td>"
             f"<td>{escape(item['detail'])}</td></tr>"
         )
@@ -1410,6 +1487,81 @@ def _setup_section(uri: str | None, analysis: dict[str, Any]) -> str:
     return section
 
 
+_STYLE = """    :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; background: #f6f7f9; color: #172033; }
+    main { max-width: 1040px; margin: 0 auto; padding: 32px 24px 48px; }
+    header { margin-bottom: 14px; }
+    h1 { margin: 0 0 8px; font-size: 30px; line-height: 1.1; }
+    h2 { margin: 0 0 12px; font-size: 18px; color: #172033; }
+    p { line-height: 1.5; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .chip { border: 1px solid #ccd5e1; border-radius: 999px; background: #fff; padding: 5px 10px; font-size: 12px; color: #334155; }
+    .chip strong { color: #0f172a; }
+    .section { background: #fff; border: 1px solid #dde5ef; border-radius: 8px; padding: 18px; margin: 14px 0; break-inside: avoid; }
+    .answer { font-size: 18px; font-weight: 600; margin: 0 0 14px; }
+    .facts th { width: 32%; font-weight: 500; }
+    .facts th, .facts td { font-size: 14px; }
+    .summary h2 { margin-top: 16px; }
+    .summary li { line-height: 1.45; }
+    figure { margin: 12px 0 0; text-align: center; break-inside: avoid; }
+    figure img { max-width: 100%; max-height: 300px; }
+    .overlaps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .overlaps img { max-height: 210px; }
+    figcaption { font-size: 13px; color: #475569; }
+    .key { display: inline-block; width: 11px; height: 11px; margin: 0 4px 0 10px; }
+    details.record { margin-top: 28px; }
+    details.record > summary { cursor: pointer; font-weight: 600; }
+    .boundary { color: #7f1d1d; background: #fff7ed; border-color: #fed7aa; }
+    .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .metric { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; background: #f8fafc; }
+    .metric span { display: block; color: #64748b; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+    .metric strong { display: block; margin-top: 4px; font-size: 16px; color: #0f172a; }
+    .table-wrap { width: 100%; overflow-x: auto; margin: 10px 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #e2e8f0; padding: 7px 8px; text-align: left; vertical-align: top; }
+    th { background: #f8fafc; color: #334155; }
+    code { color: #0f766e; background: #ecfeff; border: 1px solid #cffafe; border-radius: 4px; padding: 1px 4px; }
+    blockquote { margin: 10px 0; padding: 8px 12px; border-left: 4px solid #f59e0b; background: #fffbeb; color: #92400e; }
+    .evidence-section { border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; margin: 10px 0; background: #fbfdff; }
+    .evidence-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+    .evidence-head h3 { margin: 0; font-size: 15px; }
+    .status-chip { border-radius: 999px; padding: 4px 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+    .status-included { color: #166534; background: #dcfce7; }
+    .status-partial { color: #854d0e; background: #fef9c3; }
+    .status-missing { color: #475569; background: #e2e8f0; }
+    .status-error { color: #991b1b; background: #fee2e2; }
+    ul { padding-left: 20px; }
+    .muted { color: #64748b; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } main { padding: 20px 14px 32px; } }
+    @page { size: A4; margin: 13mm; }
+    @media print { body { background: #fff; font-size: 13px; } h1 { font-size: 24px; } h2 { font-size: 15px; margin: 10px 0 6px; } p { margin: 6px 0; } .section { padding: 12px 14px; margin: 10px 0; } td, th { padding: 4px 8px; } .boundary { padding: 6px 14px; } main { padding: 0; } .section { border-color: #cbd5e1; } .facts th, .facts td { padding: 4px 8px; font-size: 13px; } figure img { max-height: 300px; } .summary p, .summary li { font-size: 13px; } .summary .answer { font-size: 16px; } details.record { display: none; } }
+"""
+
+
+def _calculation_page(name: str, generated_at: str, markdown: str) -> str:
+    """A calculation that belongs to no model: its own title, the text, and who answers for it."""
+    first, _, rest = markdown.strip().partition("\n")
+    title = first.lstrip("# ").replace("*", "").strip() if first.startswith("#") else name
+    body = _render_markdown_subset(_calculation_lines(rest if first.startswith("#") else markdown), "<br>")
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>{html.escape(title)}</title>
+  <style>
+{_STYLE}  </style>
+</head>
+<body>
+<main>
+  <header><h1>{html.escape(title)}</h1><p class="muted">{html.escape(name)}, {html.escape(generated_at[:10])}</p></header>
+  {body}
+  <p class="muted">Hand calculation, entered as text. No program checked it. {html.escape(REPORT_BOUNDARY)}</p>
+</main>
+</body>
+</html>
+"""
+
+
 def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = None) -> str:
     project = payload["project"]
     credibility = payload["credibility"]
@@ -1453,52 +1605,7 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{project_name}: engineering report</title>
   <style>
-    :root {{ color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }}
-    body {{ margin: 0; background: #f6f7f9; color: #172033; }}
-    main {{ max-width: 1040px; margin: 0 auto; padding: 32px 24px 48px; }}
-    header {{ margin-bottom: 14px; }}
-    h1 {{ margin: 0 0 8px; font-size: 30px; line-height: 1.1; }}
-    h2 {{ margin: 0 0 12px; font-size: 18px; color: #172033; }}
-    p {{ line-height: 1.5; }}
-    .meta {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }}
-    .chip {{ border: 1px solid #ccd5e1; border-radius: 999px; background: #fff; padding: 5px 10px; font-size: 12px; color: #334155; }}
-    .chip strong {{ color: #0f172a; }}
-    .section {{ background: #fff; border: 1px solid #dde5ef; border-radius: 8px; padding: 18px; margin: 14px 0; break-inside: avoid; }}
-    .answer {{ font-size: 18px; font-weight: 600; margin: 0 0 14px; }}
-    .facts th {{ width: 32%; font-weight: 500; }}
-    .facts th, .facts td {{ font-size: 14px; }}
-    .summary h2 {{ margin-top: 16px; }}
-    .summary li {{ line-height: 1.45; }}
-    figure {{ margin: 12px 0 0; text-align: center; break-inside: avoid; }}
-    figure img {{ max-width: 100%; max-height: 300px; }}
-    figcaption {{ font-size: 13px; color: #475569; }}
-    .key {{ display: inline-block; width: 11px; height: 11px; margin: 0 4px 0 10px; }}
-    details.record {{ margin-top: 28px; }}
-    details.record > summary {{ cursor: pointer; font-weight: 600; }}
-    .boundary {{ color: #7f1d1d; background: #fff7ed; border-color: #fed7aa; }}
-    .grid {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }}
-    .metric {{ border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; background: #f8fafc; }}
-    .metric span {{ display: block; color: #64748b; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }}
-    .metric strong {{ display: block; margin-top: 4px; font-size: 16px; color: #0f172a; }}
-    .table-wrap {{ width: 100%; overflow-x: auto; margin: 10px 0; }}
-    table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}
-    th, td {{ border: 1px solid #e2e8f0; padding: 7px 8px; text-align: left; vertical-align: top; }}
-    th {{ background: #f8fafc; color: #334155; }}
-    code {{ color: #0f766e; background: #ecfeff; border: 1px solid #cffafe; border-radius: 4px; padding: 1px 4px; }}
-    blockquote {{ margin: 10px 0; padding: 8px 12px; border-left: 4px solid #f59e0b; background: #fffbeb; color: #92400e; }}
-    .evidence-section {{ border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; margin: 10px 0; background: #fbfdff; }}
-    .evidence-head {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }}
-    .evidence-head h3 {{ margin: 0; font-size: 15px; }}
-    .status-chip {{ border-radius: 999px; padding: 4px 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; }}
-    .status-included {{ color: #166534; background: #dcfce7; }}
-    .status-partial {{ color: #854d0e; background: #fef9c3; }}
-    .status-missing {{ color: #475569; background: #e2e8f0; }}
-    .status-error {{ color: #991b1b; background: #fee2e2; }}
-    ul {{ padding-left: 20px; }}
-    .muted {{ color: #64748b; }}
-    @media (max-width: 760px) {{ .grid {{ grid-template-columns: 1fr; }} main {{ padding: 20px 14px 32px; }} }}
-    @media print {{ body {{ background: #fff; }} main {{ padding: 0; }} .section {{ border-color: #cbd5e1; }} .facts th, .facts td {{ padding: 4px 8px; font-size: 13px; }} figure img {{ max-height: 300px; }} .summary p, .summary li {{ font-size: 13px; }} .summary .answer {{ font-size: 16px; }} details.record {{ display: none; }} }}
-  </style>
+{_STYLE}  </style>
 </head>
 <body>
 <main>
@@ -1509,10 +1616,10 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
   {report_summary.summary_html({**payload, "analysis": analysis}, checks, (_stress_figure_html(figure) if figure else "") + heat)}
   {_calculation_html(payload["calculation"]) if payload.get("calculation") else ""}
   {_load_envelope_html(payload["load_envelope"]) if "load_envelope" in payload else ""}
-  {_cad_review_html(cad_review) if cad_review is not None else ""}{_target_checks_html(credibility, analysis, with_cad=cad_review is not None) if checks["items"] or hold else ""}
+  {payload.get("overlaps_html") or ""}{_cad_review_html(cad_review) if cad_review is not None else ""}{_target_checks_html(credibility, analysis, with_cad=cad_review is not None) if checks["items"] or hold else ""}
   {_case_screen_html(payload["step_load_cases"]) if "step_load_cases" in payload else ""}
   {_setup_section(report.get("setup_figure_uri"), analysis) if solved else ""}
-  {_figure_section("Part", thumbnail_uri, "") if thumbnail_uri and not (solved and figure) else ""}
+  {_figure_section("Part", thumbnail_uri, "") if thumbnail_uri and not (solved and figure) and not payload.get("overlaps_html") else ""}
   {f'<section class="section"><h2>Parts</h2>{parts_list}</section>' if parts_list and bom_markdown else ""}
   {f'<section class="section"><h2>Before and after</h2>{_run_comparison_html(comparison)}</section>' if solved and comparison.get("status") == "ok" else ""}
 
@@ -1596,12 +1703,21 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
 def generate_engineering_report(
     settings: Settings, project_id: str, *, cad_review: dict[str, Any] | None = None,
     load_envelope: dict[str, Any] | None = None, calculation: str | None = None,
+    cad_targets: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Render existing evidence, optionally reviewing archived loads or including validated CAD targets."""
     project = get_project(settings, project_id)
     package_path = resolve_project_path(settings, project_id, project.get("aieng_file"))
     if package_path is None or not package_path.exists():
-        raise HTTPException(status_code=404, detail=".aieng package not found")
+        if calculation and load_envelope is None:
+            at = now_iso()
+            return {
+                "ok": True, "project": {"id": project_id, "name": project.get("name")},
+                "report": {"generated_at": at, "claim_advancement": CLAIM_ADVANCEMENT, "claim_boundary": REPORT_BOUNDARY,
+                           "thumbnail_embedded": False, "warnings": []},
+                "html": _calculation_page(str(project.get("name") or project_id), at, calculation),
+            }
+        raise HTTPException(status_code=404, detail="The project has no geometry yet. Only a calculation can be written without it.")
 
     envelope = _load_envelope(package_path, load_envelope) if load_envelope is not None else None
     bom_markdown, bom_warnings = _bom_markdown(settings, project_id)
@@ -1609,6 +1725,12 @@ def generate_engineering_report(
     credibility = _credibility(settings, project_id, package_path)
     result_evidence = credibility.get("result_evidence") if isinstance(credibility, dict) else {}
     thumbnail_uri = _thumbnail_data_uri(package_path)
+    overlaps = _name_parts(cad_review, cad_targets, package_path) if cad_review is not None and cad_targets else []
+    drawable = [one for one in overlaps if all(one["boxes"])][:MAX_OVERLAPS]
+    # An imported STEP has no stored preview.
+    pictures = _model_pictures(package_path, [one["boxes"] for one in drawable]) if drawable or not thumbnail_uri else None
+    if pictures and pictures["whole"] and not thumbnail_uri:
+        thumbnail_uri = f"data:image/png;base64,{pictures['whole']}"
     stress_figure = _stress_figure(package_path)
     temperature_unit = report_summary.temperature_unit(package_path)
     temperature_figure = _stress_figure(package_path, temperature_unit)
@@ -1653,6 +1775,11 @@ def generate_engineering_report(
         "provenance": _provenance(package_path, result_evidence if isinstance(result_evidence, dict) else {}),
         "review_packet": review_packet,
     }
+    if drawable:
+        payload["overlaps_html"] = _overlaps_html(drawable, pictures)
+    if overlaps:
+        checked = sum(item["kind"] == "no_interference" for item in cad_review["targets"])
+        payload["overlaps_in_words"] = f"{len(overlaps)} of {checked} checked pairs of parts overlap."
     if envelope is not None:
         payload["load_envelope"] = envelope
     if calculation:

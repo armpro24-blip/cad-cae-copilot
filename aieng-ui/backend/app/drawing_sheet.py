@@ -651,6 +651,10 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         by = {v.axis: v for v in views}
         rounds = [r for r in rounds if r.turn > math.tau * 0.99 and not r.is_cone
                   and _rim(by[r.axis].name, by[r.axis].flat(r.centre), r.r) in seen_rims]
+        places = defaultdict(set)
+        for r in rounds:
+            places[r.concave, round(r.r, 2)].add(r.centre)
+        rounds = [r for r in rounds if r.concave or len(places[False, round(r.r, 2)]) == 1]  # no screw heads
     bare = len(rounds) > MAX_ROUNDS and bool(outlines) and not threads and not fits
     if bare:
         rounds = []
@@ -1052,8 +1056,28 @@ def _layout(views: list[View], sheet: str, third_angle: bool, notes: float, cut:
         # A section a little smaller than the views still reads; a tiny one does not.
         if cut and (_section_scale(cut, picture, scale) or 0) < 0.4 * scale:
             continue
+        if scale < 1 and max(*w.values(), *h.values()) * scale < 25 and sheet != "A1":
+            break  # the sheet is full of text and the part a speck
         return scale, picture
     raise ValueError(f"The part does not fit an {sheet} sheet with its dimensions; use a larger sheet.")
+
+
+def _extent(shape) -> tuple[tuple, tuple]:
+    """Low and high corner. The kernel's box of a trimmed free-form face can reach past the face, where no material is."""
+    from build123d import GeomType
+
+    bounds = shape.bounding_box()
+    low, high = list(bounds.min), list(bounds.max)
+    if any(f.geom_type in (GeomType.BSPLINE, GeomType.BEZIER, GeomType.EXTRUSION, GeomType.REVOLUTION, GeomType.OFFSET, GeomType.OTHER)
+           for f in shape.faces()):
+        fine = max(0.01, 1e-4 * max(b - a for a, b in zip(low, high)))
+        points = [tuple(p) for p in shape.tessellate(fine)[0]]
+        for i, along in enumerate(zip(*points)):
+            if min(along) - low[i] > 5 * fine:
+                low[i] = min(along)
+            if high[i] - max(along) > 5 * fine:
+                high[i] = max(along)
+    return tuple(low), tuple(high)
 
 
 def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
@@ -1066,8 +1090,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         raise ValueError("The geometry has no solid to draw.")
     if info.get("part"):
         shape = _squared(_the_part(shape, info["part"]["box"]))
-    bounds = shape.bounding_box()
-    box = (tuple(bounds.min), tuple(bounds.max))
+    box = _extent(shape)
     centre = tuple((a + b) / 2 for a, b in zip(*box))
     parts = info.get("parts") or []
     if parts and info.get("hole_table"):
@@ -1285,7 +1308,9 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             msp.add_line((cx - arm, cy), (cx + arm, cy), dxfattribs={"layer": "CENTRE"})
             msp.add_line((cx, cy - arm), (cx, cy + arm), dxfattribs={"layer": "CENTRE"})
             off = hole["r"] * 0.71 + 0.8 * k
-            text((cx + off, cy + off), hole["hole"], 2.5, layer="DIMENSIONS")
+            here = [h["hole"] for h in view.holes if math.dist(h["point"], hole["point"]) < k]  # one behind another
+            if here[0] == hole["hole"]:
+                text((cx + off, cy + off), " ".join(here), 2.5, layer="DIMENSIONS")
         if view.holes:
             cx, cy = view.place(view.corner)
             msp.add_circle((cx, cy), 1.5 * k, dxfattribs=on)

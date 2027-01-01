@@ -157,6 +157,27 @@ def test_a_second_export_replaces_only_its_own_unchanged_file(desk) -> None:
     assert (folder / "box.step").read_text() == "edited in another program"
 
 
+def test_the_parts_list_gives_weight_and_centre_of_mass(desk) -> None:
+    """A steel plate with a rubber block on its end: the centre lies nearer to the steel than for equal weights."""
+    code = """
+from build123d import *
+plate = Box(100, 50, 10); plate.label = "plate"
+block = Pos(40, 0, 15) * Box(20, 50, 20); block.label = "block"
+result = Compound(children=[plate, block])
+"""
+    project_id = _build(code)
+    plain = runtime.invoke_tool("generate_bom", {"project_id": project_id, "material": "S235"})
+    assert plain["total_weight_kg"] == pytest.approx(70000 * 7.85e-6, rel=1e-3)
+    assert plain["centre_of_mass_mm"] == pytest.approx([20000 * 40 / 70000, 0, 20000 * 15 / 70000], abs=0.01)
+
+    runtime.invoke_tool("set_part_material", {"project_id": project_id, "part_name": "plate", "material_name": "S235"})
+    mixed = runtime.invoke_tool("generate_bom", {"project_id": project_id, "material": "NBR 1300 kg/m3"})
+    steel, rubber = 50000 * 7.85e-6, 20000 * 1.3e-6
+    if mixed["items"][0]["material"] != "NBR 1300 kg/m3":
+        assert mixed["total_weight_kg"] == pytest.approx(steel + rubber, rel=1e-3)
+        assert mixed["centre_of_mass_mm"][0] == pytest.approx(rubber * 40 / (steel + rubber), abs=0.01)
+
+
 def test_a_parts_list_with_bought_screws_is_saved_for_excel(desk) -> None:
     folder, _, _ = desk
     pid = _build()

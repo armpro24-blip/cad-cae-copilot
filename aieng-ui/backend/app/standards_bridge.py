@@ -60,6 +60,26 @@ _BOM_COLUMNS = (
 )
 
 
+def _density(material: str) -> float | None:
+    """kg/m3 of a library material, or of any other whose name carries it: ``NBR 1300 kg/m3``."""
+    if given := re.search(r"(\d+(?:\.\d+)?) ?(kg/m|g/cm)", material):
+        return float(given[1]) * (1000 if given[2] == "g/cm" else 1)
+    return (get_material_details(library_name(material) or material).get("properties") or {}).get("density_kg_m3")
+
+
+def _centre_of_mass(topology: dict[str, Any], items: list[dict[str, Any]]) -> list[float] | None:
+    """Of the modelled parts, in model coordinates. None if a part has no weight, unless none has: then all count alike."""
+    solids = [e for e in topology.get("entities") or [] if isinstance(e, dict) and e.get("type") == "solid" and not e.get("assembly")]
+    made_of = {name: item["material"] for item in items for name in (item["part_name"], *(item.get("bodies") or []))}
+    density = [_density(name) if (name := made_of.get(s["id"]) or made_of.get(s.get("name"))) else None for s in solids]
+    if not any(density):
+        density = [1.0] * len(solids)
+    if not solids or not all(density) or not all(s.get("centre_of_mass") and s.get("volume") for s in solids):
+        return None
+    weights = [s["volume"] * d for s, d in zip(solids, density)]
+    return [round(sum(w * s["centre_of_mass"][i] for w, s in zip(weights, solids)) / sum(weights), 2) for i in range(3)]
+
+
 def _bom_line_items(bom: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for idx, item in enumerate(bom, start=1):
@@ -808,16 +828,16 @@ def generate_bom(
         if material and not item["material"] and item["part_type"] != "standard_part":
             item["material"] = material
         if item["material"] and "volume_mm3" in item:
-            details = get_material_details(library_name(item["material"]) or item["material"])
-            density = (details.get("properties") or {}).get("density_kg_m3")
-            if density:
+            if density := _density(item["material"]):
                 item["unit_weight_kg"] = round(item["volume_mm3"] * density * 1e-9, 4)
             else:
                 unknown.add(item["material"])
                 if item["material"] == material:
-                    return details
+                    details = get_material_details(library_name(material) or material)
+                    return {**details, "message": f"{details.get('message', '')} Or give its density with the name: {material} 7850 kg/m3."}
     for name in sorted(unknown):
         warnings.append({"kind": "no_weight", "message": f"No density for {name}, so no weight."})
+    centre_of_mass = _centre_of_mass(topology, items)
 
     # Deduplicate by (name, type, material)
     deduped: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -868,6 +888,9 @@ def generate_bom(
 
     if bom and all("unit_weight_kg" in item for item in bom):
         result["total_weight_kg"] = round(sum(item["unit_weight_kg"] * item["quantity"] for item in bom), 4)
+
+    if centre_of_mass:
+        result["centre_of_mass_mm"] = centre_of_mass
 
     # Flat, ERP-style line items with a stable column schema, shared by the CSV,
     # JSON, and XLSX exports (#280). 1-based contiguous line numbers; standard-

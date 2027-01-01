@@ -1871,6 +1871,9 @@ def _extract_topology(shape):
         # box unchanged. Best-effort: not every shape exposes these cleanly.
         try:
             body["volume"] = round(float(part.volume), 4)
+            solids = part.solids()
+            body["centre_of_mass"] = [round(sum(s.volume * tuple(s.center(CenterOf.MASS))[i] for s in solids)
+                                            / sum(s.volume for s in solids), 4) for i in range(3)]
         except Exception:
             pass
         try:

@@ -141,6 +141,8 @@ def _headline(payload: dict[str, Any], checks: dict[str, Any], margin: dict[str,
     if tier != "executed_solver_result":
         if payload.get("calculation"):
             return "No simulation was run. The result is in the hand calculation below."
+        if payload.get("overlaps_in_words"):
+            return payload["overlaps_in_words"]
         return "This report holds no completed strength calculation."
     if items:
         met = sum(row["verdict"] == "pass" for row in items)

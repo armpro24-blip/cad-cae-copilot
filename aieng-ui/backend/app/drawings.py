@@ -137,18 +137,20 @@ def part_step(settings: Any, project_id: str, wanted: str) -> bytes:
         return step.read_bytes().replace(b"aieng_part_name", name.encode("ascii"))
 
 
-def _drawn(script: str, files: list[Path]) -> None:
+def _drawn(script: str, files: list[Path], timeout: int | None = None) -> None:
     """Run a drawing script in its own process, with the limits of a CAD build."""
     from .cad_generation import _CAD_DEFAULT_MAX_MEMORY_MB, _cad_env_limit
+
+    timeout = timeout or _TIMEOUT_S
 
     try:
         done = run_limited(
             [sys.executable, str(Path(__file__).with_name(script)), *map(str, files)],
-            timeout=_TIMEOUT_S, label="drawing", capture_output=True, stdin=subprocess.DEVNULL,
+            timeout=timeout, label="drawing", capture_output=True, stdin=subprocess.DEVNULL,
             memory_mb=_cad_env_limit("AIENG_CAD_MAX_MEMORY_MB", _CAD_DEFAULT_MAX_MEMORY_MB),
         )
     except subprocess.TimeoutExpired as exc:
-        raise DrawingError(f"Drawing the part took longer than {_TIMEOUT_S} s.") from exc
+        raise DrawingError(f"Drawing the part took longer than {timeout} s.") from exc
     if done.returncode:
         lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
         raise DrawingError(lines[-1].removeprefix("ValueError: ") if lines else "The drawing process failed.")

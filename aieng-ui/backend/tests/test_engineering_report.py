@@ -1285,3 +1285,39 @@ def test_the_first_page_states_the_setup_in_plain_words(tmp_path: Path) -> None:
     words = setup_in_words(tmp_path / "p.aieng")
     assert words["loads"] == ["200 N towards \u2212Z on 2 faces", "Torque 5 N\u00b7m about +Z (right-hand rule), on 2 faces"]
     assert words["supports"] == ["Fixed on 4 faces"] and words["materials"] == []
+
+
+def test_a_calculation_needs_no_geometry(tmp_path: Path) -> None:
+    from app import runtime as rt
+
+    create_app(_make_settings(tmp_path))
+    pid = rt.invoke_tool("aieng.create_project", {"name": "cover bolts"})["id"]
+    made = rt.invoke_tool("report.generate", {"project_id": pid, "calculation": "# Bolts of the cover\n\n**T = 128 Nm**"})
+    assert made["status"] == "completed", made
+    page = Path(made["report_path"]).read_text("utf-8")
+    assert "<h1>Bolts of the cover</h1>" in page and "<strong>T = 128 Nm</strong>" in page
+    assert "No program checked it" in page and "<img" not in page
+    assert rt.invoke_tool("report.generate", {"project_id": pid})["code"] == "missing_package"
+
+
+def test_the_report_shows_each_overlap_with_its_parts(tmp_path: Path) -> None:
+    pytest.importorskip("build123d")
+    from app import runtime as rt
+
+    create_app(_make_settings(tmp_path))
+    pid = rt.invoke_tool("aieng.create_project", {"name": "overlap"})["id"]
+    code = """from build123d import *
+plate = Box(40, 40, 10); plate.label = "plate"
+pin = Pos(0, 0, 9) * Cylinder(5, 10); pin.label = "pin"
+far = Pos(40, 0, 0) * Box(10, 10, 10); far.label = "far"
+result = Compound(children=[plate, pin, far])"""
+    assert rt.invoke_tool("cad.execute_build123d", {"project_id": pid, "code": code, "thumbnail": False}).get("status") != "error"
+    targets = [{"kind": "no_interference", "part_a": "plate", "part_b": other} for other in ("pin", "far")]
+    checked = rt.invoke_tool("cad.validate_targets", {"project_id": pid, "targets": targets})
+    made = rt.invoke_tool("report.generate", {"project_id": pid, "cad_review": {
+        "targets": targets, "expected_acceptance_id": checked["acceptance_id"]}})
+    page = Path(made["report_path"]).read_text("utf-8")
+    assert "1 of 2 checked pairs of parts overlap." in page
+    # A pin of 10 mm stands 1 mm deep in the plate: 25 pi mm3.
+    assert "1. plate and pin</strong>, 78.5 mm³<br>X -5 to 5, Y -5 to 5, Z 4 to 5 mm" in page
+    assert page.count('alt="Overlap ') == 1 and "plate and far" in page
