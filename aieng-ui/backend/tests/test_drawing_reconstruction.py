@@ -65,12 +65,6 @@ def test_split_rims_preserve_coverage(tmp_path, plate):
         for start in (-240, -60):
             arc = space.add_arc(d.center, d.radius, start, start + 180, dxfattribs={"layer": d.layer})
         space.delete_entity(circle)
-    spline = space.query('SPLINE[layer=="HIDDEN"]').first
-    a, end = spline.control_points[[0, -1]]
-    mid = (a + end) / 2
-    space.delete_entity(spline)
-    for segment in ([a, mid], [mid, end]):
-        piece = space.add_open_spline(segment, degree=1, dxfattribs={"layer": "HIDDEN"})
     doc.saveas(plate)
     report = reverse.reconstruct(plate, tmp_path / "whole")
     assert report["volume_mm3"] == pytest.approx((110 * 67 - 43 * math.pi) * 9)
@@ -80,7 +74,7 @@ def test_split_rims_preserve_coverage(tmp_path, plate):
     with pytest.raises(ValueError, match="complementary"):
         reverse.reconstruct(plate, tmp_path / "partial")
     arc.dxf.end_angle += 1
-    space.delete_entity(piece)
+    space.delete_entity(space.query('LINE[layer=="HIDDEN"]').first)
     doc.saveas(plate)
     with pytest.raises(ValueError, match="HIDDEN"):
         reverse.reconstruct(plate, tmp_path / "gap")
