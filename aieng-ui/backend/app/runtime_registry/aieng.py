@@ -1335,10 +1335,19 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 if not calculation or envelope or inp.get("cad_review"):
                     raise HTTPException(422, "An Excel file holds only the text and tables given in calculation.")
                 from ..project_io import get_project, project_dir
+                from ..sheet_formulas import FormulaError
 
                 get_project(active_settings, project_id)
+                try:
+                    sheet, calculated, left = engineering_report.calculation_workbook(calculation)
+                except FormulaError as exc:
+                    raise HTTPException(422, str(exc)) from exc
                 return {"ok": True, "tool": "report.generate", "status": "completed", "project_id": project_id, "format": "xlsx",
-                        **place(engineering_report.calculation_workbook(calculation), wanted, project_dir(active_settings, project_id))}
+                        "calculated": calculated or "Nothing: every number is fixed. If the user will change inputs, write results as =[row]*[row][column].",
+                        **({"stayed_text": left} if left else {}),
+                        **place(sheet, wanted, project_dir(active_settings, project_id))}
+            if calculation and re.search(r"\|\s*=([^|]*[-+*/(,])?\s*\[[^|]*\|", calculation):
+                raise HTTPException(422, "Formulas with [names] calculate in an .xlsx only. Write their results for this format.")
             if "cad_review" in inp:
                 from .. import cad_acceptance, cad_generation
                 from ..edit_review import package_sha256

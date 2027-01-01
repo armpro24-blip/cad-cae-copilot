@@ -177,7 +177,7 @@ def _in_rows(places: set[float], room: int) -> tuple[set[float], list[Size]]:
         for i, a in enumerate(free):
             for b in free[i + 1:]:
                 row = [a, b]
-                while (after := next((p for p in free if abs(p - a - len(row) * (b - a)) < 0.006), None)) is not None:
+                while (after := next((p for p in free if abs(p - a - len(row) * (row[-1] - a) / (len(row) - 1)) < 0.006), None)) is not None:
                     row.append(after)
                 if len(row) > len(best):
                     best = row
@@ -948,6 +948,18 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         else:
             specs[r.axis, f"R{_len(r.r)}"].append((r, ""))
 
+    if outlines and not threads and not fits:  # a stack of turned parts: its sizes stand in the parts list
+        around: dict[tuple, list[tuple]] = defaultdict(list)
+        for key, group in specs.items():
+            if len({r.centre for r, _ in group}) == 1:
+                around[key[0], group[0][0].centre].append(key)
+        for keys in (keys for keys in around.values() if len(keys) > 3):
+            widest = max(keys, key=lambda key: max(r.r for r, _ in specs[key]))
+            unclear += len(keys) - 1
+            for key in keys:
+                if key != widest:
+                    del specs[key]
+
     centres: dict[int, set] = defaultdict(set)
     turned = {(r.axis, r.centre): [q for q in rounds if (q.axis, q.centre) == (r.axis, r.centre) and not q.concave and not q.is_cone]
               for r in rounds if (r.axis, r.centre) in round_centres and not outlines}
@@ -1027,11 +1039,20 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
                 if middles and not view.to_middles:
                     # At least the large faces, such as the treads of steps: the higher of those that lie close together.
                     large: list[float] = []
+                    biggest = max(steps.values(), default=0.0)
+                    _, alike = _in_rows({o for o, a in steps.items() if a > 0.9 * biggest}, 2)
+                    row = max(alike, key=lambda s: s.lo) if 0 < len(alike) < 3 else None  # the tops, not the undersides
+                    if fits_here and row and len(single) + len(evenly) + 2 <= room:
+                        evenly.append(row)
+                        single.add(row.lo)
+                        large = [row.lo, *steps]  # no more of them
+                    else:
+                        row = None
                     for o in sorted(steps, key=lambda o: -steps[o]):
                         o = o if horizontal else max(p for p in steps if 0 <= p - o <= size[axis] / 20)
                         if len(large) < room // 2 and all(abs(o - p) > size[axis] / 20 for p in [*large, 0.0, size[axis]]):
                             large.append(o)
-                    if fits_here and len(single) + len(evenly) + len(large) <= room:
+                    if fits_here and not row and len(single) + len(evenly) + len(large) <= room:
                         single |= set(large)
                     missing.append(f"{'other ' if single & set(large) else ''}places of parts along {'XYZ'[axis]} in the {view.name} view")
                 if not fits_here:
@@ -1068,7 +1089,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         slanted = freeform = 0
     for count, what in ((slanted, "slanted flat face(s)"), (cones, "conical face(s)"),
                         (freeform, "free-form, spherical, toroidal or tilted round face(s)"),
-                        (unclear, "bore(s) inside the parts, which the drawing of each part gives" if outlines else
+                        (unclear, "round size(s) of single parts, which their own drawings give" if outlines else
                          "enclosed or irregular hole(s)")):
         if count:
             missing.append(f"{count} {what}")

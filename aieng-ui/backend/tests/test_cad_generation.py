@@ -5884,3 +5884,35 @@ def test_mesh_analysis_chain_failure_is_recorded_not_swallowed(tmp_path: Path, m
 
     assert "mesh_analysis_error" in out
     assert "segmentation exploded" in out["mesh_analysis_error"]
+
+
+def test_a_cut_beside_the_material_is_named():
+    """A pulley came without its six lightening holes, and nothing said so."""
+    pytest.importorskip("build123d")
+    from app.cad_generation import _add_build_notes, _execute_build123d_code
+
+    def warned(code: str) -> str:
+        result: dict = {}
+        _add_build_notes(result, _execute_build123d_code("from build123d import *\n" + code, timeout=60)[4])
+        return " ".join(result.get("warnings") or [])
+
+    said = warned("""
+with BuildPart() as made:
+    with Locations((0, 0, 10)):
+        Cylinder(20, 10)
+    with Locations((0, 0, -20)):
+        Cylinder(40, 10)
+    with PolarLocations(30, 3):
+        Cylinder(3, 10, mode=Mode.SUBTRACT)
+result = made.part
+""")
+    assert "3 cuts took nothing away" in said and "X 27 to 33, Y -3 to 3, Z -5 to 5" in said
+    # One list of holes for two plates: each hole misses one of them.
+    assert warned("""
+holes = [Pos(x, 0, 0) * Cylinder(3, 40) for x in (0, 80)]
+left, right = Box(60, 20, 10), Pos(80, 0, 0) * Box(60, 20, 10)
+for hole in holes:
+    left, right = left - hole, right - hole
+left.label, right.label = "left", "right"
+result = Compound(children=[left, right])
+""") == ""
