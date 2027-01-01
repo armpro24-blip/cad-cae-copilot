@@ -23,7 +23,7 @@ from .tolerances import iso286
 
 LOGGER = logging.getLogger(__name__)
 OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "threads",
-           "fits", "notes", "parts_list", "hole_table", "part", "inspection")
+           "fits", "notes", "parts_list", "hole_table", "part", "inspection", "section")
 _TIMEOUT_S = 180
 
 

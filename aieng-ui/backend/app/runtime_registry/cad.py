@@ -14,6 +14,7 @@ from .. import operation_receipt as _receipt
 from fastapi import HTTPException
 
 from ..beside_original import copies, export
+from ..project_io import project_dir
 from ..legacy_app_symbols import sync_main_symbols
 from ..made_by import remember
 
@@ -396,13 +397,14 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             wanted = wanted_file(inp["output_path"], (".pdf",)) if inp.get("output_path") else None
         except ValueError as exc:
             return {"status": "error", "code": "invalid_output_path", "message": str(exc)}
+        project = project_dir(active_settings, str(inp.get("project_id") or ""))
         if inp.get("assembly_steps"):
             try:
                 guide = drawings.assembly_guide(active_settings, str(inp.get("project_id") or ""), inp)
             except drawings.DrawingError as exc:
                 return {"status": "error", "code": "drawing_failed", "message": str(exc)}
             return {"status": "completed", "instructions": guide, "message": "Made for the model as it is now; call again after a change.",
-                    **(place(Path(guide["pdf_path"]).read_bytes(), wanted) if wanted
+                    **(place(Path(guide["pdf_path"]).read_bytes(), wanted, project) if wanted
                        else copies(active_settings, inp["project_id"], [guide["pdf_path"]], prefix=True))}
         try:
             made = drawings.generate(active_settings, str(inp.get("project_id") or ""), inp)
@@ -413,11 +415,11 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             drawing["message"] = ("This sheet shows how the parts go together. For each part that is to be made, "
                                   f"call again with part: {', '.join(names)}.")
         if wanted:
-            placed = [place(Path(made[key]).read_bytes(), wanted.with_name(wanted.stem + suffix))
+            placed = [place(Path(made[key]).read_bytes(), wanted.with_name(wanted.stem + suffix), project)
                       for key, suffix in (("pdf_path", ".pdf"), ("dxf_path", ".dxf"), ("csv_path", ".csv"), ("xlsx_path", "-inspection.xlsx")) if key in made]
             failed = next((p for p in placed if "user_files" not in p), None)
             return {"status": "completed", "drawing": drawing,
-                    **(failed or {"user_files": [path for p in placed for path in p["user_files"]]})}
+                    **(failed or {key: paths for key in ("user_files", "replaced") if (paths := [path for p in placed for path in p.get(key, [])])})}
         return {"status": "completed", "drawing": drawing,
                 **copies(active_settings, inp["project_id"], [made[key] for key in ("pdf_path", "dxf_path", "csv_path", "xlsx_path") if key in made], prefix=True)}
 
