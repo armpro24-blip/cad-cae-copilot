@@ -951,8 +951,16 @@ def generate_bom(
         warnings.append({"kind": "equal_parts", "message": "Equal bars and numbered parts of equal size and volume are one line. "
                          "Check left and right-hand parts."})
     # Bought parts that nobody modelled, such as the screws.
-    bom = [*merged, *({"part_type": "standard_part", "standard_part": True, "source_library": "added", **item}
-                                for item in extra_items or [])]
+    bom = list(merged)
+    for extra in extra_items or []:
+        bought = {"part_type": "standard_part", "standard_part": True, "source_library": "added", **extra}
+        if modelled := next((item for item in merged if item["part_name"] == extra["part_name"]), None):
+            if extra["quantity"] != modelled["quantity"]:
+                warnings.append({"kind": "quantity_from_model", "message":
+                                 f"The model has {modelled['quantity']} x {extra['part_name']}, not {extra['quantity']}. The list keeps the model's number."})
+            modelled.update(bought, quantity=modelled["quantity"])
+        else:
+            bom.append(bought)
     total_parts = sum(i["quantity"] for i in bom)
 
     result: dict[str, Any] = {
