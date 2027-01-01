@@ -627,6 +627,7 @@ def test_one_part_of_an_assembly_is_exported_alone(workbench, tmp_path) -> None:
     assert made["user_files"] == [str(wanted)], made
     alone = import_step(wanted)
     assert len(alone.solids()) == 1 and sorted(round(s) for s in alone.bounding_box().size) == [16, 90, 130]
-    assert wanted.read_bytes().isascii() and alone.label == "Trägerplatte 板"
+    # build123d reads a space in a name as "_".
+    assert wanted.read_bytes().isascii() and alone.label == "Trägerplatte_板"
     missing = runtime.invoke_tool("cad.export_step", {"project_id": project_id, "part": "lid", "output_path": str(tmp_path / "lid.step")})
     assert missing["code"] == "unknown_part" and "Trägerplatte 板" in missing["message"] and not (tmp_path / "lid.step").exists()

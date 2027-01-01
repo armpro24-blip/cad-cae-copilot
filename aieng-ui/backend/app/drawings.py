@@ -129,11 +129,12 @@ def part_step(settings: Any, project_id: str, wanted: str) -> bytes:
         # A solid that carries a placement is written as a nameless reference, so its geometry takes the place.
         solid = Solid(BRepBuilderAPI_Transform(
             placed.Located(TopLoc_Location()), placed.Location().Transformation(), True).Shape())
-        solid.label = wanted
+        solid.label = "aieng_part_name"
         export_step(solid, step)
-        # The notation that every STEP reader has for letters outside ASCII (ISO 10303-21), as for a build.
-        return re.sub("[^\x00-\x7f]+", lambda run: f"\\X2\\{run[0].encode('utf-16-be').hex().upper()}\\X0\\",
-                      step.read_text("utf-8")).encode("ascii")
+        # build123d garbles letters outside ASCII, so the name is put in afterwards, in the notation of ISO 10303-21.
+        name = re.sub("[^\x00-\x7f]+", lambda run: f"\\X2\\{run[0].encode('utf-16-be').hex().upper()}\\X0\\",
+                      wanted.replace("\\", "\\\\").replace("'", "''"))
+        return step.read_bytes().replace(b"aieng_part_name", name.encode("ascii"))
 
 
 def _fit_limits(shown: dict[str, Any]) -> list[str]:
