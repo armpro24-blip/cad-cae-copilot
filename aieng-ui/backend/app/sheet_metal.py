@@ -16,11 +16,21 @@ DENSITY = {"steel": 7.85, "stainless steel": 7.9, "aluminium": 2.7}  # g/cm3, us
 K_FACTOR = 0.5  # The middle of the sheet. 43 of 56 bent parts in a public set of workshop drawings use it.
 
 
+def resolve_k_factor(k_factor: Any) -> float:
+    """Validate a workshop K factor, defaulting to mid-thickness only for None."""
+    if k_factor is None:
+        return K_FACTOR
+    if isinstance(k_factor, bool) or not isinstance(k_factor, (int, float)) or not 0 <= k_factor <= 1:
+        raise ValueError("k_factor must be a number from 0 to 1.")
+    return float(k_factor)
+
+
 def to_flat(source: Path, k_factor: Any = None) -> tuple[bytes, dict[str, Any]]:
     """The DXF and its record. A part without a flat pattern raises ``CadConvertError``."""
-    if k_factor is not None and (isinstance(k_factor, bool) or not isinstance(k_factor, (int, float)) or not 0 <= k_factor <= 1):
-        raise CadConvertError("bad_input", "k_factor must be a number from 0 to 1.")
-    k = K_FACTOR if k_factor is None else float(k_factor)
+    try:
+        k = resolve_k_factor(k_factor)
+    except ValueError as exc:
+        raise CadConvertError("bad_input", str(exc)) from exc
     is_step = source.suffix.lower() in {".step", ".stp"}
     if is_step and not (source.is_absolute() and source.is_file()):
         raise CadConvertError("bad_input", "source_path must be the absolute path of an existing file.")

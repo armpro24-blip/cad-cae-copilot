@@ -10,6 +10,7 @@ import pytest
 b = pytest.importorskip("build123d")
 ezdxf = pytest.importorskip("ezdxf")
 
+from app import drawing_sheet  # noqa: E402
 from app.analysis_convert import convert_file  # noqa: E402
 
 T, RADIUS, WIDTH = 2.0, 3.0, 40.0
@@ -43,13 +44,18 @@ def _drawing(said: dict):
     return ezdxf.readfile(Path(said["path"]) / said["files"][0]).modelspace()
 
 
-@pytest.mark.parametrize("k", [None, 0.38])
+@pytest.mark.parametrize("k", [None, 0, 0.38, 1])
 def test_a_bent_angle_becomes_a_rectangle_of_the_neutral_length(tmp_path, k):
-    said = _flat(tmp_path, _angle(), **({} if k is None else {"k_factor": k}))
+    options = {} if k is None else {"k_factor": k}
+    said = _flat(tmp_path, _angle(), **options)
     assert said["status"] == "completed", said
     strip = math.pi / 2 * (RADIUS + (0.5 if k is None else k) * T)
     length = 50 + strip + 30
     assert sorted(said["sheet"]["size_mm"]) == pytest.approx([WIDTH, length], abs=0.02)
+    drawing = drawing_sheet.draw(tmp_path / "part.step", tmp_path / "drawing.dxf", tmp_path / "drawing.pdf", options)
+    flat = drawing["flat_pattern"]
+    assert flat["k_factor"] == (0.5 if k is None else k)
+    assert flat["size_mm"] == said["sheet"]["size_mm"]
     assert said["sheet"]["thickness_mm"] == T and said["sheet"]["cut_length_mm"] == pytest.approx(
         2 * (WIDTH + length) + 2 * math.pi * (4 + 3), abs=0.15)
     # The outline and two holes. The metal is the two flat sides and a quarter of a ring, less the holes.
@@ -153,6 +159,8 @@ def test_flanges_that_need_the_same_metal_are_refused(tmp_path):
     assert both["code"] == "not_a_sheet" and "overlaps itself" in both["message"], both
 
 
-@pytest.mark.parametrize("k", [-0.1, 1.5, "0.4", True])
+@pytest.mark.parametrize("k", [-0.1, 1.5, "0.4", True, False, float("nan")])
 def test_an_impossible_k_factor_is_refused(tmp_path, k):
     assert _flat(tmp_path, b.Box(20, 20, 2), k_factor=k)["code"] == "bad_input"
+    with pytest.raises(ValueError, match="k_factor must be a number from 0 to 1"):
+        drawing_sheet.draw(tmp_path / "part.step", tmp_path / "drawing.dxf", tmp_path / "drawing.pdf", {"k_factor": k})
