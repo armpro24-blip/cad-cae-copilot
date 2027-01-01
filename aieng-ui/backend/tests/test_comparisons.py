@@ -213,13 +213,13 @@ def test_a_move_says_which_way_unless_the_moves_differ(step):
 
 
 def test_the_list_is_saved_as_a_page_and_never_over_a_file(step, tmp_path):
-    new = step("shifted_x", lambda: _plate(holes=(*CORNERS[:3], (-40, -25))))
+    new = step("fractional_shift", lambda: _plate(holes=(*CORNERS[:3], (-44.75, -25))))
     wanted = tmp_path / "for the customer" / "changes.html"
     ask = {"old_path": step("old", _plate), "new_path": new, "output_path": str(wanted)}
     first = file_compare.tell_agent(tmp_path / "store", ask)
     assert first["user_files"] == [str(wanted)]
     page = wanted.read_text(encoding="utf-8")
-    assert "Hole Ø 6.6 moved by 5 mm" in page and "<td>5, 0, 0</td>" in page
+    assert "Hole Ø 6.6 moved by 0.25 mm" in page and "<td>0.25, 0, 0</td>" in page
 
     wanted.write_text("mine", encoding="utf-8")
     second = file_compare.tell_agent(tmp_path / "store", ask)
