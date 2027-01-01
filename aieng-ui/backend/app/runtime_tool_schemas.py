@@ -1119,6 +1119,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "section": {"type": "string", "description": "Hatched cut A-A: front, top or side, or at a place: front 12.5 (mm)."},
             "inspection": {"type": "boolean", "description": "Numbers the sizes; adds an Excel test sheet."},
+            "welds": {"type": "array", "description": "Weldment: symbols and lengths. [{throat_mm: 4}] = every joint.",
+                      "items": {"type": "object", "required": ["throat_mm"], "additionalProperties": False, "properties": {
+                          "throat_mm": {"type": "number", "minimum": 0, "description": "0 = not welded."},
+                          "parts": {"type": "array", "items": {"type": "string"}, "description": "Only joints of these."}}}},
+            "k_factor": {"type": "number", "description": "Bent sheet, default 0.5."},
             "output_path": {"type": "string", "description": "The user's full path, .pdf. The DXF goes beside it."},
             "fits": {
                 "type": "array",
@@ -2382,7 +2387,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 ),
                 "type": ["string", "array", "object"],
                 "properties": _SUPPORT_PROPERTIES,
-                "items": {"type": ["string", "object"], "properties": _SUPPORT_PROPERTIES},
+                "items": {"type": ["string", "object"], "description": "Words, or an object with the keys above."},
             },
             "load": {
                 # One force, or a list acting together in this one load case.

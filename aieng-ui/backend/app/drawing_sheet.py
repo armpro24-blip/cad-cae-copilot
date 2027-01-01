@@ -16,8 +16,9 @@ import sys
 import tempfile
 import textwrap
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 SHEETS = {"A4": (297, 210), "A3": (420, 297), "A2": (594, 420), "A1": (841, 594)}
 SCALES = (10, 5, 2, 1, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001)  # ISO 5455, and 1:2.5 and 1:4 before a step down to 1:5
@@ -40,6 +41,8 @@ TOL = 1e-3
 # name: (viewing direction, up). The horizontal axis is direction x up.
 FRONT, TOP = ((0, 1, 0), (0, 0, 1)), ((0, 0, -1), (0, 1, 0))
 FROM_LEFT, FROM_RIGHT = ((1, 0, 0), (0, 0, 1)), ((-1, 0, 0), (0, 0, 1))
+OPPOSITE = {"front": "VIEW FROM BEHIND", "top": "VIEW FROM BELOW", "side": "VIEW FROM THE OTHER SIDE"}
+K_FACTOR = 0.5  # as in sheet_metal.py
 
 
 def _cross(a, b):
@@ -99,6 +102,7 @@ class Callout:
     r: float
     mark: tuple[float, float, float] | None = None  # where an arc is touched; None for full circles
     circle: tuple[tuple[float, float, float], float] | None = None  # bolt circle: centre and radius
+    weld: bool | None = None  # a weld symbol; True when it runs all around
     tag: int = 0
 
 
@@ -618,8 +622,10 @@ def _thread_fits(wanted: dict, callouts: list[str]) -> bool:
         size is None or 0.7 * float(size[1]) < wanted["hole_diameter_mm"] < float(size[1]))
 
 
-def _bolt_circle(points: list[tuple], centres: set[tuple], view: View, square_too: set[tuple]) -> tuple[tuple, float, float] | None:
+def _bolt_circle(points: list[tuple], centres: set[tuple], view: View, square_too: set[tuple], uneven: bool = False
+                 ) -> tuple[tuple, float, float | None] | None:
     """Centre, radius and first angle of holes evenly spaced round one of ``centres``.
+    With ``uneven``, holes on one circle count too; their first angle is None.
 
     Four holes round a centre outside ``square_too`` are a square pattern, which a plate gives by its sides.
     """
@@ -636,16 +642,23 @@ def _bolt_circle(points: list[tuple], centres: set[tuple], view: View, square_to
                 and all(abs(step - 360 / n) < 0.01 for step in steps)):
             first = turns[0] % (360 / n)
             return c, radius, 0.0 if min(first, 360 / n - first) < 0.01 else first
+    if uneven and n > 2:
+        for c in centres:
+            arms = [math.dist(view.flat(c), view.flat(p)) for p in points]
+            if arms[0] > TOL and max(arms) - min(arms) < 1e-2:
+                return c, arms[0], None
     return None
 
 
 def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: list[dict] = (),
-                outlines: list[tuple] = (), corner: str | None = None, seen_rims: set[tuple] | None = None) -> list[str]:
+                outlines: list[tuple] = (), corner: str | None = None, seen_rims: set[tuple] | None = None,
+                sheet: dict | None = None) -> list[str]:
     """Put every dimension in one view; return what carries no dimension.
 
     ``outlines`` are the boxes of an assembly's parts: then only where each part starts and ends is given,
     and holes and radii only while there are few; they belong on the drawings of the parts.
-    ``seen_rims`` are the circles these views show; given for a machine, whose inside belongs on other drawings."""
+    ``seen_rims`` are the circles these views show; given for a machine, whose inside belongs on other drawings.
+    ``sheet`` is the record of a flat pattern on the same page, which says everything about the bends."""
     rounds, freeform = _rounds(shape)
     if seen_rims is not None:
         by = {v.axis: v for v in views}
@@ -655,6 +668,10 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         for r in rounds:
             places[r.concave, round(r.r, 2)].add(r.centre)
         rounds = [r for r in rounds if r.concave or len(places[False, round(r.r, 2)]) == 1]  # no screw heads
+    if sheet:
+        thick, radii = sheet["sheet"]["thickness_mm"], {b["inner_radius_mm"] for b in sheet["bends"]}
+        rounds = [r for r in rounds if r.hi - r.lo < thick * 1.01 or r.turn > math.pi * 1.01
+                  or not any(abs(r.r - bend - t) < 0.01 for bend in radii for t in (0, thick))]
     bare = len(rounds) > MAX_ROUNDS and bool(outlines) and not threads and not fits
     if bare:
         rounds = []
@@ -694,6 +711,12 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         {0.0, round(size[i], 3), *levels[i], *(round(r.centre[i] - box[0][i], 3) for r in rounds if r.axis != i and r.turn > math.pi * 0.99)}
         for i in range(3)], _facing(shape, box)) for fit in lengths]
     slanted = max(0, slanted - slanted_keys)
+    if sheet:  # outside sizes only: no second side of the sheet, no end of a bend
+        for i, level in enumerate(levels):
+            bend = thick + max(radii) + 0.01
+            for o in sorted(level):
+                if 0 < o < bend or size[i] - bend < o < size[i] - TOL or any(abs(o - thick - other) < 0.01 for other in level):
+                    del level[o]
     if outlines:
         levels = [{o: a for o, a in level.items() if any(
             abs(o - (b[i + side] - box[0][i])) < 0.01 for b in outlines for side in (0, 3))} for i, level in enumerate(levels)]
@@ -755,10 +778,10 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         count = f"{len(group)}x " if len(group) > 1 else ""
         mark = max((r.mark for r, _ in group), key=lambda m: view.flat(m)[1]) if text.startswith(("R", "SLOT")) or _half_bore(group[0][0]) else None
         round_things = {r.centre for (a, _), g in specs.items() if a == axis for r, _ in g if r.turn >= math.tau * 0.99}
-        on = _bolt_circle(points, round_things - set(points), view, {c for a, c in round_centres if a == axis}
+        on = _bolt_circle(points, round_things - set(points), view, {c for a, c in round_centres if a == axis}, seen_rims is not None
                           ) if group[0][0].concave and group[0][0].turn >= math.tau * 0.99 and len(points) == len(group) else None
         if on:
-            text += f" ON %%c{_num(2 * on[1])} BOLT CIRCLE" + (f", FIRST AT {_num(on[2])}%%d" if on[2] else "")
+            text += f" ON %%c{_num(2 * on[1])}" + (" BOLT CIRCLE" if on[2] is not None else "") + (f", FIRST AT {_num(on[2])}%%d" if on[2] else "")
         view.callouts.append(Callout(count + text, points, group[0][0].r, mark, on and on[:2]))
         if on:
             continue  # the circle locates them
@@ -986,6 +1009,107 @@ def _section(shape, view: View, at: float, reach: float) -> tuple[list, list[lis
     return list(Compound(children=behind).project_to_viewport(eye, view.up, view.origin)[0]), cuts
 
 
+def _other_side(shape, views: list[View], projected: list, box, reach: float) -> tuple[View, tuple] | None:
+    """For a machine: the view from the opposite side that shows the most holes which no other view shows."""
+    rounds = [r for r in _rounds(shape)[0] if r.concave and not r.is_cone and r.turn > math.tau * 0.99]
+    best = None
+    for view, (visible, _) in zip(views, projected):
+        seen = _circles(view.name, visible)
+        unseen = [r for r in rounds if r.axis == view.axis and _rim(view.name, view.flat(r.centre), r.r) not in seen]
+        if not unseen or best and len(unseen) <= best[0]:
+            continue
+        other = View(view.name, tuple(-d for d in view.direction), tuple(-d for d in view.up) if view.name == "top" else view.up, view.origin)
+        flat = [other.flat(p) for p in (box[0], box[1])]
+        other.lo, other.hi = (tuple(f(p[i] for p in flat) for i in (0, 1)) for f in (min, max))
+        edges = shape.project_to_viewport(tuple(c - reach * d for c, d in zip(other.origin, other.direction)), other.up, other.origin)
+        rims = _circles(view.name, edges[0])
+        found = {_rim(view.name, other.flat(r.centre), r.r) for r in unseen} & rims
+        if found and (best is None or len(found) > best[0]):
+            both = {_rim(view.name, other.flat(r.centre), r.r) for r in _rounds(shape)[0]
+                    if r.axis == view.axis and _rim(view.name, view.flat(r.centre), r.r) in seen}
+            best = len(found), other, edges, rims - both
+    if best is None:
+        return None
+    _, other, edges, rims = best
+    _fill_views(shape, [other if v.name == other.name else replace(v, callouts=[], holes=[]) for v in views], box,
+                outlines=[(*box[0], *box[1])], seen_rims=rims)
+    return other, edges
+
+
+def _weld_callouts(shape, parts: list[dict], wanted: list[dict], views: list[View]) -> tuple[list[dict], list[str]]:
+    """Put a weld symbol (ISO 2553, system A) at one joint of each kind; return the list of welds and the joints left out."""
+    from build123d import Axis, Vector
+
+    try:
+        from . import weld_seams
+    except ImportError:  # run as a script
+        import weld_seams
+    rows = [i for i, part in enumerate(parts) if not part.get("bought") for _ in part["boxes"]]
+    solids = [_the_part(shape, box) for i, part in enumerate(parts) if not part.get("bought") for box in part["boxes"]]
+    names = [{n.strip().casefold() for n in (part["name"], *part["bodies"], *part["name"].split(", "))} for part in parts]
+    for weld in wanted:
+        for name in weld.get("parts") or []:
+            if not any(name.strip().casefold() in known for known in names):
+                raise ValueError(f"No part is called {name}. Parts here: {', '.join(part['name'] for part in parts)}.")
+
+    def size(pair: tuple[int, int]) -> float | None:
+        """The last entry that holds for this joint: one without parts holds for all, one part for all its joints, more for those between them."""
+        found = None
+        for weld in wanted:
+            asked = {name.strip().casefold() for name in weld.get("parts") or []}
+            hits = [bool(asked & names[i]) for i in pair]
+            if not asked or (any(hits) if sum(bool(asked & known) for known in names) == 1 else all(hits)):
+                found = weld["throat_mm"]
+        return found
+
+    seams, curved = weld_seams.find(solids)
+    groups: dict[tuple, list] = defaultdict(list)
+    for seam in seams:
+        pair = tuple(sorted(rows[i] for i in seam.parts))
+        if throat := size(pair):
+            groups[pair, seam.kind, throat, round(seam.length, 1), round(seam.flush, 1), seam.around].append(seam)
+    listed = []
+    for (pair, kind, throat, length, flush, around), found in sorted(groups.items()):
+        text = f"a{_num(throat)} ◺ {_num(length)}" if kind == "fillet" else f"‖ {_num(length)}"
+        count = f"{len(found)}x " if len(found) > 1 else ""
+        points = [p for seam in found for p in seam.points[:4]]
+
+        def seen(view: View, point: tuple) -> bool:
+            back = Vector(*view.direction) * -1
+            start = Vector(*point) + back * 0.05
+            return not any((p - start).dot(back) > 0.1 for s in solids for p, _ in s.find_intersection_points(Axis(start, back)))
+
+        places = [(len(view.callouts), i, view, p) for i, view in enumerate(views) for p in points if seen(view, p)]
+        _, _, view, mark = min(places, key=lambda p: (p[0], p[1], -p[2].flat(p[3])[1]), default=(0, 0, views[0], points[0]))
+        view.callouts.append(Callout(count + text, [mark], 0.0, mark, weld=around))
+        listed.append({"joint": " / ".join(parts[i]["name"] for i in pair), "kind": kind, **({"throat_mm": throat} if kind == "fillet" else {}),
+                       **({"flush_mm": flush} if flush and kind == "fillet" else {}),
+                       "places": len(found), "length_mm": length, "total_mm": round(length * len(found), 1)})
+    left = {tuple(sorted(rows[i] for i in pair)) for pair in curved}
+    return listed, [" / ".join(parts[i]["name"] for i in pair) for pair in sorted(left) if size(pair)]
+
+
+def _flat_pattern(step: Path, shape, k_factor: float, alone: bool) -> tuple[dict, Any] | None:
+    """Record and drawing of a bent sheet laid flat; None for any other part."""
+    import ezdxf
+    from build123d import export_step
+
+    try:
+        from . import flat_pattern
+    except ImportError:  # run as a script
+        import flat_pattern
+    with tempfile.TemporaryDirectory() as folder:
+        target = Path(folder) / "flat.dxf"
+        if alone:
+            step = Path(folder) / "part.step"
+            export_step(shape, str(step))
+        try:
+            record = flat_pattern.unfold(str(step), str(target), k_factor)
+        except Exception:  # noqa: BLE001 - most parts are no bent sheet, and the sheet is complete without it
+            return None
+        return (record, ezdxf.readfile(target)) if record["bends"] else None
+
+
 def _section_scale(view: View, room: tuple, scale: float) -> float | None:
     """Largest standard scale, up to that of the sheet, at which the section fits in ``room``."""
     k = 1 / scale
@@ -993,8 +1117,11 @@ def _section_scale(view: View, room: tuple, scale: float) -> float | None:
     return next((s for s in SCALES if s <= scale and s <= scale * fit), None)
 
 
-def _layout(views: list[View], sheet: str, third_angle: bool, notes: float, cut: View | None = None) -> tuple[float, tuple]:
-    """Largest standard scale at which everything fits; ``notes`` is the height above the title block."""
+def _layout(views: list[View], sheet: str, third_angle: bool, notes: float, cut: View | None = None, other: View | None = None,
+            small: bool = False) -> tuple[float, tuple]:
+    """Largest standard scale at which everything fits; ``notes`` is the height above the title block.
+
+    ``cut`` takes the room of the picture; ``other`` stands at its left at the scale of the sheet, or smaller if ``small``."""
     front, top, side = views
     width, height = SHEETS[sheet]
     for scale in SCALES:
@@ -1056,10 +1183,26 @@ def _layout(views: list[View], sheet: str, third_angle: bool, notes: float, cut:
         # A section a little smaller than the views still reads; a tiny one does not.
         if cut and (_section_scale(cut, picture, scale) or 0) < 0.4 * scale:
             continue
+        if other and small:  # the flat pattern, and the picture beside it
+            room = (*picture[:2], picture[0] + 0.62 * (picture[2] - picture[0]), picture[3])
+            if (_section_scale(other, _inside_dims(room, k), scale) or 0) < 0.2 * scale:
+                continue
+        elif other:
+            ol, ob, oa, o_r = pads(other)
+            ob += 7 * k
+            if ol + other.hi[0] - other.lo[0] + o_r > picture[2] - picture[0] or ob + oa + other.hi[1] - other.lo[1] > picture[3] - picture[1]:
+                continue
+            other.at = (picture[0] + ol, picture[3] - oa - (other.hi[1] - other.lo[1]))
+            picture = (other.at[0] + other.hi[0] - other.lo[0] + o_r, *picture[1:])
         if scale < 1 and max(*w.values(), *h.values()) * scale < 25 and sheet != "A1":
             break  # the sheet is full of text and the part a speck
         return scale, picture
     raise ValueError(f"The part does not fit an {sheet} sheet with its dimensions; use a larger sheet.")
+
+
+def _inside_dims(room: tuple, k: float) -> tuple:
+    """Room for the outline of a flat pattern whose two overall sizes stand left and below."""
+    return room[0] + 6 * k, room[1] + 8 * k, room[2] + 6 * k, room[3]
 
 
 def _extent(shape) -> tuple[tuple, tuple]:
@@ -1128,6 +1271,48 @@ def _uncovered(visible: list, hidden: list) -> list:
     return kept
 
 
+def _lay_flat(msp, text, bent: tuple, flat: View, room: tuple, k: float, own: float, scale: float, on: dict) -> None:
+    """The flat pattern with its bends named on their lines, its two overall sizes and its own scale."""
+    from ezdxf.bbox import extents
+    from ezdxf.math import Matrix44
+
+    record, doc = bent
+    ratio = own / scale
+    cut = [e for e in doc.modelspace() if e.dxf.layer == "CUT"]
+    low = extents(cut).extmin
+    at = (room[0], room[3] - 9 * k - flat.hi[1] * ratio)
+    move = Matrix44.translate(-low.x, -low.y, 0) @ Matrix44.scale(ratio, ratio, 1) @ Matrix44.translate(*at, 0)
+    middle = (at[0] + flat.hi[0] * ratio / 2, at[1] + flat.hi[1] * ratio / 2)
+    lines = iter(record["bends"])
+    for entity in doc.modelspace():
+        bend = entity.dxf.layer != "CUT"
+        new = entity.copy()
+        new.dxf.layer = "CENTRE" if bend else "VISIBLE"
+        for name in ("color", "linetype"):
+            new.dxf.discard(name)
+        msp.add_foreign_entity(new, copy=False)
+        new.transform(move)
+        if not bend:
+            continue
+        said = next(lines)
+        label = f"{said['direction'].upper()} {_num(said['angle_deg'])}%%d R{_num(said['inner_radius_mm'])}"
+        a, b = new.dxf.start, new.dxf.end
+        if math.dist(a, b) < (_text_width(label) * 2.5 / TEXT + 2) * k:
+            continue
+        turn = math.degrees(math.atan2(b.y - a.y, b.x - a.x)) % 180
+        turn -= 180 * (turn > 90.5)
+        centre = ((a.x + b.x) / 2, (a.y + b.y) / 2)
+        up = (-math.sin(math.radians(turn)), math.cos(math.radians(turn)))
+        inwards = _dot(up, (middle[0] - centre[0], middle[1] - centre[1])) >= 0
+        off = (0.8 if inwards else -3.3) * k
+        text((centre[0] + off * up[0], centre[1] + off * up[1]), label, 2.5, layer="DIMENSIONS", align="CENTER", turn=turn)
+    size = {"dimlfac": 1 / ratio}
+    far = tuple(c + s * ratio for c, s in zip(at, flat.hi))
+    msp.add_linear_dim(base=(at[0], at[1] - 6 * k), p1=at, p2=(far[0], at[1]), dimstyle="WORKSHOP", override=size, dxfattribs=on).render()
+    msp.add_linear_dim(base=(at[0] - 6 * k, at[1]), p1=at, p2=(at[0], far[1]), angle=90, dimstyle="WORKSHOP", override=size, dxfattribs=on).render()
+    text((middle[0], far[1] + 3 * k), "FLAT PATTERN" + (f" ({_num(own)}:1)" if own > 1 else f" (1:{_num(1 / own)})"), align="CENTER")
+
+
 def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     """Write the sheet as DXF and PDF; return its scale, dimensions and what it leaves out."""
     import ezdxf
@@ -1162,8 +1347,16 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     machine = not parts and len(solids) > 1 and len(_rounds(shape)[0]) > MAX_ROUNDS
     outlines = [(*tuple(b.min), *tuple(b.max)) for b in (s.bounding_box() for s in solids)] if machine else [
         b for part in parts for b in part["boxes"]]
+    other = _other_side(shape, views, projected, box, reach) if machine else None
+    bent = None
+    if len(solids) == 1 and not parts and not info.get("section") and not machine:
+        bent = _flat_pattern(step, shape, info.get("k_factor") or K_FACTOR, bool(info.get("part")))
     missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [], outlines, info.get("hole_table"),
-                          set().union(*(_circles(v.name, visible) for v, (visible, _) in zip(views, projected))) if machine else None)
+                          set().union(*(_circles(v.name, visible) for v, (visible, _) in zip(views, projected))) if machine else None,
+                          bent and bent[0])
+    welds, no_length = _weld_callouts(shape, parts, info["welds"], views) if info.get("welds") else ([], [])
+    weld_total = {kind: round(sum(w["total_mm"] for w in welds if w["kind"] == kind), 1) for kind in ("fillet", "butt") if any(
+        w["kind"] == kind for w in welds)}
     holes = [hole for view in views for hole in view.holes]
     if info.get("hole_table") and not holes:
         raise ValueError("The part has no hole along X, Y or Z to list. Leave hole_table out.")
@@ -1187,8 +1380,20 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         lines.append("Saw angles are measured off a square cut, lengths from tip to tip.")
     if info.get("part"):
         lines.append(f"Quantity: {info['part']['quantity']}")
+    if welds:
+        lines.append("Welds, length in all: " + ", ".join(f"{kind} {_num(total)} mm" for kind, total in weld_total.items())
+                     + ". Symbols: number of places, throat a, length of each.")
+    flat = None
+    if bent:
+        said = bent[0]["sheet"]
+        lines.append(f"Sheet {_num(said['thickness_mm'])} mm thick. Flat pattern with K factor {said['k_factor']:g}; UP is towards the reader.")
+        flat = View("flat", *TOP)
+        flat.lo, flat.hi = (0.0, 0.0), tuple(said["size_mm"])
     lines += ["Without a dimension on this sheet:", *missing] if missing else []
-    scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + table, cut)
+    scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + table, cut, flat or (other and other[0]), bool(flat))
+    if other:
+        views.append(other[0])
+        projected.append(other[1])
     k = 1 / scale
 
     exporter = ExportDXF()
@@ -1210,6 +1415,10 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         cut_faces = [(i, [[(u * ratio + shift[0], v * ratio + shift[1]) for u, v in loop] for loop in loops]) for i, loops in cut_faces]
         for edge in edges:
             exporter.add_shape(edge.scale(ratio).moved(Location((*shift, 0))), layer="VISIBLE")
+    if flat:
+        room = _inside_dims((*picture[:2], picture[0] + 0.62 * (picture[2] - picture[0]), picture[3]), 1 / scale)
+        k_flat = _section_scale(flat, room, scale)
+        picture = (room[0] + flat.hi[0] * k_flat / scale + 8 * k, *picture[1:])
     eye = tuple(c + reach * d for c, d in zip(centre, (-1, -1, 0.8) if not third_angle else (1, -1, 0.8)))
     seen, _ = shape.project_to_viewport(eye, (0, 0, 1), centre)
     from build123d import Compound
@@ -1240,15 +1449,17 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     words = " ".join(str(info.get(key) or "") for key in
                      ("title", "drawing_number", "material", "general_tolerance", "drawn_by")) + " ".join(lines) + " ".join(
         f"{part['name']}{part['material'] or ''}" for part in parts)
-    warnings, other = [], None
+    warnings, cjk = [], None
+    if no_length:
+        warnings.append(f"Not in the weld list, because these parts do not touch on a flat face: {', '.join(no_length)}.")
     if unseen := [str(i) for i, _ in enumerate(parts, 1) if i not in {item for item, *_ in balloons}]:
         warnings.append(f"No item number in the picture, because the part is hidden or the picture too small: {', '.join(unseen)}.")
     if any(ord(c) > 0x2E7F for c in words):
         from ezdxf.fonts import fonts
 
-        other = next((f for f in CJK_FONTS if fonts.font_manager.has_font(f)), None)
-        if other:
-            doc.styles.add("NOTE_CJK", font=other)
+        cjk = next((f for f in CJK_FONTS if fonts.font_manager.has_font(f)), None)
+        if cjk:
+            doc.styles.add("NOTE_CJK", font=cjk)
         else:
             warnings.append("No font on this machine has the characters used in the title block.")
     doc.layers.add("DIMENSIONS", lineweight=18, color=5)
@@ -1263,11 +1474,11 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         dimtad=1, dimdec=2, dimzin=8, dimdsep=ord("."), dimtih=0, dimtoh=0, dimlwd=18, dimlwe=18))
     on = {"layer": "DIMENSIONS"}
 
-    def text(at, value, height=TEXT, layer="SHEET", align="LEFT"):
+    def text(at, value, height=TEXT, layer="SHEET", align="LEFT", turn=0.0):
         from ezdxf.enums import TextEntityAlignment
 
-        style = "NOTE_CJK" if other and any(ord(c) > 0x2E7F for c in value) else "NOTE"
-        msp.add_text(value, height=height * k, dxfattribs={"layer": layer, "style": style}).set_placement(
+        style = "NOTE_CJK" if cjk and any(ord(c) > 0x2E7F for c in value) else "NOTE"
+        msp.add_text(value, height=height * k, dxfattribs={"layer": layer, "style": style, "rotation": turn}).set_placement(
             at, align=TextEntityAlignment[align])
 
     def tag(at, number: int) -> None:
@@ -1302,6 +1513,12 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             at = tuple(t - 3 * k * s for t, s in zip(tail, seen_way))
             text((at[0], at[1] - TEXT / 2 * k), "A", align="CENTER")
 
+    if other:
+        x, y = other[0].at
+        text((x + (other[0].hi[0] - other[0].lo[0]) / 2, y - (5 + FIRST + ROW * len(other[0].x_dims)) * k),
+             OPPOSITE[other[0].name], align="CENTER")
+    if flat:
+        _lay_flat(msp, text, bent, flat, room, k, k_flat, scale, on)
     beside_text = 1 + TAG  # paper mm
     measured = defaultdict(list)
     for view in views:
@@ -1396,6 +1613,10 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             end = elbow + (_text_width(callout.text) + 1) * k
             msp.add_leader([rim, (elbow, level), (end, level)], dimstyle="WORKSHOP", dxfattribs=on)
             text((elbow + k, level + 0.8 * k), callout.text, layer="DIMENSIONS")
+            if callout.weld is not None:
+                msp.add_line((elbow, level - 1.2 * k), (end, level - 1.2 * k), dxfattribs={"layer": "DIMENSIONS", "linetype": "DASHED"})
+                if callout.weld:
+                    msp.add_circle((elbow, level), 1.5 * k, dxfattribs=on)
             if callout.tag:
                 tag((end + TAG * k, level), callout.tag)
 
@@ -1419,6 +1640,10 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         "overall_size_mm": [round(b - a, 3) for a, b in zip(*box)],
         "dimensions_mm": dict(measured),
         "callouts": [_plain(c.text) for v in views for c in v.callouts],
+        **({"welds": welds, "weld_length_mm": weld_total} if welds else {}),
+        **({"extra_view": OPPOSITE[other[0].name].lower()} if other else {}),
+        **({"flat_pattern": {**{key: bent[0]["sheet"][key] for key in ("thickness_mm", "size_mm", "k_factor")}, "bends": bent[0]["bends"]}}
+           if bent else {}),
         "not_dimensioned": missing,
         **({"toleranced_lengths": lengths} if (lengths := [
             {"length": s.text, "view": v.name, "from_mm": s.lo, "to_mm": s.hi} for v in views for s in (*v.x_dims, *v.y_dims) if s.tolerance])
