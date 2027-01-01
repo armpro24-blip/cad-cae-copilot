@@ -15,7 +15,7 @@ from typing import Any
 
 _SUPPORTS = {"fixed": "Fixed", "sliding": "Free to slide along the face", "symmetry": "Symmetry", "hinge": "Hinged",
              "partial": "Held in some directions"}
-_NOT_USABLE = {
+NOT_USABLE = {
     "unreliable_mesh": "Do not use these numbers. The mesh is too coarse, and the real stress is probably higher.",
     "stale_geometry": "Do not use the saved results. They belong to an earlier shape of the part.",
     "geometry_link_mismatch": "Do not use the saved results. They do not belong to this part.",
@@ -134,15 +134,15 @@ def other_results(package: Path) -> list[tuple[str, str]]:
 def _headline(payload: dict[str, Any], checks: dict[str, Any], margin: dict[str, Any] | None) -> str:
     analysis = payload.get("analysis") or {}
     tier, items = analysis.get("claim_tier"), checks["items"]
-    if tier in _NOT_USABLE:
-        return _NOT_USABLE[tier]
+    if tier in NOT_USABLE:
+        return NOT_USABLE[tier]
     if analysis.get("hold"):
         return "Do not use the saved results. The part or the setup changed after the calculation."
     if tier != "executed_solver_result":
-        if payload.get("calculation"):
-            return "No simulation was run. The result is in the hand calculation below."
         if payload.get("overlaps_in_words"):
             return payload["overlaps_in_words"]
+        if payload.get("calculation"):
+            return "No simulation was run. The result is in the hand calculation below."
         return "This report holds no completed strength calculation."
     if items:
         met = sum(row["verdict"] == "pass" for row in items)

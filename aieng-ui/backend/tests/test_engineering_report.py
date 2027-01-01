@@ -1296,7 +1296,7 @@ def test_a_calculation_needs_no_geometry(tmp_path: Path) -> None:
     assert made["status"] == "completed", made
     page = Path(made["report_path"]).read_text("utf-8")
     assert "<h1>Bolts of the cover</h1>" in page and "<strong>T = 128 Nm</strong>" in page
-    assert "No program checked it" in page and "<img" not in page
+    assert "No program checked them" in page and "<img" not in page
     assert rt.invoke_tool("report.generate", {"project_id": pid})["code"] == "missing_package"
 
 

@@ -377,10 +377,23 @@ def test_a_hand_calculation_stands_in_the_report(workbench) -> None:
     sent = runtime.invoke_tool("report.generate", {"project_id": project_id, "include_html": True, "calculation":
         "# Fillet weld\n```\nA = 2 * 4 * 60 = 480 mm2\ntau = 9000 / 480 = 18.8 MPa < 208\n```\n| a | 4 mm |\n|---|---|\n| <b>x | y |\n\n208 &gt; 18.8"})
     page = sent["html"]
-    assert "No simulation was run. The result is in the hand calculation below." in page
+    assert "<h1>Fillet weld</h1>" in page and "No simulation was run" not in page and 'alt="Part"' in page
     assert "A = 2 * 4 * 60 = 480 mm2<br>tau = 9000 / 480 = 18.8 MPa &lt; 208" in page
-    assert "did not check it" in page and "&lt;b&gt;x" in page and "208 &gt; 18.8" in page and "```" not in page
+    assert "No program checked them" in page and "&lt;b&gt;x" in page and "208 &gt; 18.8" in page and "```" not in page
     assert runtime.invoke_tool("report.generate", {"project_id": project_id, "calculation": 5})["ok"] is False
+
+
+def test_hidden_edges_stop_where_something_visible_lies() -> None:
+    from build123d import Edge
+    from app.drawing_sheet import _uncovered
+
+    visible = [Edge.make_line((0, 0), (10, 0)), Edge.make_circle(5)]
+    hidden = [Edge.make_line((20, 0), (-5, 0)), Edge.make_line((12, 0), (15, 0)), Edge.make_line((0, 1), (10, 1)),
+              Edge.make_circle(5), Edge.make_circle(6)]
+    left = _uncovered(visible, hidden)
+    spans = sorted(tuple(sorted((round((e @ 0).X, 3), round((e @ 1).X, 3)))) + (round((e @ 0).Y, 3),) for e in left[:-1])
+    assert spans == [(-5, 0, 0), (0, 10, 1), (10, 20, 0)]
+    assert left[-1].radius == pytest.approx(6)
 
 
 FRAME = """
@@ -669,7 +682,18 @@ result = Compound(children=parts)
     above = [*steps[:3], {**steps[3], "from": "+Z"}]
     made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "assembly_steps": above})
     assert any("cannot come from +Z" in w and "from -Z" in w for w in made["instructions"]["warnings"]), made["instructions"]
-    for bad, says in (([{"parts": ["lid"], "text": ""}], "base"), ([steps[0], steps[0]], "already fitted")):
+    # Parts that the model shows apart make pictures that show nothing fitted.
+    project_id = _project("""
+from build123d import *
+one = Pos(-50, 0, 0) * Box(20, 20, 20); one.label = "one"
+two = Pos(50, 0, 0) * Box(20, 20, 30); two.label = "two"
+result = Compound(children=[one, two])
+""", "Box")
+    made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "assembly_steps": [
+        {"parts": ["one"], "text": "Put it down."}, {"parts": ["two"], "text": "Glue it on."}]})
+    assert any("nothing here touches" in w for w in made["instructions"]["warnings"]), made["instructions"]
+    steps[0]["parts"] = ["one"]
+    for bad, says in (([{"parts": ["lid"], "text": ""}], "one"), ([steps[0], steps[0]], "already fitted")):
         made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "assembly_steps": bad})
         assert made["code"] == "drawing_failed" and says in made["message"]
 

@@ -1080,6 +1080,54 @@ def _extent(shape) -> tuple[tuple, tuple]:
     return tuple(low), tuple(high)
 
 
+def _uncovered(visible: list, hidden: list) -> list:
+    """The hidden edges without the stretches where a visible edge, or a hidden one before them, already lies."""
+    from build123d import Edge
+
+    lines: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    curves: set[tuple[float, ...]] = set()
+    kept = []
+    for edge, is_hidden in [*((e, False) for e in visible), *((e, True) for e in hidden)]:
+        points = [edge.position_at(t) for t in (0, 0.25, 0.5, 0.75, 1)]
+        (ax, ay), (bx, by) = (points[0].X, points[0].Y), (points[-1].X, points[-1].Y)
+        xs, ys = [p.X for p in points], [p.Y for p in points]
+        wide, high = max(xs) - min(xs), max(ys) - min(ys)
+        if math.hypot(wide, high) < 1e-3:
+            continue
+        # A circle seen from the side is a curve that runs along a line, perhaps there and back.
+        across = (ax, ay, bx, by) if math.hypot(bx - ax, by - ay) > 1e-3 else (ax, ay, points[2].X, points[2].Y)
+        size = math.hypot(across[2] - across[0], across[3] - across[1])
+        dx, dy = ((across[2] - across[0]) / size, (across[3] - across[1]) / size) if size > 1e-3 else (1.0, 0.0)
+        if size < 1e-3 or any(abs((x - ax) * dy - (y - ay) * dx) > 2e-3 for x, y in zip(xs, ys)):
+            same = tuple(sorted((round(p.X, 2), round(p.Y, 2)) for p in points))
+            if is_hidden and same not in curves:
+                kept.append(edge)
+            curves.add(same)
+            continue
+        if dx < -1e-4 or (abs(dx) <= 1e-4 and dy < 0):
+            dx, dy = -dx, -dy
+        offset, along = ax * dy - ay * dx, [x * dx + y * dy for x, y in zip(xs, ys)]
+        key = (round(math.atan2(dy, dx) * 2000), round(offset * 50))
+        taken = sorted(span for i in (-1, 0, 1) for j in (-1, 0, 1) for span in lines.get((key[0] + i, key[1] + j), []))
+        start, end = min(along), max(along)
+        lines.setdefault(key, []).append((start, end))
+        if not is_hidden:
+            continue
+        free = []
+        for low, high_ in taken:
+            if low - start > 0.01:
+                free.append((start, min(low, end)))
+            start = max(start, high_)
+            if start >= end:
+                break
+        if end - start > 0.01:
+            free.append((start, end))
+        foot = (offset * dy, -offset * dx)
+        kept += [Edge.make_line((foot[0] + a * dx, foot[1] + a * dy), (foot[0] + b * dx, foot[1] + b * dy))
+                 for a, b in free if b - a > 0.01]
+    return kept
+
+
 def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     """Write the sheet as DXF and PDF; return its scale, dimensions and what it leaves out."""
     import ezdxf
@@ -1150,7 +1198,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     for view, (visible, hidden) in zip(views, projected):
         move = Location((view.at[0] - view.lo[0], view.at[1] - view.lo[1], 0))
         # Inside a machine, hidden lines cover each other.
-        for layer, edges in (("VISIBLE", visible), ("HIDDEN", [] if missing in ([PARTS_ONLY], [OUTSIDE_ONLY]) else hidden)):
+        for layer, edges in (("VISIBLE", visible), ("HIDDEN", [] if missing in ([PARTS_ONLY], [OUTSIDE_ONLY]) else _uncovered(visible, hidden))):
             for edge in edges:
                 exporter.add_shape(edge.moved(move), layer=layer)
     k_cut, cut_faces = 0.0, []

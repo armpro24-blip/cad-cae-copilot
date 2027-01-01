@@ -8,6 +8,8 @@ import json
 import re
 import zipfile
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from .part_table import part_rows
@@ -20,6 +22,7 @@ def _compact(step_bytes: bytes) -> str:
 
 
 MAX_LISTED_PARTS = 60
+_BODY_COLOURS = ((0.40, 0.55, 0.85), (0.95, 0.65, 0.30), (0.45, 0.75, 0.50), (0.85, 0.45, 0.45), (0.70, 0.60, 0.85), (0.60, 0.65, 0.70))
 
 
 def declared_length_unit(step_bytes: bytes) -> str | None:
@@ -105,3 +108,45 @@ def imported_summary(
         summary["note"] = (f"The file declares lengths in {unit}; they were converted to mm. "
                            "Check that size_mm is the part's real size.")
     return summary
+
+
+def imported_picture(step: Path) -> str | None:
+    """The four views an agent gets of a model it built, each body in its own colour. None if it cannot be drawn."""
+    try:
+        from OCP.BRep import BRep_Tool
+        from OCP.BRepMesh import BRepMesh_IncrementalMesh
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.IFSelect import IFSelect_RetDone
+        from OCP.STEPControl import STEPControl_Reader
+        from OCP.StlAPI import StlAPI_Writer
+        from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
+        from OCP.TopExp import TopExp_Explorer
+        from OCP.TopLoc import TopLoc_Location
+        from OCP.TopoDS import TopoDS
+
+        from .cad_generation import render_mesh_thumbnail
+
+        reader = STEPControl_Reader()
+        if reader.ReadFile(str(step)) != IFSelect_RetDone or not reader.TransferRoots():
+            return None
+        shape, box = reader.OneShape(), Bnd_Box()
+        BRepBndLib.Add_s(shape, box)
+        BRepMesh_IncrementalMesh(shape, box.SquareExtent() ** 0.5 / 500, False, 0.5, True)
+        colours: list[tuple[float, float, float]] = []
+        bodies, number = TopExp_Explorer(shape, TopAbs_SOLID), 0
+        while bodies.More():
+            faces = TopExp_Explorer(bodies.Current(), TopAbs_FACE)
+            while faces.More():
+                mesh = BRep_Tool.Triangulation_s(TopoDS.Face_s(faces.Current()), TopLoc_Location())
+                colours += [_BODY_COLOURS[number % len(_BODY_COLOURS)]] * (mesh.NbTriangles() if mesh else 0)
+                faces.Next()
+            bodies.Next()
+            number += 1
+        with TemporaryDirectory() as folder:
+            stl, writer = Path(folder) / "model.stl", StlAPI_Writer()
+            writer.ASCIIMode = False
+            writer.Write(shape, str(stl))
+            return render_mesh_thumbnail(stl.read_bytes(), face_colors=colours)
+    except Exception:  # The import is complete; only its picture is missing.
+        return None

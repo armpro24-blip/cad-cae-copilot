@@ -1296,6 +1296,26 @@ def _case_screen_html(screen: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
+def _comparison_in_words(comparison: dict[str, Any]) -> str:
+    """The printed table. The record below it keeps the revisions, force balance and result files."""
+    names = {"max_von_mises_stress": "Highest stress (von Mises)", "max_displacement": "Largest displacement"}
+    shape = {False: "The shape is the same in both, so the difference comes from the load, support, material or mesh.",
+             True: "The shape changed between them."}.get(comparison.get("geometry_changed"), "Whether the shape changed is not recorded.")
+    rows = []
+    for row in comparison.get("comparison") or []:
+        if not isinstance(row, dict) or not isinstance(row.get("before"), (int, float)) or not isinstance(row.get("after"), (int, float)):
+            continue
+        percent = row.get("percent_change")
+        cells = (names.get(row["metric"], str(row["metric"]).replace("_", " ")),
+                 *(f"{report_summary.number(row[side])} {row.get('unit') or ''}".strip() for side in ("before", "after")),
+                 f"{percent:+.1f} %" if isinstance(percent, (int, float)) else "")
+        rows.append("<tr>" + "".join(f"<td>{html.escape(cell)}</td>" for cell in cells) + "</tr>")
+    runs = [str((comparison.get(side) or {}).get("run_id") or "") for side in ("baseline", "current")]
+    return (f"<p>First and last calculation of this project ({html.escape(' and '.join(runs))}). {shape}</p>"
+            "<table><thead><tr><th></th><th>Before</th><th>After</th><th>Change</th></tr></thead>"
+            f"<tbody>{''.join(rows)}</tbody></table>")
+
+
 def _run_comparison_html(comparison: dict[str, Any]) -> str:
     if not isinstance(comparison, dict) or comparison.get("status") != "ok":
         message = str((comparison or {}).get("message") or "No run comparison available.")
@@ -1492,7 +1512,7 @@ _STYLE = """    :root { color-scheme: light; font-family: Inter, ui-sans-serif, 
     main { max-width: 1040px; margin: 0 auto; padding: 32px 24px 48px; }
     header { margin-bottom: 14px; }
     h1 { margin: 0 0 8px; font-size: 30px; line-height: 1.1; }
-    h2 { margin: 0 0 12px; font-size: 18px; color: #172033; }
+    h2 { margin: 0 0 12px; font-size: 18px; color: #172033; break-after: avoid; }
     p { line-height: 1.5; }
     .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
     .chip { border: 1px solid #ccd5e1; border-radius: 999px; background: #fff; padding: 5px 10px; font-size: 12px; color: #334155; }
@@ -1504,6 +1524,8 @@ _STYLE = """    :root { color-scheme: light; font-family: Inter, ui-sans-serif, 
     .summary h2 { margin-top: 16px; }
     .summary li { line-height: 1.45; }
     figure { margin: 12px 0 0; text-align: center; break-inside: avoid; }
+    .titled { display: flex; justify-content: space-between; gap: 16px; }
+    .titled img { max-height: 34mm; max-width: 34%; }
     figure img { max-width: 100%; max-height: 300px; }
     .overlaps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .overlaps img { max-height: 210px; }
@@ -1538,8 +1560,8 @@ _STYLE = """    :root { color-scheme: light; font-family: Inter, ui-sans-serif, 
 """
 
 
-def _calculation_page(name: str, generated_at: str, markdown: str) -> str:
-    """A calculation that belongs to no model: its own title, the text, and who answers for it."""
+def _calculation_page(name: str, generated_at: str, markdown: str, picture: str | None = None) -> str:
+    """A text without a simulation: its own title, a small picture of the part if there is one, and who answers for it."""
     first, _, rest = markdown.strip().partition("\n")
     title = first.lstrip("# ").replace("*", "").strip() if first.startswith("#") else name
     body = _render_markdown_subset(_calculation_lines(rest if first.startswith("#") else markdown), "<br>")
@@ -1553,9 +1575,9 @@ def _calculation_page(name: str, generated_at: str, markdown: str) -> str:
 </head>
 <body>
 <main>
-  <header><h1>{html.escape(title)}</h1><p class="muted">{html.escape(name)}, {html.escape(generated_at[:10])}</p></header>
+  <header class="titled"><div><h1>{html.escape(title)}</h1><p class="muted">{html.escape(name)}, {html.escape(generated_at[:10])}</p></div>{f'<img src="{html.escape(picture, quote=True)}" alt="Part" />' if picture else ""}</header>
   {body}
-  <p class="muted">Hand calculation, entered as text. No program checked it. {html.escape(REPORT_BOUNDARY)}</p>
+  <p class="muted">The author entered this text and its numbers. No program checked them. {html.escape(REPORT_BOUNDARY)}</p>
 </main>
 </body>
 </html>
@@ -1594,6 +1616,10 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
     figure = report.get("stress_figure")
     heat = _stress_figure_html(report.get("temperature_figure"), report.get("temperature_unit") or "the applied unit")
     solved = not hold and analysis.get("claim_tier") == "executed_solver_result"
+    if (payload.get("calculation") and cad_review is None and not (solved or hold or "load_envelope" in payload
+            or "step_load_cases" in payload or analysis.get("claim_tier") in report_summary.NOT_USABLE)):
+        return _calculation_page(str(project.get("name") or project.get("id")), str(report.get("generated_at") or ""),
+                                 payload["calculation"], thumbnail_uri)
     comparison = payload.get("run_comparison") or {}
     # A list of one part says nothing that the first page does not.
     parts_list = "" if (bom_markdown or "").count("\n|") <= 3 else _render_markdown_subset(bom_markdown)
@@ -1621,7 +1647,7 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
   {_setup_section(report.get("setup_figure_uri"), analysis) if solved else ""}
   {_figure_section("Part", thumbnail_uri, "") if thumbnail_uri and not (solved and figure) and not payload.get("overlaps_html") else ""}
   {f'<section class="section"><h2>Parts</h2>{parts_list}</section>' if parts_list and bom_markdown else ""}
-  {f'<section class="section"><h2>Before and after</h2>{_run_comparison_html(comparison)}</section>' if solved and comparison.get("status") == "ok" else ""}
+  {f'<section class="section"><h2>Before and after</h2>{_comparison_in_words(comparison)}</section>' if solved and comparison.get("status") == "ok" else ""}
 
   <section class="section boundary">
     <h2>Limits of this report</h2>
@@ -1777,6 +1803,7 @@ def generate_engineering_report(
     }
     if drawable:
         payload["overlaps_html"] = _overlaps_html(drawable, pictures)
+        payload["overlaps_drawn"] = sum(map(bool, pictures["pairs"])) if pictures else 0
     if overlaps:
         checked = sum(item["kind"] == "no_interference" for item in cad_review["targets"])
         payload["overlaps_in_words"] = f"{len(overlaps)} of {checked} checked pairs of parts overlap."

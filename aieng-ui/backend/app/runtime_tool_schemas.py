@@ -2951,14 +2951,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "generate_bom": {
         "type": "object",
-        "required": ["project_id"],
         "properties": {
             "project_id": {"type": "string"},
+            "folder": {"type": "string",
+                       "description": "Full path, no project: size, volume, weight and duplicates of each STEP file."},
             "format": {
                 "type": "string",
                 "enum": ["json", "markdown", "csv", "xlsx"],
-                "description": "Always items, plus table, ERP csv/json or base64 workbook "
-                               "(xlsx_base64).",
             },
             "material": {"type": "string", "description": "For parts without one, e.g. S235 or NBR 1300 kg/m3. Gives the weights."},
             "output_path": {"type": "string",
