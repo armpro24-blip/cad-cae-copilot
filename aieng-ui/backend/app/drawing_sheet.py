@@ -760,12 +760,14 @@ def _flats_on_shaft(shape, rounds: list[Round], box, axes: set[tuple]) -> list[t
         if abs(n[i]) < 1 - 1e-6 or not here:
             continue
         r = min(here, key=lambda r: r.r)
-        if (c[i] - r.centre[i]) * n[i] > TOL and 2 * r.r < box[1][i] - box[0][i] - TOL:
+        if (c[i] - r.centre[i]) * n[i] > TOL:
             middle = round(r.centre[i] - box[0][i], 3)
             places[i, middle, r.r, round(c[r.axis], 2)].add(round(c[i] - box[0][i] - middle, 3))
     found = set()
     for (i, middle, radius, _), offsets in places.items():
         for o in offsets:
+            if -o not in offsets and 2 * radius > box[1][i] - box[0][i] - TOL:
+                continue  # one flat on the thickest step: its place from the edge says the same
             other = -o if -o in offsets else -math.copysign(radius, o)
             found.add((i, Size(*(round(middle + x, 3) for x in sorted((o, other))))))
     return sorted(found, key=lambda f: (f[0], f[1].lo, f[1].hi))
@@ -1358,6 +1360,36 @@ def _flat_pattern(step: Path, shape, k_factor: float, alone: bool) -> tuple[dict
         return record, ezdxf.readfile(target)
 
 
+def _centre_of_gravity(shape, weights: list[dict]) -> tuple[list[float], float | None]:
+    """Where the parts balance and what they weigh; without any weight, the centre of their volume."""
+    from build123d import CenterOf
+
+    bodies = []
+    for solid in shape.solids():
+        b = solid.bounding_box()
+        box = (*tuple(b.min), *tuple(b.max))
+        part = next((i for i, w in enumerate(weights) if any(max(abs(p - q) for p, q in zip(box, own)) < 0.05 for own in w["boxes"])), None)
+        bodies.append((part, solid.volume, tuple(solid.center(CenterOf.MASS))))
+    known = any(w["weight_kg"] for w in weights)
+    if known and (without := sorted({weights[i]["name"] if i is not None else "a body without a name" for i, *_ in bodies
+                                     if i is None or not weights[i]["weight_kg"]})):
+        raise ValueError(f"The centre of gravity needs the material of every part. Without one: {', '.join(without)}. "
+                         "Set it with set_part_material.")
+    of_part = defaultdict(float)
+    for part, volume, _ in bodies:
+        of_part[part] += volume
+    masses = [volume / of_part[part] * weights[part]["weight_kg"] * weights[part]["quantity"] if known else volume for part, volume, _ in bodies]
+    return [sum(m * c[i] for m, (_, _, c) in zip(masses, bodies)) / sum(masses) for i in range(3)], sum(masses) if known else None
+
+
+def _tight_heads(shape, threads: list[dict]) -> list[str]:
+    try:
+        from . import head_room
+    except ImportError:  # run as a script
+        import head_room
+    return head_room.in_words(head_room.tight_holes(shape, [t["hole_diameter_mm"] for t in threads]))
+
+
 def _section_scale(view: View, room: tuple, scale: float) -> float | None:
     """Largest standard scale, up to that of the sheet, at which the section fits in ``room``."""
     k = 1 / scale
@@ -1633,6 +1665,13 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     if info.get("hole_table") and not holes:
         raise ValueError("The part has no hole along X, Y or Z to list. Leave hole_table out.")
     numbered = _number_sizes(views, box) if info.get("inspection") else []
+    balance = None
+    if info.get("centre_of_gravity"):
+        balance, weight = _centre_of_gravity(shape, info.get("weights") or [])
+        for view, dims in ((views[0], "x_dims"), (views[0], "y_dims"), (views[1], "y_dims")):
+            way = view.right if dims == "x_dims" else view.up
+            i = max(range(3), key=lambda j: abs(way[j]))
+            setattr(view, dims, sorted([*getattr(view, dims), Size(0.0, round(balance[i] - box[0][i], 2), "CG")], key=lambda s: (s.long, s.lo)))
     cut, cut_at = _cut_place(info["section"], views, shape, centre) if info.get("section") else (None, 0.0)
     if cut:  # the line of the cut crosses another view; its arrows stand between the outline and the dimensions
         across = views[0] if cut is not views[0] else views[1]
@@ -1661,6 +1700,9 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     if welds:
         lines.append("Welds, length in all: " + ", ".join(f"{kind} {_num(total)} mm" for kind, total in weld_total.items())
                      + ". Symbols: places, throat a, length of each.")
+    if balance:
+        lines.append("Centre of gravity (CG): " + ", ".join(f"{'XYZ'[i]} {_len(round(balance[i] - box[0][i], 2))}" for i in range(3))
+                     + f" {unit} from the lowest corner. " + (f"Weight {weight:.3g} kg." if weight else "All parts taken as equally dense."))
     for view in views:
         if view.to_middles:
             lines.append(f"Sizes along {view.to_middles} in the {view.name} view go to the middle of the parts.")
@@ -1744,6 +1786,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     for name, drill in broken.items():
         warnings.append(f"{name.split(',')[0]} breaks out of the part: its %%c{_num(drill)} hole is open along the side. "
                         "Tell the user; it needs a thicker part or a smaller thread.".replace("%%c", "Ø"))
+    warnings += _tight_heads(shape, info.get("threads") or [])
     if no_length:
         warnings.append(f"Not in the weld list, because these parts do not touch on a flat face: {', '.join(no_length)}.")
     if unseen := [str(i) for i, _ in enumerate(parts, 1) if i not in {item for item, *_ in balloons}]:
@@ -1880,6 +1923,15 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             for dx, dy, name in ((9, 0, "X"), (0, 9, "Y")):
                 msp.add_leader([(cx + dx * k, cy + dy * k), (cx, cy)], dimstyle="WORKSHOP", dxfattribs=on)
                 text((cx + (dx + 0.8) * k, cy + (dy + 0.8) * k), name, 2.5, layer="DIMENSIONS")
+        if balance and view in views[:3]:
+            at, r = view.place(view.flat(tuple(balance))), 2.5 * k
+            msp.add_circle(at, r, dxfattribs={"layer": "VISIBLE"})
+            for start in (0, 180):
+                quarter = msp.add_hatch(color=7, dxfattribs={"layer": "VISIBLE"}).paths.add_edge_path()
+                a, b = (tuple(c + r * f(math.radians(t)) for c, f in zip(at, (math.cos, math.sin))) for t in (start, start + 90))
+                quarter.add_line(at, a)
+                quarter.add_arc(at, r, start, start + 90)
+                quarter.add_line(b, at)
         spots = []
         for callout in view.callouts:
             points = [view.place(view.flat(tuple(
@@ -1948,9 +2000,11 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
            if bent else {}),
         **({"flat_plate": {key: plate[key] for key in ("thickness_mm", "size_mm")}} if plate and plate["thickness_mm"] <= MAX_CUT else {}),
         **({"lies_along": "X: the turned part stands along Z in the model, so Z there is X on this sheet"} if lying else {}),
+        **({"centre_of_gravity": {"model_xyz_mm": [round(c, 2) + 0.0 for c in balance], "weight_kg": weight and round(weight, 4)}}
+           if balance and not lying else {}),
         "not_dimensioned": missing,
         **({"toleranced_lengths": lengths} if (lengths := [
-            {"length": s.text, "view": v.name, "from_mm": s.lo, "to_mm": s.hi} for v in views for s in (*v.x_dims, *v.y_dims) if s.tolerance])
+            {"length": s.text, "view": v.name, "from_mm": s.lo, "to_mm": s.hi} for v in views for s in (*v.x_dims, *v.y_dims) if s.tolerance not in ("", "CG")])
            else {}),
         **({"section": {"parallel_to": cut.name, "at_mm": round(cut_at, 3), "axis": "XYZ"[cut.axis]}} if cut else {}),
         **({"parts_list": [{"item": i, "name": p["name"], "quantity": p["quantity"]} for i, p in enumerate(parts, 1)]}

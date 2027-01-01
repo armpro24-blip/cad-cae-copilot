@@ -1350,16 +1350,20 @@ def _case_screen_html(screen: dict[str, Any]) -> str:
 
 def _comparison_in_words(comparison: dict[str, Any]) -> str:
     """The printed table. The record below it keeps the revisions, force balance and result files."""
-    names = {"max_von_mises_stress": "Highest stress (von Mises)", "max_displacement": "Largest displacement"}
+    names = {"max_von_mises_stress": "Highest stress (von Mises)", "max_displacement": "Largest displacement",
+             "max_temperature": "Highest temperature", "min_temperature": "Lowest temperature"}
     shape = {False: "The shape is the same in both, so the difference comes from the load, support, material or mesh.",
              True: "The shape changed between them."}.get(comparison.get("geometry_changed"), "Whether the shape changed is not recorded.")
     rows = []
     for row in comparison.get("comparison") or []:
         if not isinstance(row, dict) or not isinstance(row.get("before"), (int, float)) or not isinstance(row.get("after"), (int, float)):
             continue
-        percent = row.get("percent_change")
-        cells = (names.get(row["metric"], str(row["metric"]).replace("_", " ")),
-                 *(f"{report_summary.number(row[side])} {row.get('unit') or ''}".strip() for side in ("before", "after")),
+        if row["metric"] == "first_natural_frequency_hz":
+            continue  # the same as the frequency of mode 1
+        percent, unit = row.get("percent_change"), {"as_applied": comparison.get("temperature_unit")}.get(row.get("unit"), row.get("unit") or "")
+        mode = re.fullmatch(r"natural_frequencies_hz\[mode_(\d+)\]", str(row["metric"]))
+        cells = (f"Natural frequency {mode[1]}" if mode else names.get(row["metric"], str(row["metric"]).replace("_", " ")),
+                 *(f"{report_summary.number(row[side])} {unit}".strip() for side in ("before", "after")),
                  f"{percent:+.1f} %" if isinstance(percent, (int, float)) else "")
         rows.append("<tr>" + "".join(f"<td>{html.escape(cell)}</td>" for cell in cells) + "</tr>")
     runs = [str((comparison.get(side) or {}).get("run_id") or "") for side in ("baseline", "current")]
@@ -1818,6 +1822,9 @@ def generate_engineering_report(
     temperature_unit = report_summary.temperature_unit(package_path)
     temperature_figure = _stress_figure(package_path, temperature_unit)
     run_comparison = _run_comparison(package_path)
+    if run_comparison:
+        unit = report_summary.temperature_unit(package_path)
+        run_comparison = {**run_comparison, "temperature_unit": unit if unit == "°C" else ""}
     analysis = _analysis_facts(package_path)
     warnings = list(bom_warnings)
     if analysis.get("claim_tier") == "geometry_link_mismatch":

@@ -39,10 +39,12 @@ def _pages(pdf: bytes) -> int:
 
 
 def html_to_pdf(html: str) -> bytes:
-    """The page as PDF. A few lines left over for a last page go onto the page before it, in slightly smaller print."""
+    """The page as PDF. Lines left over for a last page go onto the page before it, in smaller print.
+
+    A text that could be one page may be printed smaller than a long one, down to about 8 pt."""
     pdf = _printed(html)
-    if 2 <= _pages(pdf) <= 4:
-        smaller = _printed(html.replace("</head>", "<style>@media print { body { zoom: .88 } }</style></head>", 1))
+    for zoom in {2: (.88, .8), 3: (.88,), 4: (.88,)}.get(_pages(pdf), ()):
+        smaller = _printed(html.replace("</head>", f"<style>@media print {{ body {{ zoom: {zoom} }} }}</style></head>", 1))
         if 0 < _pages(smaller) < _pages(pdf):
             return smaller
     return pdf
