@@ -273,6 +273,21 @@ def _bounds(shape):
     return box.Get()
 
 
+def _blank_relationship_names(data: bytes) -> bytes:
+    """Some exporters write $ for mandatory name strings on placement records."""
+    import re
+
+    # Skip quoted text and comments. Change only the omitted name, never a
+    # reference or a product name; the reader still checks the entire record.
+    return re.sub(
+        rb"'[^']*'|/\*.*?\*/|"
+        rb"(#\d+\s*=\s*(?:ITEM_DEFINED_TRANSFORMATION|PRODUCT_DEFINITION_SHAPE|"
+        rb"\(\s*REPRESENTATION_RELATIONSHIP)\()\$(?=,\$,#[0-9])",
+        lambda match: match[1] + b"''" if match[1] else match[0],
+        data, flags=re.S,
+    )
+
+
 def _split_reader(source, *, allow_compound=False, allow_multibody=False):
     """Check links and bound the occurrence graph before XCAF can follow references."""
     import io
@@ -305,6 +320,11 @@ def _split_reader(source, *, allow_compound=False, allow_multibody=False):
         warnings.append("Native CATPart document links were ignored; only embedded solids were used.")
     if re.search(rb"\b(?:EXTERN\w*|DOCUMENT_FILE|PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS)\s*\(|\bREFERENCE\s*;", data, re.I):
         raise ValueError("External STEP references are not supported.")
+    if allow_multibody and b"($,$,#" in data:
+        normalized = _blank_relationship_names(data)
+        if normalized != data:
+            warnings.append("Omitted STEP relationship names were treated as empty strings.")
+            data = normalized
     reader = STEPCAFControl_Reader()
     if reader.ReadStream("assembly.step", io.BytesIO(data)) != IFSelect_RetDone:
         raise ValueError("Cannot read the STEP assembly.")
@@ -433,24 +453,21 @@ def _properties(solid):
     return topology, props.Mass(), props.CentreOfMass().Coord()
 
 
-def _verify_solid(shape, properties, actual):
+def _matches_solid(shape, properties, actual):
     topology, mass, center = properties
     counts, volume, point = _properties(actual)
-    if (counts != topology or _shell_sizes(shape) != _shell_sizes(actual)
-            or not np.isclose(volume, mass, rtol=1e-5, atol=0)
-            or not np.allclose(point, center, rtol=0, atol=1e-5)
-            or not np.allclose(_bounds(shape), _bounds(actual), rtol=0, atol=1e-5)):
-        raise ValueError("Extracted part geometry changed on readback.")
+    return (counts == topology and _shell_sizes(shape) == _shell_sizes(actual)
+            and np.isclose(volume, mass, rtol=1e-5, atol=0)
+            and np.allclose(point, center, rtol=0, atol=1e-5)
+            and np.allclose(_bounds(shape), _bounds(actual), rtol=0, atol=1e-5))
 
 
-def _write_part(shape, path, name):
+def _roundtrip_part(shape, path, name, count, tolerance):
     from OCP.STEPCAFControl import STEPCAFControl_Writer
     from OCP.TCollection import TCollection_ExtendedString
     from OCP.TDataStd import TDataStd_Name
 
-    members = _embedded_solids(shape)
-    properties = [_properties(solid) for solid in members]
-    if len(members) > 1:
+    if count > 1:
         # A plain STEPControl writer turns a compound into an assembly.
         doc, tool = _document()
         label = tool.AddShape(shape, False)
@@ -459,6 +476,8 @@ def _write_part(shape, path, name):
         transferred = writer.Transfer(doc, STEPControl_AsIs)
     else:
         writer = STEPControl_Writer()
+        if tolerance is not None:
+            writer.SetTolerance(tolerance)
         transferred = writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone
     if not transferred or writer.Write(str(path)) != IFSelect_RetDone:
         raise ValueError("Cannot write the extracted part.")
@@ -466,12 +485,29 @@ def _write_part(shape, path, name):
     if reader.ReadFile(str(path)) != IFSelect_RetDone or reader.TransferRoots() != 1:
         raise ValueError("Cannot reopen the extracted part.")
     actual = _embedded_solids(reader.OneShape())
-    if len(actual) != len(members):
+    if len(actual) != count:
         raise ValueError("Extracted part solid count changed on readback.")
-    pairs = list(zip(members, actual, strict=True))
-    for (before, after), props in zip(pairs, properties, strict=True):
-        _verify_solid(before, props, after)
-    return pairs
+    return actual
+
+
+def _write_part(shape, path, name, *, split):
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
+
+    members = _embedded_solids(shape)
+    properties = [_properties(solid) for solid in members]
+    tolerances = [None]
+    if split and len(members) == 1:
+        # The default average can understate edge uncertainty, changing trims
+        # on import. Retry with the B-rep's actual maximum, not looser checks.
+        maximum = max(BRep_Tool.MaxTolerance_s(shape, kind) for kind in (TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX))
+        if np.isfinite(maximum) and maximum > 0:
+            tolerances.append(maximum)
+    for tolerance in tolerances:
+        actual = _roundtrip_part(shape, path, name, len(members), tolerance)
+        pairs = list(zip(members, actual, strict=True))
+        if all(_matches_solid(before, props, after) for (before, after), props in zip(pairs, properties, strict=True)):
+            return pairs
+    raise ValueError("Extracted part geometry changed on readback.")
 
 
 def _read_assembly(source, *, require_names=False):
@@ -556,8 +592,8 @@ def _placed_parts(reader, leaves, count, warnings):
     return list(parts.values()), shapes, placements, locations, warnings
 
 
-def _export(folder, parts, shapes, placements, locations, warnings):
-    reopened = {p["id"]: _write_part(shapes[p["id"]], folder / p["file"], p["name"]) for p in parts}
+def _export(folder, parts, shapes, placements, locations, warnings, *, split=False):
+    reopened = {p["id"]: _write_part(shapes[p["id"]], folder / p["file"], p["name"], split=split) for p in parts}
     rows = []
     for row, location in zip(placements, locations, strict=True):
         pid = row["part"]
@@ -573,7 +609,7 @@ def _export(folder, parts, shapes, placements, locations, warnings):
 def _split(source, folder):
     if not folder.is_dir() or any(folder.iterdir()):
         raise ValueError("STEP split requires an empty output folder.")
-    return _export(folder, *_read_assembly(source))
+    return _export(folder, *_read_assembly(source), split=True)
 
 
 def _has_difference(left, right):
