@@ -58,6 +58,7 @@ def test_a_bent_angle_becomes_a_rectangle_of_the_neutral_length(tmp_path, k):
     assert said["sheet"]["volume_mm3"] == pytest.approx(metal, rel=1e-4)
     assert said["sheet"]["weight_kg"]["steel"] == pytest.approx(metal * 7.85e-6, abs=1e-4)
     assert [(bend["angle_deg"], bend["inner_radius_mm"], bend["length_mm"]) for bend in said["bends"]] == [(90, RADIUS, WIDTH)]
+    assert said["bends"][0]["flange_outside_mm"] == pytest.approx(30 + RADIUS + T)  # a door was asked for 20 mm and had 21.5
     assert any("K factor" in line for line in said["warnings"]) is (k is None)
     # The holes keep their diameter and lie where their distances along the sheet say.
     holes = sorted(_drawing(said).query("CIRCLE"), key=lambda circle: circle.dxf.radius)

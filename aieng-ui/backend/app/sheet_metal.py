@@ -64,8 +64,8 @@ def page(name: str, record: dict[str, Any]) -> str:
              f"| Cut length (mm) | {sheet['cut_length_mm']:g} |", f"| Pierces | {sheet['pierces']} |",
              f"| Weight (kg) | {', '.join(f'{kg:g} in {material}' for material, kg in sheet['weight_kg'].items())} |", f"| K factor | {sheet['k_factor']:g} |"]
     if record["bends"]:
-        lines += ["", "| Bend | Angle (degrees) | Inner radius (mm) | Length (mm) |", "|---|---|---|---|",
-                  *(f"| {b['direction']} | {b['angle_deg']:g} | {b['inner_radius_mm']:g} | {b['length_mm']:g} |" for b in record["bends"])]
+        lines += ["", "| Bend | Angle (degrees) | Inner radius (mm) | Length (mm) | Flange, outside (mm) |", "|---|---|---|---|---|",
+                  *(f"| {b['direction']} | {b['angle_deg']:g} | {b['inner_radius_mm']:g} | {b['length_mm']:g} | {b.get('flange_outside_mm', '-')} |" for b in record["bends"])]
     for title, items in (("Look at these", record["warnings"]), ("Left out", record["not_carried"]), ("Good to know", record["notes"])):
         if items:
             lines += ["", f"## {title}", "", *(f"- {item}" for item in items)]

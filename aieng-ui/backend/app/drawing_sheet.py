@@ -205,6 +205,7 @@ class View:
     hi: tuple = ()
     at: tuple = (0.0, 0.0)
     tags: dict[tuple[str, Size], int] = field(default_factory=dict)  # numbers of the x and y dimensions
+    notes: list[str] = field(default_factory=list)
     to_middles: str = ""  # the axis along which the sizes go to the middle of the parts
     first: tuple = (FIRST, FIRST)  # paper mm to the first dimension line below and to the left
     axes: list[tuple] = field(default_factory=list)  # both ends of the axis of a turned part
@@ -353,6 +354,41 @@ def _chamfer(cone: Round, rounds: list[Round]) -> str | None:
     if below and above and angle > 60:  # the flank of a belt groove, not a broken edge
         return None
     return f"{_len(long)} x {_num(angle)}%%d"
+
+
+def _belt_grooves(rounds: list[Round], low: tuple, ends: tuple[str, ...]) -> tuple[dict[tuple, list[tuple[float, float]]], set[int], list[str]]:
+    """V grooves round a pulley or a roller: (axis, centre, text) -> where each bottom lies along and away from the axis.
+
+    Also the ids of their faces, which then need no dimension of their own, and a note for each kind of groove with
+    its widths and place. ``ends`` names the low end of each axis."""
+    found: dict[tuple, list[tuple[float, float]]] = defaultdict(list)
+    used: set[int] = set()
+    outside = [r for r in rounds if not r.concave and r.turn >= math.tau * 0.99]
+    for down in (r for r in outside if r.is_cone and r.r_lo > r.r_hi):
+        up = min((r for r in outside if r.is_cone and (r.axis, r.centre) == (down.axis, down.centre) and r.lo > down.hi - TOL),
+                 key=lambda r: r.lo, default=None)
+        if not up or max(abs(up.r_lo - down.r_hi), abs(up.r_hi - down.r_lo), abs((up.hi - up.lo) - (down.hi - down.lo))) > TOL:
+            continue
+        floor = [r for r in outside if not r.is_cone and (r.axis, r.centre) == (down.axis, down.centre)
+                 and abs(r.lo - down.hi) < TOL and abs(r.hi - up.lo) < TOL]
+        if up.lo - down.hi > TOL and not floor:
+            continue
+        flare = 2 * math.degrees(math.atan2(down.hi - down.lo, down.r_lo - down.r_hi))
+        if flare > 90:  # a shallow neck, not a groove for a belt
+            continue
+        text = f"{_num(round(flare, 1))}%%d: {_len(up.hi - down.lo)} wide at %%c{_len(2 * down.r_lo)}, " + (
+            f"{_len(up.lo - down.hi)} at %%c{_len(2 * down.r_hi)}" if floor else f"sharp at %%c{_len(2 * down.r_hi)}")
+        found[down.axis, down.centre, text].append(((down.hi + up.lo) / 2, down.r_hi))
+        used |= {id(r) for r in (down, up, *floor)}
+    named, notes = {}, []
+    for (axis, centre, text), at in found.items():
+        places = [_len(along - low[axis]) for along, _ in sorted(at)]
+        gaps = {round(b[0] - a[0], 2) for a, b in zip(sorted(at), sorted(at)[1:])}
+        even = len(gaps) == 1
+        notes.append(f"V groove {text}. {'First middle' if even else 'Middle'} {places[0] if even else ' / '.join(places)} from the {ends[axis]} end.")
+        label = f"V GROOVE {text.split(':')[0]}" + (f", {_len(gaps.pop())} APART" if even else "")
+        named[axis, centre, label if (axis, centre, label) not in named else f"{label} ({len(notes)})"] = at
+    return named, used, notes
 
 
 def _half_bore(r: Round) -> bool:
@@ -920,6 +956,12 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     for axis, centre, along, away, radius, faces in [] if bare or seen_rims is not None else _shoulder_radii(shape):
         breaks[axis, centre, f"R{_len(radius)}"].append((along, away))
         freeform -= faces
+    ends = []
+    for i in range(3):
+        long = front if i != front.axis else side
+        ends.append(("left" if long.right[i] > 0 else "right") if abs(long.right[i]) > 0.5 else "lower" if long.up[i] > 0 else "upper")
+    belts, in_groove, front.notes = ({}, set(), []) if outlines else _belt_grooves(rounds, box[0], tuple(ends))
+    breaks |= belts
     for one, other in slots:
         width = _diameter(2 * one.r, True, fits).removeprefix("%%c")
         specs[one.axis, f"SLOT {width} x {_len(math.dist(one.centre, other.centre) + 2 * one.r)}"].append((one, ""))
@@ -927,7 +969,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     rims = [r for r in rounds if r.faces >= 6 and not r.concave and not r.is_cone]  # the tips and roots of teeth
     teeth = {max((o for o in rims if (o.axis, o.centre) == (r.axis, r.centre)), key=lambda o: o.r).faces for r in rims}
     for r in rounds:
-        if id(r) in in_hole | in_slot:
+        if id(r) in in_hole | in_slot | in_groove:
             continue
         if r.is_cone:
             if text := _chamfer(r, rounds):
@@ -971,7 +1013,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         # As on any turning drawing the diameters stand on the long view; the widest stays on the end view.
         widest = max((r.r for r in stack), default=0.0)
         seats = {key: group for key, group in specs.items() if key[0] == axis and all(r in stack and r.r < widest - TOL for r, _ in group)}
-        if len(seats) > 1:
+        if len(seats) > 1 or seats and belts:
             for key, group in seats.items():
                 breaks[axis, centre, key[1]] += [(_seen_at(shape, r, side if axis == front.axis else front), r.r) for r, _ in group]
                 del specs[key]
@@ -1060,6 +1102,16 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
                     single, evenly = set(), []
             kept = [o for o in dict.fromkeys([*kept, *sorted(single)]) if o in single]
             room -= len(evenly)
+        if outlines and flat and not evenly:  # the pitch of equal parts, such as the rollers of a conveyor
+            alike: dict[tuple, set[float]] = defaultdict(set)
+            for b in outlines:
+                alike[tuple(round(b[i + 3] - b[i], 1) for i in range(3))].add(round((b[axis] + b[axis + 3]) / 2 - box[0][axis], 3))
+            pitched = [row for middles in alike.values() if len(middles) > 4
+                       for left, found in [_in_rows(middles, 1)] if len(left) == 1 for row in found]
+            if pitched:
+                evenly.append(max(pitched, key=lambda s: s.steps))
+                kept.insert(0, evenly[0].lo)
+                room += 1
         if len(kept) > room:
             missing.append(f"{len(kept) - room} position(s) along {'XYZ'[axis]} in the {view.name} view")
         sizes = {s for s, _ in own} | set(evenly)
@@ -1785,6 +1837,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         lines.append("Centre of gravity (CG): " + ", ".join(f"{'XYZ'[i]} {_len(round(balance[i] - box[0][i], 2))}" for i in range(3))
                      + f" {unit} from the lowest corner. " + (f"Weight {weight:.3g} kg." if weight else "All parts taken as equally dense."))
     for view in views:
+        lines += view.notes
         if view.to_middles:
             lines.append(f"Sizes along {view.to_middles} in the {view.name} view go to the middle of the parts.")
     flat = None
@@ -2246,7 +2299,7 @@ def _title_block(msp, text, sheet, k, info, scale, third_angle, lines, above: fl
         [("Material", info.get("material"), 70), ("General tolerance", info.get("general_tolerance"), 70),
          ("Scale", ratio, 40)],
         [("Drawn by", info.get("drawn_by"), 50), ("Date", info.get("date"), 40),
-         ("Model revision", info.get("revision"), 50), ("Sheet / unit", f"{sheet} / {'inch' if _inch else 'mm'}", 40)],
+         ("Revision" if info.get("issued") else "Model revision", info.get("revision"), 50), ("Sheet / unit", f"{sheet} / {'inch' if _inch else 'mm'}", 40)],
         [("Projection", "Third angle" if third_angle else "First angle", 50),
          ("Status", "Automatic drawing. Check before manufacture.", 130)],
     ]
