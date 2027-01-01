@@ -2,7 +2,7 @@
 
 # CAD/CAE Copilot
 
-Tell your AI agent what to change. Get an editable model, drawings and a simulation report.
+Describe a part or open an existing model. Your AI agent can build it, adjust dimensions, check the fit and simulate loads.
 
 [Quick start](#quick-start) · [Examples](#examples) · [Project files](#proof-not-just-screenshots) · [中文](README.zh.md)
 
@@ -23,15 +23,25 @@ Red marks stress above yield. The animation magnifies movement 6×. The milled a
 
 ## Quick start
 
-**Try a revision check.** Put copies of two 3D models in one folder: `A.step` for the original and `B.step` for the revision. Ask an agent with access to that folder:
+**Start with an idea.** No CAD file needed. Ask your agent to [connect the CAD tools](INSTALL.md#interactive-cad-and-the-sample-plate), then describe what the part has to do. For example:
+
+> Design an aluminum bridge to hold a sensor. Put a plate on two identical supports. Leave a clear opening at least 94 mm wide and 30 mm high. Center two 4.5 mm through holes on the plate, 20 mm apart along its length. Show me the model and a dimensioned drawing.
+
+Once you see the design, try a change:
+
+> Move the sensor holes to 32 mm apart. Keep the pair centered and leave both supports alone. Save a new version and export the plate as STEP.
+
+**Already have two models?** Compare them without setting up a CAD session.
+
+Put copies of two 3D models in one folder: `A.step` for the original and `B.step` for the revision. Ask an agent with access to that folder:
 
 > Follow First STEP job in https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md to set up CAD/CAE Copilot, compare A.step with B.step, check for interference and give me one shareable HTML report and a recommendation on accepting B.
 
 Open the HTML report in a browser to see which parts moved and where they might no longer fit. You can forward the same file to your supplier.
 
-The first run downloads dependencies. This check needs no server registration or restart. Before using confidential files, check what your agent sends to its provider.
+The first comparison downloads dependencies. It needs no server registration or restart. Before using confidential files, check what your agent sends to its provider.
 
-<details><summary>No STEP files? Try a hole edit on the sample plate</summary>
+<details><summary>Try editing a hole in a sample STEP file</summary>
 
 **Try the sample plate.** Follow [First STEP job](INSTALL.md#first-step-job), then paste this in an empty folder. For offline use, choose **Download raw file** on the [sample page](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step) and save the file in that folder.
 
@@ -69,25 +79,25 @@ Your agent supplies the language model, so the server needs no API key. [Connect
 
 ## Examples
 
-### Can you change the hole spacing with just a 2D drawing?
+### From a 2D drawing to a 3D plate: change the hole spacing
 
 <img src="docs/assets/images/drawing-demo.webp" width="100%" alt="Rebuild a plate from three DXF views, move each hole out by 5 mm and issue a new drawing."/>
 
 The agent rebuilds the plate from a dimensioned DXF, moves the holes from 40 to 50 mm apart and issues a new drawing. Rebuilding from that drawing confirms both hole positions. [Supported drawings](docs/three-view.md)
 
-### Will the shaft still fit after the motor redesign?
+### Will the new motor shaft hit the housing?
 
 <img src="docs/assets/images/motor.webp" width="100%" alt="Both motors have the same outside dimensions. The shaft moved 1 mm to the right and hits both sides of the case. The report marks both overlaps."/>
 
 The outside dimensions match, but the shaft moved 1 mm to the right. Red marks where it overlaps both halves of the case. We made this change for the demo using a copy of the [Adafruit 3777 motor](https://github.com/adafruit/Adafruit_CAD_Parts/tree/0be074c1c4855bdb660f1d18809d5897756d6f3c/3777%20TT%20Motor). [Model license](docs/assets/images/motor-LICENSE.txt)
 
-### Which parts can you send to the supplier just once?
+### 10 parts, 4 STEP files: prepare a supplier package
 
 <img src="docs/assets/images/parts-demo.webp" width="100%" alt="Ten pieces in one fixture become four STEP files with quantities and assembly positions."/>
 
-The [fixture](docs/software_handoff_research.md) has one base, one cover, four sleeves and four pins. The supplier gets four STEP files, a quantity list and all ten positions. [Try the handoff prompts](docs/prompt-guide.md#work-with-supplier-files)
+This [fixture](docs/software_handoff_research.md) has one base, one cover, four identical sleeves and four identical pins. The supplier gets one model per design, a quantity list and all ten assembly positions. [Try it on your assembly](docs/prompt-guide.md#work-with-supplier-files)
 
-### How much does the bar stretch? Compare two solvers.
+### How closely do two solvers agree on the stretch of a steel bar?
 
 <img src="docs/assets/images/transfer-demo.webp" width="100%" alt="Convert a CalculiX case to Nastran format and run MYSTRAN. The displacement at the same point differs by 0.52%."/>
 
@@ -107,11 +117,11 @@ Depending on the workflow, a project can contain:
 - generated build123d source with named dimensions you can edit,
 - STEP/STL/GLB exports, plus drawings as PDF and DXF,
 - the mesh, solver input, raw results and an [engineering report](https://armpro24-blip.github.io/cad-cae-copilot/report.html),
-- topology maps and stable `@face:*` pointers, so a load stays on its face after most edits.
+- topology maps and stable `@face:*` pointers. These help the agent find the faces where forces and supports were applied before an edit. Check those faces before rerunning a simulation.
 
-A full `.aieng` project can serve as a portable engineering evidence passport. Open the [transfer fork decision](scripts/bench/agent_ab/transfer_fork/DECISION.md) to check three archived runs against the editable model instead of trusting a static render.
+Open the [transfer fork example](scripts/bench/agent_ab/transfer_fork/DECISION.md) to inspect the editable model and three saved simulations instead of trusting a static render.
 
-A multi-load export carries geometry and check conditions by default. Include one retained run to let a colleague recheck the fields without solving. See [what to send and how to verify it](docs/aieng-package-handoff.md).
+When you share a project with several load cases, the default export includes the model and analysis setup. Include a saved run so your colleague can view its results without running the solver. [How to share a project as a portable engineering evidence passport](docs/aieng-package-handoff.md)
 
 <details><summary>Bring a text-to-cad study into the workbench</summary>
 
