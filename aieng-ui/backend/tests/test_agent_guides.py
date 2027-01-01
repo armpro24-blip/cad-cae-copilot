@@ -105,6 +105,18 @@ def test_the_quickstart_describes_the_loop_it_guards() -> None:
     assert "stale_deck" in content
 
 
+def test_default_quickstart_routes_engineering_tasks() -> None:
+    from app import agent_guides
+
+    start = agent_guides.quickstart_result()["content"].split("## CAD contract")[0]
+    for fragment in (
+        "aieng.convert_file", "cadmpeg", "not history",
+        "cae.analyze_step", "contact", "planar frictionless", "prescribed displacements",
+        "cae.apply_setup_patch", "thermal_cycle", "sampled peaks",
+    ):
+        assert fragment in start.lower(), fragment
+
+
 def test_the_quickstart_is_the_whole_required_read() -> None:
     """One onboarding call carries the start, the core loop and both contracts.
 

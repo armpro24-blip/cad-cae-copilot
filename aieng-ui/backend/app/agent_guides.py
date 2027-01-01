@@ -27,23 +27,24 @@ def _version_surface() -> dict[str, Any]:
 QUICKSTART = """\
 # aieng Workbench — MCP Quickstart
 
-The `aieng-workbench` MCP tools are the interface. Do not browse `aieng/src/`
-for capabilities; it is not the runtime.
+Use `aieng-workbench` MCP tools, not `aieng/src/`.
 
-## Start
+`aieng.agent_readme` unlocks cad.*, cae.*, opt.* and postprocess.*.
+On `code: "guide_required"`, follow `next_call`.
+New: `aieng.create_project`. Existing: `aieng.list_projects` →
+`aieng.agent_context {project_id}`.
 
-1. `aieng.agent_readme` — this page, with the CAD and CAE contracts;
-   reading it satisfies the server's guide requirement for `cad.*`, `cae.*`,
-   `opt.*` and `postprocess.*` tools (a skipped read returns
-   `code: "guide_required"` with the exact `next_call`).
-2. `aieng.create_project` for a new part, or `aieng.list_projects` →
-   `aieng.agent_context {project_id}` for an existing one.
+## Choose a workflow
 
-Load together: `aieng.create_project`,
-`cad.execute_build123d`, `cad.edit_parameter`, `cae.setup_static`,
-`cae.run_simulation_pipeline`.
+- Native part to STEP: `aieng.convert_file` (target `step`, e.g. SLDPRT via
+  cadmpeg). Geometry, not history. Relay warnings.
+- Do parts touch under motion? `cae.analyze_step` with `contact` and
+  `mesh_size_mm`, not static loads. Planar frictionless faces, mm STEP,
+  prescribed displacements only.
+- Heating/cooling: `cae.apply_setup_patch` with `thermal_structural` and
+  `thermal_cycle`, then `cae.run_simulation_pipeline`. Sampled peaks only.
 
-## The core loop: build, analyse, resize, re-analyse
+## Build and resize
 
 `cad.execute_build123d` → `cae.setup_static` (once) →
 `cae.run_simulation_pipeline {project_id, mesh_size_mm}` → `cad.edit_parameter`
@@ -66,15 +67,11 @@ global convergence.
 
 Saved multi-load: `cae.export_recipe` → upload → preview `imported=true`, budget 0.
 
-Long tools (CAD builds, solves) keep running; do not repeat an unreturned
-call. CAD responses are compact over MCP; pass `response_detail: "full"` for
-the full geometry report and feature graph.
+Never repeat pending calls. CAD: `response_detail: "full"` for geometry
+report and feature graph.
 
-On demand: `aieng.guide {topic}`:
-`cad-reference` and `cae-reference` (why each rule exists), `cad-helpers`,
-`cad-modes`, `cae-assembly`, `design-study`, `package` (before import/validation
-unless included here), `pointers`, `tools`, `workflows`, `approvals`, `operators`, `fallback`,
-`frontend`, `review`, and `full` (the whole AGENTS.md, in parts).
+See `available_topics` for `aieng.guide {topic}`. Read `package` before
+import/validation unless included here.
 Re-read a guide only if the session lost that context.
 """
 
