@@ -240,12 +240,11 @@ def _fit_applies(fit: dict, diameter: float, concave: bool) -> bool:
 
 
 def _diameter(diameter: float, concave: bool, fits: list[dict]) -> str:
-    """The diameter with the tolerance and surface roughness the user gave for it."""
+    """The diameter with the tolerance the user gave for it."""
     text = f"%%c{_num(diameter)}"
     for fit in fits:
         if _fit_applies(fit, diameter, concave):
             text += f" {fit['tolerance']}"
-            text += f" Ra {fit['ra_um']:g}" if fit.get("ra_um") else ""
             break
     return text
 
@@ -439,6 +438,8 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     sized = [(2 * r.r, r.concave) for r in rounds if not r.is_cone
              and (id(r) in in_hole if r.concave else r.turn >= 2 * math.pi * 0.99)]
     for fit in fits:
+        if "ra_um" in fit:
+            raise ValueError("fits takes diameter_mm and tolerance only. Write a roughness in notes, naming its surface.")
         if not any(_fit_applies(fit, *at) for at in sized):
             listed = {kind: ", ".join(_num(d) for d in sorted({d for d, concave in sized if concave == hole})) or "none"
                       for kind, hole in (("Shaft", False), ("Hole", True))}

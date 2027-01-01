@@ -1094,7 +1094,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "notes": {"type": "array", "items": {"type": "string"}, "description": "Sheet text, e.g. Raised face Ra 3.2"},
             "fits": {
                 "type": "array",
-                "description": "Tolerance, roughness of a diameter.",
+                "description": "Tolerance of a diameter. Roughness goes in notes.",
                 "items": {
                     "type": "object",
                     "required": ["diameter_mm", "tolerance"],
@@ -1103,8 +1103,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "tolerance": {"type": "string",
                                       "pattern": "^([A-Za-z]{1,2}[0-9]{1,2}|[±+-][0-9.±+/ -]{1,19})$",
                                       "description": "Shaft k5, hole H7, ±0.02"},
-                        "ra_um": {"type": "number", "exclusiveMinimum": 0,
-                                  "description": "Of the fitted surface. Other roughness: notes."},
                     },
                     "additionalProperties": False,
                 },
