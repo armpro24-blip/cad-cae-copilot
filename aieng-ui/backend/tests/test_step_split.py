@@ -346,7 +346,7 @@ def test_invalid_assembly(assembly, pattern, replacement, message):
     assert not list(out.iterdir())
 
 
-def _revision(path, instances, notch=1, rotated=()):
+def _revision(path, instances, notch=1, rotated=(), wrappers=None):
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
     from OCP.gp import gp_Pnt, gp_Vec
 
@@ -361,7 +361,14 @@ def _revision(path, instances, notch=1, rotated=()):
                 cutter = BRepPrimAPI_MakeBox(gp_Pnt(notch, 1, -1), 1, 1, 4).Shape()
                 shape = BRepAlgoAPI_Cut(shape, cutter).Shape()
             labels[name] = tool.AddShape(shape, False)
-            TDataStd_Name.Set_s(labels[name], TCollection_ExtendedString(name))
+            if wrappers and name in wrappers:
+                wrapper = tool.NewShape()
+                TDataStd_Name.Set_s(labels[name], TCollection_ExtendedString("SOLID"))
+                tool.AddComponent(wrapper, labels[name], TopLoc_Location())
+                TDataStd_Name.Set_s(wrapper, TCollection_ExtendedString(wrappers[name]))
+                labels[name] = wrapper
+            else:
+                TDataStd_Name.Set_s(labels[name], TCollection_ExtendedString(name))
         tr = gp_Trsf()
         tr.SetTranslation(gp_Vec(x, 0, 0))
         if name in rotated:
@@ -373,6 +380,25 @@ def _revision(path, instances, notch=1, rotated=()):
     assert writer.Transfer(doc, STEPControl_AsIs)
     assert writer.Write(str(path)) == IFSelect_RetDone
     return path
+
+
+@pytest.mark.parametrize("base_name", ["foot", "cover"])
+def test_changes_single_solid_wrappers(tmp_path, base_name):
+    wrappers = {"plate": "cover", "base": base_name}
+    instances = [("plate", "a", 15), ("plate", "b", 30), ("base", "c", 45)]
+    old = _revision(tmp_path / "old.step", instances, wrappers=wrappers)
+    new = _revision(tmp_path / "new.step", instances[::-1], notch=6, wrappers=wrappers)
+    out = tmp_path / "out"
+    out.mkdir()
+    result = _run("--changes", old, new, out)
+    if base_name == "cover":
+        assert [c["kind"] for c in result["changes"]] == ["unpaired"] * 4
+        assert not list(out.iterdir())
+    else:
+        change, = result["changes"]
+        assert (change["name"], change["kind"]) == ("cover", "modified")
+        assert [p["matrix"][0][3] for p in result["placements"]] == [30, 15]
+        assert list(out.iterdir()) == [out / "P002.step"]
 
 
 def test_changes_shared_equal_volume_and_bounds(tmp_path):

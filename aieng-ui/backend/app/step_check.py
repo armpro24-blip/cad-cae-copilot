@@ -661,10 +661,10 @@ def _read_assembly(source, *, require_names=False):
             raise ValueError("STEP comparison requires a nonempty product name or ID.")
         if unnamed:
             warnings.append("Blank STEP product names: using product IDs as definition names. Verify these IDs.")
-    return _placed_parts(reader, leaves, count, warnings)
+    return _placed_parts(reader, leaves, count, warnings, require_names=require_names)
 
 
-def _placed_parts(reader, leaves, count, warnings):
+def _placed_parts(reader, leaves, count, warnings, *, require_names=False):
     from OCP.TDF import TDF_Label, TDF_LabelSequence
 
     doc, tool = _document()
@@ -700,7 +700,16 @@ def _placed_parts(reader, leaves, count, warnings):
         key = label.Tag()  # XCAF definition labels are direct children of the shape tool.
         if key not in parts:
             pid = f"P{len(parts) + 1:03}"
-            parts[key] = {"id": pid, "name": _name(label), "file": pid + ".step", "quantity": 0}
+            name = _name(label)
+            # Some exporters name the component's one-solid wrapper, leaving
+            # XCAF's default SOLID on the leaf. Never borrow a shared context.
+            if require_names and name == "SOLID":
+                users = TDF_LabelSequence()
+                if tool.GetUsers_s(label, users) == 1:
+                    parent = users.Value(1).Father()
+                    if not parent.IsEqual(root) and tool.NbComponents_s(parent) == 1:
+                        name = _name(parent) or name
+            parts[key] = {"id": pid, "name": name, "file": pid + ".step", "quantity": 0}
             shapes[pid] = shape
         tr = location.Transformation()
         matrix = [[tr.Value(i, j) for j in range(1, 5)] for i in range(1, 4)]
