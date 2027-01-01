@@ -14,24 +14,22 @@
 
 You describe the part, the load or the change in plain words. Claude Code, Codex, Cursor, Copilot or another MCP agent does the modeling with [build123d](https://github.com/gumyr/build123d) and the simulation with [CalculiX](http://www.calculix.de/). You get real STEP files and solver results. CAD and simulation run locally. A cloud agent may send tool results to its provider.
 
-**Got a revised STEP from a supplier?** Ask which holes changed and which parts just moved. Or split an assembly into individual STEP files with quantities and placements. [Try these handoff prompts](docs/prompt-guide.md#work-with-supplier-files) with the [full setup](INSTALL.md). The quick start below needs only CAD.
+**Got a revised STEP from a supplier?** Ask which holes changed and which parts just moved. Or split an assembly into individual STEP files with quantities and placements. [Try these handoff prompts](docs/prompt-guide.md#work-with-supplier-files) with the [full setup](INSTALL.md) for conversion.
 
 <sub>The geometry and numbers above come from [recorded runs](scripts/bench/demo/README.md). The sentences were written for the demo. The milled arm is Al 6061-T6 and the printed one is AlSi10Mg. Movement is drawn 6 times larger. The check covers one push on the pedal and leaves out fatigue.</sub>
 
 ## Quick start
 
-**Start with one part.** Preview a wider hole in a sample plate and check whether a pin fits through it. The edit stays unsaved. Use the sample if you cannot share part data.
+Put copies of the old and new STEP files in one folder as A.step and B.step. Ask an agent with local tool access:
 
-**1. Edit STEP files.** Paste this into your agent to install from `main`. The sample needs no simulation solver.
+> Follow First STEP job in https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md to set up CAD/CAE Copilot, compare A.step with B.step, check for interference and give me HTML reports and a recommendation on accepting B.
 
-```text
-Install CAD/CAE Copilot from https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
-I only need STEP editing. Use [cad] instead of [full] and omit the --with option for cad-ccx.
-Pass --cad-tool-surface to aieng-workbench-mcp for both the doctor and registration.
-Expect [SKIP] solver. Keep the other checks. After restart, try the README sample plate instead of the beam simulation.
-```
+First use downloads dependencies. Some clients need one restart. Check your agent's data policy before using confidential files.
 
-**2. Try the sample plate.** Restart your agent in an empty folder and paste this once. For offline use, choose **Download raw file** on the [sample page](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step) and save the file in that folder.
+<details>
+<summary>No STEP files? Try a hole edit on the sample plate</summary>
+
+**Try the sample plate.** Follow [First STEP job](INSTALL.md#first-step-job), then paste this in an empty folder. For offline use, choose **Download raw file** on the [sample page](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step) and save the file in that folder.
 
 ```text
 If slide.step is missing, download it from
@@ -47,6 +45,8 @@ Report both diameters. Check whether an 8.6 mm pin passes through the entire par
 Expect one solid, 120 × 72 × 8 mm. The bore widens from 8 to 8.6 mm. The counterbore stays at 14 mm. The pin passes at nominal dimensions with zero clearance.
 
 You can read the dimensions and passage check in chat. In the workbench, look for **Unsaved proposal**. The 3D view still shows the saved part.
+
+</details>
 
 [Tell us what worked or where you got stuck](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml). Feedback is public. Leave out files and confidential details.
 

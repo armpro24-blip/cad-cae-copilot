@@ -2299,7 +2299,7 @@ def test_cad_tool_surface_cli(monkeypatch, mcp_server) -> None:
         "cad_critique", "cad_design_review", "cad_diagnose", "cad_get_named_part_bbox",
         "cad_save_acceptance",
         "cad_validate_subpart", "cad_validate_targets", "cad_undo", "cad_export_step",
-        "cad_generate_drawing", "aieng_export_handoff",
+        "cad_generate_drawing", "aieng_compare_files", "report_generate", "aieng_export_handoff",
     }
     default = _tool_dict(mcp_server)
     for name, tool in tools.items():

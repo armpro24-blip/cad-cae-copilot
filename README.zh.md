@@ -14,24 +14,22 @@
 
 用平常的话说出零件、载荷或要改的地方。Claude Code、Codex、Cursor、Copilot 等支持 MCP 的 AI 助手会用 [build123d](https://github.com/gumyr/build123d) 建模，用 [CalculiX](http://www.calculix.de/) 仿真。你得到的是真实的 STEP 文件和求解结果。建模和仿真在本机运行。云端助手可能会把工具返回的结果传给服务商。
 
-**收到供应商的新版本？** 让助手对比两版 STEP，标出哪些孔改了、哪些零件只是移动了。也可以把装配体拆成单件 STEP、数量表和装配位置清单。[交付示例](docs/prompt-guide.md#work-with-supplier-files)使用[完整安装](INSTALL.md)，下方快速开始只需 CAD。
+**收到供应商的新版本？** 让助手对比两版 STEP，标出哪些孔改了、哪些零件只是移动了。也可以把装配体拆成单件 STEP、数量表和装配位置清单。[交付示例](docs/prompt-guide.md#work-with-supplier-files)中的格式转换需[完整安装](INSTALL.md)。
 
 <sub>上图的几何和数字来自[有记录的运行](scripts/bench/demo/README.md)，句子是为演示写的，铣削件用 Al 6061-T6，打印件用 AlSi10Mg，变形放大了 6 倍。这里只算了踩踏一次的受力，没有算疲劳。</sub>
 
 ## 快速开始
 
-**先试一个零件。** 让助手在示例滑板上扩一个孔，再检查直销能否穿过。只预览，不保存。请勿使用未经授权的图纸或零件。
+把旧版和新版 STEP 的副本放在同一文件夹，分别命名为 A.step 和 B.step。把这句话发给能使用本地工具的助手：
 
-**1. 安装 STEP 编辑功能。** 把下面这段话发给助手，安装 `main` 版。试改示例不需要仿真求解器。
+> 按 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md 的 First STEP job 设置 CAD/CAE Copilot，对比 A.step 和 B.step，检查装配干涉，给我 HTML 报告并说明能否接收新版。
 
-```text
-请按 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md 安装 CAD/CAE Copilot。
-我只需要修改 STEP。把 [full] 换成 [cad]，去掉 cad-ccx 对应的 --with 选项和参数。
-自检和注册时都给 aieng-workbench-mcp 加上 --cad-tool-surface。
-自检中 [SKIP] solver 属于正常结果，其他检查照常。重启后用 README 的示例滑板试用，跳过悬臂梁仿真。
-```
+第一次使用需要下载依赖。部分客户端需要重启一次。若文件保密，请先确认助手的数据处理方式。
 
-**2. 试改示例滑板。** 在空文件夹里重启助手，粘贴下面这段话即可。离线使用时，在[示例滑板](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step)页面点击 **Download raw file**，放入该文件夹。
+<details>
+<summary>手边没有 STEP？用公开滑板试改孔径</summary>
+
+**试改示例滑板。** 按 [First STEP job](INSTALL.md#first-step-job) 设置后，在空文件夹里发给助手：离线使用时，在[示例滑板](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step)页面点击 **Download raw file**，放入该文件夹。
 
 ```text
 若没有 slide.step，从以下网址下载：
@@ -47,6 +45,8 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 示例滑板是一个 120 × 72 × 8 mm 的实体。小孔从 8 mm 扩到 8.6 mm，沉孔仍为 14 mm。按名义尺寸，直销恰好能通过，没有预留间隙。
 
 可以直接看助手报告的尺寸和通行检查结果。工作台的 **未保存的方案**（Unsaved proposal）显示预览，三维视图仍是已保存的零件。
+
+</details>
 
 试过了吗？[告诉我们完成了什么，或卡在哪一步](https://github.com/armpro24-blip/cad-cae-copilot/issues/new?template=try-on-your-part.yml)。反馈会公开，请勿附上文件或保密信息。
 
