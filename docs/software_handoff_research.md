@@ -27,6 +27,12 @@ Limits: 16 MiB input, 64 definitions, 512 occurrences, drawings for up to eight 
 
 The crank and vice below yielded 6 definitions in 29 positions and 10 in 16. The [FreeCAD nested assembly](https://github.com/FreeCAD/FreeCAD/blob/1a873a40628015bbe432133480b8b63f060e6f46/data/tests/Step/as1-ac-214.stp) yielded one plate, two brackets, six bolts, eight nuts and one rod. The first bolt in the second bracket mapped to (25, 75, 31.5) mm. We checked these exports with OpenCASCADE. Commercial CAD import remains untested.
 
+### Match a supplier STEP to an existing mount
+
+When `target=freecad` returns the checked STEP instead of an editable rebuild, inspect `checks`. Four complete, equal-diameter cylindrical bore walls with the same axial interval and axis-aligned rectangular centres give two pitches and a centre. The interval describes the measured wall, not usable thread depth. The tool does not infer a thread or choose a mounting face.
+
+On [Pololu motor 1209](https://www.pololu.com/product/1209/resources), both ends have a 26 mm square pattern. The shaft side has 3 mm cylindrical walls, the rear 5 mm. Check the shaft, pilot and mating plane before editing the mount. Align the actual solids flush and check both the screw axes and interference. A correct pitch can still leave the pilot root touching the bore edge.
+
 ### Edit lengths and sketch constraints in an existing FreeCAD document
 
 Use a local MCP client that asks for approval. Before starting the server, set `AIENG_FREECAD_DOCUMENT` to the absolute path of one trusted, self-contained FCStd file. Set `FREECAD_CMD` as above if needed. The desktop executable must be beside FreeCADCmd. A separate profile is not a security sandbox.
