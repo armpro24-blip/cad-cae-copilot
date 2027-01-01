@@ -56,7 +56,8 @@ def assembly(tmp_path):
     return source, out
 
 
-def test_multisolid_definitions_keep_local_geometry_and_world_occurrences(tmp_path):
+@pytest.fixture
+def multisolid(tmp_path):
     from OCP.gp import gp_Pnt
 
     doc, tool = step_check._document()
@@ -79,6 +80,28 @@ def test_multisolid_definitions_keep_local_geometry_and_world_occurrences(tmp_pa
     assert writer.Transfer(doc, STEPControl_AsIs)
     assert writer.Write(str(source)) == IFSelect_RetDone
     out.mkdir()
+    return source, out
+
+
+def _indirect(data, count=2):
+    # Keep occurrence endpoints on the original representation, moving only its solids.
+    leaves = re.findall(r"(#\d+) = SHAPE_REPRESENTATION\('',\((#\d+),(#\d+,#\d+)\),(#\d+)\);", data)
+    assert len(leaves) == 2
+    for i, (rep, frame, solids, context) in enumerate(leaves[:count]):
+        data = data.replace(
+            f"{rep} = SHAPE_REPRESENTATION('',({frame},{solids}),{context});",
+            f"{rep} = SHAPE_REPRESENTATION('',({frame}),{context});\n"
+            f"#900{i} = ADVANCED_BREP_SHAPE_REPRESENTATION('',({frame},{solids}),{context});\n"
+            f"#910{i} = SHAPE_REPRESENTATION_RELATIONSHIP('','',{rep},#900{i});",
+        )
+    return data
+
+
+@pytest.mark.parametrize("indirect", [False, True])
+def test_multisolid_definitions_keep_local_geometry_and_world_occurrences(tmp_path, multisolid, indirect):
+    source, out = multisolid
+    if indirect:
+        source.write_text(_indirect(source.read_text()))
     for args in [("--changes", source, source, out), ("--envelope", source, out / "envelope.step")]:
         assert "Multi-solid" in _run(*args)["problems"][0]
         assert not list(out.iterdir())
@@ -111,6 +134,38 @@ def test_multisolid_definitions_keep_local_geometry_and_world_occurrences(tmp_pa
     empty.mkdir()
     assert "directly assigned" in _split(source, empty)["problems"][0]
     assert not list(empty.iterdir())
+
+
+@pytest.mark.parametrize("problem", [
+    "mixed", "duplicate", "reversed", "shared", "context", "frame", "chained", "transformed", "endpoint",
+])
+def test_ambiguous_indirect_ownership(multisolid, problem):
+    source, out = multisolid
+    data = _indirect(source.read_text(), count=1 if problem == "mixed" else 2)
+    link = re.search(r"#9100 = SHAPE_REPRESENTATION_RELATIONSHIP\('','',(#\d+),#9000\);", data)
+    if problem == "duplicate":
+        data = data.replace(link[0], link[0] + "\n" + link[0].replace("#9100", "#9200"))
+    elif problem == "reversed":
+        data = data.replace(f"{link[1]},#9000", f"#9000,{link[1]}")
+    elif problem == "shared":
+        data = data.replace(",#9001);", ",#9000);")
+    elif problem == "chained":
+        data = data.replace(link[0], link[0] + "\n#9200 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#9000,#9001);")
+    elif problem == "transformed":
+        transform = re.search(r"REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION\(#\d+\)", data)[0]
+        data = data.replace(link[0], f"#9100 = ( REPRESENTATION_RELATIONSHIP('','',{link[1]},#9000) "
+                                     f"{transform} SHAPE_REPRESENTATION_RELATIONSHIP() );")
+    elif problem == "endpoint":
+        data = data.replace(f" REPRESENTATION_RELATIONSHIP('','',{link[1]},", " REPRESENTATION_RELATIONSHIP('','',#9000,")
+    elif problem in ("frame", "context"):
+        root = re.search(r"SHAPE_REPRESENTATION\('',\(#\d+,(#\d+),#\d+,#\d+\),(#\d+)\);", data)
+        target = re.search(r"#9000 = ADVANCED_BREP_SHAPE_REPRESENTATION\('',\((#\d+),#\d+,#\d+\),(#\d+)\);", data)
+        index = 1 if problem == "frame" else 2
+        data = data.replace(target[0], target[0].replace(target[index], root[index]))
+    source.write_text(data)
+    with pytest.raises(ValueError, match="Ambiguous STEP solid ownership"):
+        step_check._split(source, out)
+    assert not list(out.iterdir())
 
 
 def test_nested_repeated_group_and_distinct_identical_definitions(assembly):
