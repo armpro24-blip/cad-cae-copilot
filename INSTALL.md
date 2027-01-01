@@ -8,8 +8,10 @@ Install the CAD/CAE Copilot MCP server by following
 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
-The install is finished when the doctor in step 4 reports the analysis stack and
-the solver as OK and the server is registered with the user's agent client. No
+For STEP review, start with [First STEP job](#first-step-job). No permanent registration is required when the agent can start a temporary MCP session.
+
+For a full simulation install, the doctor in step 4 must report the analysis stack and
+the solver as OK. Register the server with the user's agent client. No
 API key is needed: the workbench runs on the user's machine and the agent brings
 its own model.
 
@@ -32,7 +34,9 @@ uvx --python 3.12 --from "aieng-workbench-mcp[cad] @ git+https://github.com/armp
 Require tools and the CAD stack to pass. A skipped solver and a missing client
 registration are expected here. For a temporary stdio session, repeat the same
 command with `--data-dir <new-absolute-directory>` in place of `--doctor`.
-Keep the default approval checks. If your client requires registration, use
+Use the client's built-in MCP support or the Python MCP SDK (`ClientSession` and
+`stdio_client`) if available. Keep the default approval checks. If your client
+requires registration, use
 step 5 with the CAD command above, keep `--cad-tool-surface`, omit `--doctor`
 and restart once. Resume the original request instead of the beam exercise.
 Do not register a permanent server just for a temporary trial.
