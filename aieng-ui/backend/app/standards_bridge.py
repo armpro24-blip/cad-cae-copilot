@@ -11,6 +11,7 @@ import csv
 import io
 import json
 import math
+import re
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -690,6 +691,36 @@ def to_bom_frontend_payload(
     }
 
 
+def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """List leg_1 .. leg_4 as four of one part when size, volume and material agree."""
+    from .part_table import _same
+
+    rows: list[dict[str, Any]] = []
+    for item in items:
+        stem = re.fullmatch(r"(.*[^\W\d_])[ _-]*\d+", item["part_name"])
+        if item["part_type"] != "named_part" or not stem or not {"size_mm", "volume_mm3"} <= item.keys():
+            rows.append(item)
+            continue
+        size = sorted(item["size_mm"])
+        twin = next((row for row in rows if row.get("_stem") == stem[1] and row["material"] == item["material"]
+                     and _same(row["volume_mm3"], item["volume_mm3"])
+                     and all(abs(a - b) < 0.05 for a, b in zip(sorted(row["size_mm"]), size))), None)
+        if twin:
+            twin["quantity"] += item["quantity"]
+            twin["bodies"].append(item["part_name"])
+        else:
+            rows.append({**item, "_stem": stem[1], "bodies": [item["part_name"]]})
+    stems = [row.pop("_stem", None) for row in rows]
+    for row, stem_name in zip(rows, stems):
+        if stem_name and len(row["bodies"]) == 1:
+            del row["bodies"]
+        elif stem_name:
+            # Where leg_5 is longer than the others, "leg" would not tell which are meant.
+            alone = stems.count(stem_name) == 1 and all(other["part_name"] != stem_name for other in rows)
+            row["part_name"] = stem_name if alone else ", ".join(row["bodies"])
+    return rows
+
+
 _FEATURE_ONLY_BOM_TYPES = ("mounting_hole", "mounting_hole_pattern", "base_plate")
 
 
@@ -744,8 +775,8 @@ def generate_bom(
             if "graph/feature_graph.json" in names:
                 fg = json.loads(zf.read("graph/feature_graph.json").decode("utf-8"))
             setup_materials = _setup_material_names(zf, names)
-            solids = part_rows(json.loads(zf.read("geometry/topology_map.json"))
-                               if "geometry/topology_map.json" in names else None)
+            topology = json.loads(zf.read("geometry/topology_map.json")) if "geometry/topology_map.json" in names else {}
+            solids = part_rows(topology)
     except Exception as exc:
         return {
             "status": "error",
@@ -763,10 +794,13 @@ def generate_bom(
     has_parts = any(
         f.get("type") in ("named_part", "standard_part") and f.get("name") for f in features
     )
+    # The group that holds the parts is not one of them.
+    groups = {e.get("name") for e in topology.get("entities") or [] if isinstance(e, dict) and e.get("assembly")}
+    groups -= {row["name"] for row in solids}
     for feat in features:
         ftype = feat.get("type", "")
         name = feat.get("name", "")
-        if not name:
+        if not name or name in groups:
             continue
         if has_parts and ftype in _FEATURE_ONLY_BOM_TYPES:
             continue
@@ -861,8 +895,12 @@ def generate_bom(
         else:
             deduped[key] = dict(item)
 
+    merged = _merge_numbered(list(deduped.values()))
+    if len(merged) < len(deduped):
+        warnings.append({"kind": "equal_parts", "message": "Numbered parts of equal size and volume are one line. "
+                         "Check left and right-hand parts."})
     # Bought parts that nobody modelled, such as the screws.
-    bom = [*deduped.values(), *({"part_type": "standard_part", "standard_part": True, "source_library": "added", **item}
+    bom = [*merged, *({"part_type": "standard_part", "standard_part": True, "source_library": "added", **item}
                                 for item in extra_items or [])]
     total_parts = sum(i["quantity"] for i in bom)
 

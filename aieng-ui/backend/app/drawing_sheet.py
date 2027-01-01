@@ -235,17 +235,16 @@ def _thread(diameter: float, threads: list[dict]) -> str:
 
 def _fit_applies(fit: dict, diameter: float, concave: bool) -> bool:
     """ISO 286 writes hole classes in capitals (H7) and shaft classes in small letters (k5)."""
-    letter = fit.get("tolerance", "")[:1]
+    letter = fit["tolerance"][:1]
     return abs(fit["diameter_mm"] - diameter) < 0.01 and (not letter.isalpha() or letter.isupper() == concave)
 
 
 def _diameter(diameter: float, concave: bool, fits: list[dict]) -> str:
-    """The diameter with the tolerance and surface roughness the user gave for it."""
+    """The diameter with the tolerance the user gave for it."""
     text = f"%%c{_num(diameter)}"
     for fit in fits:
         if _fit_applies(fit, diameter, concave):
-            text += f" {fit['tolerance']}" if fit.get("tolerance") else ""
-            text += f" Ra {fit['ra_um']:g}" if fit.get("ra_um") else ""
+            text += f" {fit['tolerance']}"
             break
     return text
 
@@ -439,10 +438,12 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     sized = [(2 * r.r, r.concave) for r in rounds if not r.is_cone
              and (id(r) in in_hole if r.concave else r.turn >= 2 * math.pi * 0.99)]
     for fit in fits:
+        if "ra_um" in fit:
+            raise ValueError("fits takes diameter_mm and tolerance only. Write a roughness in notes, naming its surface.")
         if not any(_fit_applies(fit, *at) for at in sized):
             listed = {kind: ", ".join(_num(d) for d in sorted({d for d, concave in sized if concave == hole})) or "none"
                       for kind, hole in (("Shaft", False), ("Hole", True))}
-            raise ValueError(f"No diameter on this drawing takes {fit.get('tolerance') or 'Ra'} at {_num(fit['diameter_mm'])} mm. "
+            raise ValueError(f"No diameter on this drawing takes {fit['tolerance']} at {_num(fit['diameter_mm'])} mm. "
                              f"Shaft diameters here: {listed['Shaft']}. Hole diameters here: {listed['Hole']}. "
                              "Hole classes are written in capitals (H7), shaft classes in small letters (k5).")
     levels, slanted = _levels(shape, rounds, box)
