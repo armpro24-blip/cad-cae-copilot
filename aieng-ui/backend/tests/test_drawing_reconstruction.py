@@ -55,6 +55,37 @@ def test_plate_cli_and_reexport_after_edit(tmp_path, plate, monkeypatch, capsys)
         reverse.reconstruct(plate, out)
 
 
+def test_split_rims_preserve_coverage(tmp_path, plate):
+    doc = ezdxf.readfile(plate)
+    space = doc.modelspace()
+    for circle in space.query("CIRCLE"):
+        d = circle.dxf
+        if d.layer not in ("VISIBLE", "HIDDEN"):
+            continue
+        for start in (-240, -60):
+            arc = space.add_arc(d.center, d.radius, start, start + 180, dxfattribs={"layer": d.layer})
+        space.delete_entity(circle)
+    spline = space.query('SPLINE[layer=="HIDDEN"]').first
+    a, end = spline.control_points[[0, -1]]
+    mid = (a + end) / 2
+    space.delete_entity(spline)
+    for segment in ([a, mid], [mid, end]):
+        piece = space.add_open_spline(segment, degree=1, dxfattribs={"layer": "HIDDEN"})
+    doc.saveas(plate)
+    report = reverse.reconstruct(plate, tmp_path / "whole")
+    assert report["volume_mm3"] == pytest.approx((110 * 67 - 43 * math.pi) * 9)
+
+    arc.dxf.end_angle -= 1
+    doc.saveas(plate)
+    with pytest.raises(ValueError, match="complementary"):
+        reverse.reconstruct(plate, tmp_path / "partial")
+    arc.dxf.end_angle += 1
+    space.delete_entity(piece)
+    doc.saveas(plate)
+    with pytest.raises(ValueError, match="HIDDEN"):
+        reverse.reconstruct(plate, tmp_path / "gap")
+
+
 @pytest.mark.parametrize("sign", [-1, 1])
 def test_third_angle_end_step(tmp_path, sign):
     bracket = b.Box(90, 45, 10) + b.Pos(sign * 38, 0, 20) * b.Box(14, 45, 30)
