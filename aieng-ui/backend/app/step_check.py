@@ -610,7 +610,7 @@ def _roundtrip_part(shape, path, name, count, tolerance):
         # A plain STEPControl writer turns a compound into an assembly.
         doc, tool = _document()
         label = tool.AddShape(shape, False)
-        TDataStd_Name.Set_s(label, TCollection_ExtendedString(name))
+        TDataStd_Name.Set_s(label, TCollection_ExtendedString(name, True))
         writer = STEPCAFControl_Writer()
         if tolerance is not None:
             writer.ChangeWriter().SetTolerance(tolerance)
@@ -909,6 +909,30 @@ def _changes(old, new, folder):
     return {**result, "changes": changes}
 
 
+def _occurrence_names(reader, shapes, root):
+    from OCP.STEPConstruct import STEPConstruct_Tool
+    from OCP.StepRepr import StepRepr_NextAssemblyUsageOccurrence
+
+    model = reader.Reader().StepModel()
+    tool = STEPConstruct_Tool(reader.Reader().WS())
+    labels = reader.GetShapeLabelMap()
+    names = {}
+    for i in range(1, model.NbEntities() + 1):
+        link = model.Value(i)
+        if not isinstance(link, StepRepr_NextAssemblyUsageOccurrence):
+            continue
+        child = reader.FindInstance_s(link, shapes, tool, labels)
+        if child.IsNull() or not child.Father().IsEqual(root) or child.Tag() in names:
+            raise ValueError("An assembly instance or link changed.")
+        name = link.Name().ToCString()
+        # Some XCAF builds substitute the NAUO ID for a non-ASCII name.
+        actual = _name(child)
+        if actual != name and (name.isascii() or actual != link.Id().ToCString()):
+            raise ValueError("An assembly instance or link changed.")
+        names[child.Tag()] = name
+    return names
+
+
 def _assembly(folder):
     """Write a flat assembly, then verify every occurrence in the reopened STEP."""
     from OCP.gp import gp_Trsf
@@ -930,7 +954,7 @@ def _assembly(folder):
         if len(solids) != 1 or len(_parts(shape, TopAbs_FACE)) != len(_parts(solids[0], TopAbs_FACE)):
             raise ValueError(f"{part['name']} must contain one solid and no loose faces.")
         label = tool.AddShape(shape, False)
-        TDataStd_Name.Set_s(label, TCollection_ExtendedString(part["name"]))
+        TDataStd_Name.Set_s(label, TCollection_ExtendedString(part["name"], True))
         labels[part["name"]] = label
     expected = {}
     for item in plan["instances"]:
@@ -944,10 +968,10 @@ def _assembly(folder):
         transform = gp_Trsf()
         transform.SetValues(*matrix.ravel())
         instance = tool.AddComponent(root, labels[item["part"]], TopLoc_Location(transform))
-        TDataStd_Name.Set_s(instance, TCollection_ExtendedString(item["name"]))
+        TDataStd_Name.Set_s(instance, TCollection_ExtendedString(item["name"], True))
         expected[item["name"]] = item["part"], matrix, _bounds(tool.GetShape_s(instance))
     tool.UpdateAssemblies()
-    TDataStd_Name.Set_s(root, TCollection_ExtendedString(plan["name"]))
+    TDataStd_Name.Set_s(root, TCollection_ExtendedString(plan["name"], True))
     path = str(folder / "assembly.step")
     writer = STEPCAFControl_Writer()
     if not writer.Transfer(doc, STEPControl_AsIs) or writer.Write(path) != IFSelect_RetDone:
@@ -962,8 +986,11 @@ def _assembly(folder):
     if roots.Length() != 1 or _name(roots.Value(1)) != plan["name"]:
         raise ValueError("The assembly root changed.")
     shapes.GetComponents_s(roots.Value(1), children)
+    names = _occurrence_names(reader, shapes, roots.Value(1)) if any(not n.isascii() for n in expected) else None
+    if names is not None and len(names) != children.Length():
+        raise ValueError("An assembly instance or link changed.")
     for child in children:
-        instance_name = _name(child)
+        instance_name = _name(child) if names is None else names.get(child.Tag())
         ref = TDF_Label()
         if instance_name not in expected or not shapes.GetReferredShape_s(child, ref):
             raise ValueError("An assembly instance or link changed.")
