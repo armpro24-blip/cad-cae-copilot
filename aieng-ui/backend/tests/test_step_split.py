@@ -96,6 +96,7 @@ def test_invalid_assembly(assembly, pattern, replacement, message):
     assert changed != data
     source.write_bytes(changed)
     assert message in _split(source, out)["problems"][0]
+    assert message in _run("--envelope", source, out / "envelope.step")["problems"][0]
     assert not list(out.iterdir())
 
 
@@ -244,3 +245,109 @@ def test_changes_product_id_fallback(tmp_path):
     blank.write_bytes(blank.read_bytes().replace(b"PRODUCT('pin',''", b"PRODUCT('',''"))
     assert "nonempty" in _run("--changes", source, blank, out)["problems"][0]
     assert not list(out.iterdir())
+
+
+def _compound(path, *members):
+    from OCP.BRep import BRep_Builder
+    from OCP.STEPControl import STEPControl_Writer
+    from OCP.TopoDS import TopoDS_Compound
+
+    builder, shape = BRep_Builder(), TopoDS_Compound()
+    builder.MakeCompound(shape)
+    for member in members:
+        builder.Add(shape, member)
+    writer = STEPControl_Writer()
+    assert writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone
+    assert writer.Write(str(path)) == IFSelect_RetDone
+    return path
+
+
+def test_envelope_preserves_open_bore_and_its_insert(tmp_path):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.gp import gp_Pnt
+
+    block = BRepPrimAPI_MakeBox(20, 10, 10).Shape()
+    bore = BRepPrimAPI_MakeBox(gp_Pnt(2, 2, -1), 4, 4, 12).Shape()
+    exterior = BRepAlgoAPI_Cut(block, bore).Shape()
+    void = BRepPrimAPI_MakeBox(gp_Pnt(10, 2, 2), 5, 5, 5).Shape()
+    housing = BRepAlgoAPI_Cut(exterior, void).Shape()
+    hidden = BRepPrimAPI_MakeBox(gp_Pnt(11, 3, 3), 1, 1, 1).Shape()
+    insert = BRepPrimAPI_MakeBox(gp_Pnt(3, 3, 3), 1, 1, 1).Shape()
+    source = _compound(tmp_path / "source.step", housing, hidden, insert)
+    out = tmp_path / "out.step"
+    result = _run("--envelope", source, out)
+    assert result == {"input_solids": 3, "output_solids": 2, "filled_shells": 1,
+                      "bounds_mm": [0, 0, 0, 20, 10, 10], "warnings": [], "retained": result["retained"]}
+    assert "Exterior faces: 16 planar, 0 cylindrical." in result["retained"]
+    reader = STEPControl_Reader()
+    assert reader.ReadFile(str(out)) == IFSelect_RetDone and reader.TransferRoots() == 1
+    actual = sorted(step_check._parts(reader.OneShape(), step_check.TopAbs_SOLID), key=step_check._bounds)
+    assert step_check._properties(actual[0])[1] == pytest.approx(1840)
+    assert step_check._bounds(actual[1]) == pytest.approx((3, 3, 3, 4, 4, 4))
+
+
+@pytest.mark.parametrize("gap", [0, 0.1, 1e-7, -0.5])
+def test_envelope_only_sealed_lid(tmp_path, gap):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.gp import gp_Pnt
+
+    block = BRepPrimAPI_MakeBox(10, 10, 10).Shape()
+    pocket = BRepPrimAPI_MakeBox(gp_Pnt(2, 2, 2), 6, 6, 9).Shape()
+    lid = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 10 + gap), 10, 10, 1).Shape()
+    source = _compound(tmp_path / "lid.step", BRepAlgoAPI_Cut(block, pocket).Shape(), lid)
+    out = tmp_path / "out.step"
+    result = _run("--envelope", source, out)
+    if gap > 0:
+        assert result["problems"] and not out.exists()
+    else:
+        assert result["filled_shells"] == result["output_solids"] == 1
+        assert result["bounds_mm"] == [0, 0, 0, 10, 10, 11 + gap]
+        assert any("overlap" in message for message in result["warnings"]) == (gap < 0)
+
+
+def test_envelope_overlap_alone_is_not_simplification(tmp_path):
+    from OCP.gp import gp_Pnt
+
+    block = BRepPrimAPI_MakeBox(10, 10, 10).Shape()
+    lid = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 9), 10, 10, 2).Shape()
+    source = _compound(tmp_path / "source.step", block, lid)
+    out = tmp_path / "out.step"
+    assert "No sealed" in _run("--envelope", source, out)["problems"][0]
+    assert not out.exists()
+
+
+def test_envelope_exterior_cylinder_counts(tmp_path):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    block = BRepPrimAPI_MakeBox(20, 10, 10).Shape()
+    for x, radius, z, height in [(3, 1, -1, 12), (7, 1, -1, 12), (11, 1.5, -1, 12), (16, 2, 1, 8)]:
+        axis = gp_Ax2(gp_Pnt(x, 5, z), gp_Dir(0, 0, 1))
+        block = BRepAlgoAPI_Cut(block, BRepPrimAPI_MakeCylinder(axis, radius, height).Shape()).Shape()
+    source = _compound(tmp_path / "source.step", block)
+    result = _run("--envelope", source, tmp_path / "out.step")
+    assert "Exterior faces: 6 planar, 3 cylindrical." in result["retained"]
+    assert "Cylinder diameter (mm) x faces: 2 x 2, 3 x 1" in result["retained"]
+
+
+def test_envelope_rotated_assembly(tmp_path):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.gp import gp_Pnt
+
+    doc, tool = step_check._document()
+    root = tool.NewShape()
+    block = BRepPrimAPI_MakeBox(10, 5, 6).Shape()
+    void = BRepPrimAPI_MakeBox(gp_Pnt(1, 1, 1), 5, 3, 4).Shape()
+    housing = tool.AddShape(BRepAlgoAPI_Cut(block, void).Shape(), False)
+    tr = gp_Trsf()
+    tr.SetValues(0, -1, 0, 20, 1, 0, 0, 30, 0, 0, 1, 40)
+    tool.AddComponent(root, housing, TopLoc_Location(tr))
+    tool.UpdateAssemblies()
+    source = tmp_path / "source.step"
+    writer = STEPCAFControl_Writer()
+    assert writer.Transfer(doc, STEPControl_AsIs)
+    assert writer.Write(str(source)) == IFSelect_RetDone
+    result = _run("--envelope", source, tmp_path / "out.step")
+    assert result["bounds_mm"] == pytest.approx((15, 30, 40, 20, 40, 46))
+    assert result["input_solids"] == result["output_solids"] == result["filled_shells"] == 1

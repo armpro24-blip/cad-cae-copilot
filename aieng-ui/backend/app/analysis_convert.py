@@ -18,7 +18,7 @@ import numpy as np
 from .analysis_import import (
     _CORNERS, _EDGES, _SIDES, AnalysisImportError, _File, _read_abaqus, _read_nastran, read_file)
 from . import sheet_metal
-from .cad_convert import CadConvertError, page, plain_name, to_freecad, to_step
+from .cad_convert import CadConvertError, page, plain_name, to_envelope, to_freecad, to_step
 from .mesh_links import centroid_links, independent, side_shape
 from .software_handoff import HandoffError, _nastran_deck
 
@@ -606,6 +606,11 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
     """Write the converted file and its page into a new folder beside the source."""
     source, target = Path(str(inp.get("source_path") or "")), str(inp.get("target") or "")
     try:
+        if target == "envelope":
+            if set(inp) != {"source_path", "target"} or not isinstance(inp["source_path"], str):
+                raise CadConvertError("bad_input", "For envelope, supply only source_path and target.")
+            data, record = to_envelope(source)
+            return _deliver(source, target, "envelope.step", data, page, record)
         mesh_only = inp.get("mesh_only", False)
         if not isinstance(mesh_only, bool) or mesh_only and target not in TARGETS:
             raise AnalysisImportError("mesh_only must be a boolean for an analysis target.")
