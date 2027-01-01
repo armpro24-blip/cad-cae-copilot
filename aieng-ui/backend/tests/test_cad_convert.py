@@ -417,6 +417,23 @@ def test_freecad_requires_checked_step(tmp_path, monkeypatch):
     assert said["target"] == "step" and "No standard FreeCADCmd" in said["warnings"][0]
     assert "Which trusted FreeCADCmd" in said["warnings"][0] and "FREECAD_CMD" in said["warnings"][0]
     assert (Path(said["path"]) / "plate.step").read_bytes() == source.read_bytes()
+    assert not any("Reopened" in c["check"] for c in said["checks"])
+
+
+def test_offline_through_bores_are_measured_on_step_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREECAD_CMD", str(tmp_path / "missing"))
+    source = tmp_path / "angled.step"
+    plate = _box(-10, 40, 30, 6)
+    for x, y, d in [(-5, 6, 4), (7, 22, 8)]:
+        plate -= b3d.Pos(x, y, 3) * b3d.Cylinder(d / 2, 8)
+    plate -= b3d.Pos(18, 12, 6) * b3d.Cylinder(2, 4)  # blind
+    b3d.export_step(plate, source)
+    result = convert_file({"source_path": str(source), "target": "freecad"})
+    checks = {c["check"]: c["value"] for c in result["checks"]}
+    assert result["target"] == "step" and "FreeCAD version" not in checks
+    assert checks["STEP bore pitch (mm)"] == pytest.approx(20)
+    assert checks["STEP bore 2 diameter (mm)"] == pytest.approx(8)
+    assert result["part"]["volume_mm3"] == pytest.approx(plate.volume)
 
 
 def test_freecad_discovery_and_override(tmp_path, monkeypatch):

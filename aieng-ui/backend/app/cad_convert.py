@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -117,9 +118,30 @@ def _require_usable(check: dict) -> None:
 
 _REBUILD = """
 import json
+import math
 from pathlib import Path
 import FreeCAD as App
 import Part
+
+def bores(shape, height):
+    planes = 0
+    areas = {}
+    for face in shape.Faces:
+        surface = face.Surface
+        if isinstance(surface, Part.Plane):
+            planes += 1
+        elif isinstance(surface, Part.Cylinder) and abs(surface.Axis.z) == 1:
+            key = surface.Center.x, surface.Center.y, 2 * surface.Radius
+            areas[key] = areas.get(key, 0) + face.Area
+        else:
+            raise ValueError("Unsupported face")
+    if planes != 6 or len(areas) > 32:
+        raise ValueError("Unsupported stock")
+    # STEP may split a bore into several faces. Exclude open notches and intersecting cuts.
+    for (_, _, diameter), area in areas.items():
+        if not math.isclose(area, math.pi * diameter * height):
+            raise ValueError("Incomplete bore")
+    return sorted(areas)
 
 root = Path.cwd()
 source = Part.read(str(root / "solid.brep"))
@@ -129,21 +151,10 @@ stock = doc.addObject("Part::Box", "Stock")
 stock.Length, stock.Width, stock.Height = box.XLength, box.YLength, box.ZLength
 stock.Placement = App.Placement(App.Vector(box.XMin, box.YMin, box.ZMin), App.Rotation())
 tip = stock
-planes = 0
-holes = set()
-for face in source.Faces:
-    surface = face.Surface
-    if isinstance(surface, Part.Plane):
-        planes += 1
-    elif isinstance(surface, Part.Cylinder) and abs(surface.Axis.z) == 1:
-        holes.add((surface.Center.x, surface.Center.y, surface.Radius))
-    else:
-        raise ValueError("Unsupported face")
-if planes != 6 or len(holes) > 32:
-    raise ValueError("Unsupported stock")
-for x, y, radius in sorted(holes):
+holes = bores(source, box.ZLength)
+for x, y, diameter in holes:
     tool = doc.addObject("Part::Cylinder", "Hole")
-    tool.Radius = radius
+    tool.Radius = diameter / 2
     tool.Placement = App.Placement(App.Vector(x, y, box.ZMin), App.Rotation())
     tool.setExpression("Height", "Stock.Height")
     cut = doc.addObject("Part::Cut", "Cut")
@@ -165,7 +176,11 @@ if (not shape.isValid() or len(shape.Solids) != 1
         or abs(shape.Volume - source.Volume) > source.Volume * 1e-9
         or source.cut(shape).Solids or shape.cut(source).Solids):
     raise ValueError("Shape mismatch")
-(root / "checked.json").write_text(json.dumps([len(holes), shape.Volume]))
+measured = bores(shape, bounds.ZLength)
+if len(measured) != len(holes) or any(math.dist(a, b) > 1e-6 for a, b in zip(measured, holes)):
+    raise ValueError("Bore mismatch")
+version = ".".join(App.Version()[:3])
+(root / "checked.json").write_text(json.dumps([len(holes), shape.Volume, version, measured], allow_nan=False))
 """
 
 
@@ -248,6 +263,30 @@ def _freecad(command: Path, folder: Path, script: str) -> None:
                    creationflags=flags, check=True)
 
 
+def _bore_checks(holes, label):
+    values = {}
+    for i, hole in enumerate(holes, 1):
+        for dimension, value in zip(("centre X", "centre Y", "diameter"), hole):
+            values[f"bore {i} {dimension}"] = value
+    if len(holes) == 2:
+        values["bore pitch"] = math.dist(holes[0][:2], holes[1][:2])
+    return [{"check": f"{label} {key} (mm)", "value": value} for key, value in values.items()]
+
+
+def _local_bores(solid: Path, record: dict) -> None:
+    """Only complete Z walls spanning the stock, not blind or interrupted bores."""
+    from .step_bore import _sites, solid_faces
+    from .step_check import _integrated_volume
+
+    shape = cad_import._read_brep(solid)
+    record["part"]["volume_mm3"] = round(_integrated_volume(shape), 6)
+    faces = solid_faces([shape])
+    holes = sorted((*xy, diameter) for axis, diameter, low, high, xy in _sites(faces)
+                   if axis == 2 and abs(high - low - record["part"]["size_mm"][2]) <= 1e-4)
+    if 0 < len(holes) <= 32:
+        record["checks"].extend(_bore_checks(holes, "STEP"))
+
+
 def to_freecad(source: Path) -> tuple[bytes, dict[str, Any]]:
     """Rebuild STEP stock, or return the unchanged checked STEP with a reason."""
     if not source.is_absolute() or source.suffix.lower() not in {".step", ".stp"} or not source.is_file():
@@ -259,13 +298,15 @@ def to_freecad(source: Path) -> tuple[bytes, dict[str, Any]]:
         check = _checked([sys.executable, "-I", str(Path(__file__).with_name("step_check.py")), "--stock", str(step), str(solid)])
         _require_usable(check)
         record = _record(source, check, [], source.suffix, {"format": "STEP", "notes": []})
+        with step.open("rb") as stream:
+            record["checks"].append({"check": "STEP SHA-256", "value": hashlib.file_digest(stream, "sha256").hexdigest()})
         command, reason = _freecad_command()
         if not solid.is_file():
             reason = f"Rebuilding requires one solid without loose geometry. {reason}".rstrip()
         elif command is not None:
             try:
                 _freecad(command, folder, _REBUILD)
-                holes, volume = json.loads((folder / "checked.json").read_text())
+                holes, volume, version, measured = json.loads((folder / "checked.json").read_text())
                 data = (folder / "part.FCStd").read_bytes()
             except (OSError, ValueError, subprocess.SubprocessError):
                 reason = "FreeCAD could not rebuild and verify this part as a box with optional vertical through holes."
@@ -273,12 +314,19 @@ def to_freecad(source: Path) -> tuple[bytes, dict[str, Any]]:
                 record["target"] = "freecad"
                 record["part"]["volume_mm3"] = volume
                 record["checks"].extend([
+                    {"check": "FreeCAD version", "value": version},
                     {"check": "Reopened in FreeCAD: size, placement and volume match; no solids in either difference",
                      "value": "passed"},
                     {"check": "Editable Stock box; through cuts (edit Hole radius or placement)", "value": holes}])
+                record["checks"].extend(_bore_checks(measured, "Reopened"))
                 record["not_carried"][0] = "original sketches, feature history and design constraints"
                 record["warnings"] = ["These are new features, not recovered design intent. Hole positions are absolute."]
                 return data, record
+        if solid.is_file():
+            try:
+                _local_bores(solid, record)
+            except Exception:
+                record["warnings"].append("Local bore measurement unavailable. Check dimensions in the STEP file.")
         record["warnings"].insert(0, f"STEP only; no editable FreeCAD file. {reason}")
         return step.read_bytes(), record
 

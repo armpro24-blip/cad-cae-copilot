@@ -1,4 +1,5 @@
 """Reopen and edit real documents when the local FreeCAD runtime is enabled."""
+import hashlib
 import os
 from pathlib import Path
 
@@ -50,3 +51,34 @@ def test_freecad_does_not_replace_a_blind_hole_with_a_through_cut(tmp_path):
     assert said["target"] == "step" and "STEP only" in said["warnings"][0]
     assert said["files"] == ["blind.step", "README.md"]
     assert (Path(said["path"]) / "blind.step").read_bytes() == source.read_bytes()
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_freecad_reopened_bores(tmp_path, count):
+    source = tmp_path / "plate.step"
+    plate = _box(-10, 40, 30, 6)
+    holes = [(-5, 6, 4), (7, 22, 8), (20, 10, 6)][:count]
+    for x, y, diameter in holes:
+        plate -= b3d.Pos(x, y, 3) * b3d.Cylinder(diameter / 2, 8)
+    b3d.export_step(plate, source)
+    said = convert_file({"source_path": str(source), "target": "freecad"})
+    assert said["target"] == "freecad", said
+    checks = {c["check"]: c["value"] for c in said["checks"]}
+    assert checks["STEP SHA-256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert checks["FreeCAD version"]
+    for i, (x, y, diameter) in enumerate(holes, 1):
+        assert checks[f"Reopened bore {i} centre X (mm)"] == pytest.approx(x)
+        assert checks[f"Reopened bore {i} centre Y (mm)"] == pytest.approx(y)
+        assert checks[f"Reopened bore {i} diameter (mm)"] == pytest.approx(diameter)
+    if count == 2:
+        assert checks["Reopened bore pitch (mm)"] == pytest.approx(20)
+    else:
+        assert "Reopened bore pitch (mm)" not in checks
+
+
+def test_freecad_notch_is_not_a_bore(tmp_path):
+    source = tmp_path / "notch.step"
+    b3d.export_step(_box(0, 20, 20, 6) - b3d.Pos(0, 10, 3) * b3d.Cylinder(4, 8), source)
+    data, record = cad_convert.to_freecad(source)
+    assert record["target"] == "step" and data == source.read_bytes()
+    assert not any("Reopened" in c["check"] for c in record["checks"])
