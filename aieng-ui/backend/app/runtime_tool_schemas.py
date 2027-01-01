@@ -403,21 +403,21 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "properties": {
                     "min": {"type": "number", "description": "Start value (inclusive)."},
                     "max": {"type": "number", "description": "End value (inclusive)."},
-                    "steps": {"type": "integer", "minimum": 2, "maximum": 25, "description": "Number of evenly spaced values to generate (e.g. steps=5 for 2/3/4/5/6)."},
+                    "steps": {"type": "integer", "minimum": 2, "maximum": 25, "description": "Number of evenly spaced values (5 for 2/3/4/5/6)."},
                     "step": {"type": "number", "exclusiveMinimum": 0, "description": "Fixed increment between values (max 25 generated)."},
                 },
                 "additionalProperties": False,
-                "description": "Range-based sweep specification. Mutually exclusive with values. Values are clamped to the parameter's declared min/max.",
+                "description": "Instead of values. Clamped to the parameter's declared min/max.",
             },
             "objective": {
                 "type": "string",
                 "enum": ["min_mass", "min_displacement", "min_stress"],
-                "description": "What to minimize among feasible variants (default min_mass; mass is proportional to solid volume for a single material).",
+                "description": "What to minimize among feasible variants (default min_mass).",
             },
             "stress_limit": {"type": "number", "description": "Allowable-stress numerator, e.g. material yield (MPa). Constraint: max_von_mises_stress <= stress_limit / safety_factor."},
             "safety_factor": {"type": "number", "description": "Divides stress_limit to set the allowable stress (default 1.0)."},
             "displacement_limit": {"type": "number", "description": "Optional max-displacement constraint (mm)."},
-            "mesh_size_mm": {"type": "number", "description": "Gmsh target element size (mm); defaults to the CAE setup value, else a size scaled to the part (about 60,000 elements, never below 2.5 mm)."},
+            "mesh_size_mm": {"type": "number", "description": "Element size (mm). Default: that of the CAE setup, else scaled to the part."},
             "density": {"type": "number", "description": "Density kg/m³ for mass in kg; default from cae.setup_static "
                                                          "(one material), else rank by volume mm³."},
             "timeout": {"type": "integer", "description": "Per-variant solver timeout in seconds (default 180)."},
@@ -1117,6 +1117,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     },
                 },
             },
+            "section": {"type": "string", "description": "Hatched cut A-A: front, top or side, through the largest bores, or at a place: front 12.5 (mm)."},
             "inspection": {"type": "boolean", "description": "Numbers every size and adds an Excel test sheet with limits."},
             "output_path": {"type": "string", "description": "The user's full path, .pdf. The DXF goes beside it."},
             "fits": {

@@ -116,6 +116,7 @@ class View:
     hi: tuple = ()
     at: tuple = (0.0, 0.0)
     tags: dict[tuple[str, float], int] = field(default_factory=dict)  # numbers of the x and y dimensions
+    first: tuple = (FIRST, FIRST)  # paper mm to the first dimension line below and to the left
 
     @property
     def right(self):
@@ -779,7 +780,63 @@ def _plain(text: str) -> str:
     return text.replace("%%c", "Ø").replace("%%d", "°")
 
 
-def _layout(views: list[View], sheet: str, third_angle: bool, notes: float) -> tuple[float, tuple]:
+def _cut_place(wanted: str, views: list[View], shape, centre) -> tuple[View, float]:
+    """The view a section is parallel to and where it cuts: where asked, else along the largest bores."""
+    name, _, at = wanted.partition(" ")
+    view = next((v for v in views if v.name == name), None)
+    if view is None or (at and not re.fullmatch(r"-?\d+(\.\d+)?", at)):
+        raise ValueError('section is a view, "front", "top" or "side", or a view and where to cut: "front 12.5" (mm on the model axis).')
+    if at:
+        return view, float(at)
+    bores: dict[float, float] = defaultdict(float)
+    for r in _rounds(shape)[0]:
+        if r.concave and r.axis != view.axis:
+            bores[round(r.centre[view.axis], 2)] += r.r * (r.hi - r.lo)
+    middle = centre[view.axis]
+    return view, max(bores, key=lambda c: (round(bores[c], 2), -abs(c - middle)), default=middle)
+
+
+def _section(shape, view: View, at: float, reach: float) -> tuple[list, list[list[list[tuple[float, float]]]]]:
+    """Visible edges of what lies behind the cut, and the outlines of each cut face, both as ``view`` shows them."""
+    from build123d import Compound, Keep, Plane
+
+    origin = tuple(at if i == view.axis else c for i, c in enumerate(view.origin))
+    behind, cuts = [], []
+    for solid in shape.solids():
+        kept = solid.split(Plane(origin, z_dir=view.direction), keep=Keep.TOP)
+        behind += kept.solids() if kept else []
+    if not behind:
+        raise ValueError(f"The section at {_num(at)} mm does not meet the part.")
+    for i, solid in enumerate(behind):
+        for face in solid.faces():
+            if face.geom_type.name != "PLANE" or abs(face.center().to_tuple()[view.axis] - at) > 1e-4 \
+                    or _dot(tuple(face.normal_at()), view.direction) > -0.999:
+                continue
+            loops = []
+            for wire in (face.outer_wire(), *face.inner_wires()):
+                runs = [[view.flat(tuple(p)) for p in e.positions([0, 1] if e.geom_type.name == "LINE" else [j / 32 for j in range(33)])]
+                        for e in wire.order_edges()]
+                if len(runs) > 1 and min(math.dist(runs[0][0], p) for p in (runs[1][0], runs[1][-1])) < TOL:
+                    runs[0].reverse()
+                loop = list(runs[0])
+                for run in runs[1:]:
+                    loop += run if math.dist(loop[-1], run[0]) < math.dist(loop[-1], run[-1]) else run[::-1]
+                loops.append(loop)
+            cuts.append((i, loops))
+    if not cuts:
+        raise ValueError(f"The section at {_num(at)} mm does not cut the part.")
+    eye = tuple(c - reach * d for c, d in zip(view.origin, view.direction))
+    return list(Compound(children=behind).project_to_viewport(eye, view.up, view.origin)[0]), cuts
+
+
+def _section_scale(view: View, room: tuple, scale: float) -> float | None:
+    """Largest standard scale, up to that of the sheet, at which the section fits in ``room``."""
+    k = 1 / scale
+    fit = min((room[2] - room[0] - 16 * k) / (view.hi[0] - view.lo[0]), (room[3] - room[1] - 20 * k) / (view.hi[1] - view.lo[1]))
+    return next((s for s in SCALES if s <= scale and s <= scale * fit), None)
+
+
+def _layout(views: list[View], sheet: str, third_angle: bool, notes: float, cut: View | None = None) -> tuple[float, tuple]:
     """Largest standard scale at which everything fits; ``notes`` is the height above the title block."""
     front, top, side = views
     width, height = SHEETS[sheet]
@@ -787,8 +844,8 @@ def _layout(views: list[View], sheet: str, third_angle: bool, notes: float) -> t
         k = 1 / scale  # model mm per paper mm
 
         def pads(v: View) -> tuple[float, float, float, float]:
-            left = (len(v.y_dims) * ROW + FIRST if v.y_dims else 4) * k
-            below = (len(v.x_dims) * ROW + FIRST if v.x_dims else 4) * k
+            left = (len(v.y_dims) * ROW + v.first[1] if v.y_dims else v.first[1] - 4) * k
+            below = (len(v.x_dims) * ROW + v.first[0] if v.x_dims else v.first[0] - 4) * k
             above = (len(v.callouts) * (TEXT + 3) + 5) * k
             for o in v.y_dims:
                 below = max(below, (_outside_width(o, k, bool(v.tags)) + 2) * k)
@@ -839,6 +896,9 @@ def _layout(views: list[View], sheet: str, third_angle: bool, notes: float) -> t
             picture = (free_x, side.at[1] + h[id(side)] + sa, x1, y1)
         else:
             picture = (free_x, title_y, x1, side.at[1] - sb)
+        # A section a little smaller than the views still reads; a tiny one does not.
+        if cut and (_section_scale(cut, picture, scale) or 0) < 0.4 * scale:
+            continue
         return scale, picture
     raise ValueError(f"The part does not fit an {sheet} sheet with its dimensions; use a larger sheet.")
 
@@ -859,6 +919,8 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     parts = info.get("parts") or []
     if parts and info.get("hole_table"):
         raise ValueError("hole_table is for one part. For a part of this assembly give part instead of parts_list.")
+    if parts and info.get("section"):
+        raise ValueError("A section takes the place of the picture with the item numbers. Make two drawings, or give part.")
     third_angle = info.get("projection") == "third_angle"
     views = [View("front", *FRONT), View("top", *TOP), View("side", *(FROM_RIGHT if third_angle else FROM_LEFT))]
     reach = 10 * max(b - a for a, b in zip(*box))
@@ -878,6 +940,10 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     if info.get("hole_table") and not holes:
         raise ValueError("The part has no hole along X, Y or Z to list. Leave hole_table out.")
     numbered = _number_sizes(views, box) if info.get("inspection") else []
+    cut, cut_at = _cut_place(info["section"], views, shape, centre) if info.get("section") else (None, 0.0)
+    if cut:  # the line of the cut crosses another view; its arrows stand between the outline and the dimensions
+        across = views[0] if cut is not views[0] else views[1]
+        across.first = (FIRST, FIRST + 5) if abs(across.up[cut.axis]) > 0.5 else (FIRST + 5, FIRST)
     columns, rows = PART_COLUMNS, [
         (i, p["quantity"], p["name"], p.get("saw") or " x ".join(f"{s:g}" for s in p["size_mm"]), p["material"],
          "" if p["weight_kg"] is None else f"{p['weight_kg']:.3g}") for i, p in enumerate(parts, 1)]
@@ -894,7 +960,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     if info.get("part"):
         lines.append(f"Quantity: {info['part']['quantity']}")
     lines += ["Without a dimension on this sheet:", *missing] if missing else []
-    scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + table)
+    scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + table, cut)
     k = 1 / scale
 
     exporter = ExportDXF()
@@ -907,6 +973,15 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         for layer, edges in (("VISIBLE", visible), ("HIDDEN", [] if missing == [PARTS_ONLY] else hidden)):
             for edge in edges:
                 exporter.add_shape(edge.moved(move), layer=layer)
+    k_cut, cut_faces = 0.0, []
+    if cut:
+        k_cut = _section_scale(cut, picture, scale)
+        ratio = k_cut / scale
+        shift = tuple((picture[i] + picture[i + 2]) / 2 - ratio * (cut.lo[i] + cut.hi[i]) / 2 - (4 * k if i else 0) for i in (0, 1))
+        edges, cut_faces = _section(shape, cut, cut_at, reach)
+        cut_faces = [(i, [[(u * ratio + shift[0], v * ratio + shift[1]) for u, v in loop] for loop in loops]) for i, loops in cut_faces]
+        for edge in edges:
+            exporter.add_shape(edge.scale(ratio).moved(Location((*shift, 0))), layer="VISIBLE")
     eye = tuple(c + reach * d for c, d in zip(centre, (-1, -1, 0.8) if not third_angle else (1, -1, 0.8)))
     seen, _ = shape.project_to_viewport(eye, (0, 0, 1), centre)
     from build123d import Compound
@@ -917,7 +992,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     beside = 4 * BALLOON * k if parts else 0  # the item numbers stand left and right of the picture
     balloons = []
     fit = min((picture[2] - picture[0] - 2 * (pad + beside)) / ib.size.X, (picture[3] - picture[1] - 2 * pad) / ib.size.Y, 1.0)
-    if fit * scale * max(ib.size.X, ib.size.Y) > 15:  # smaller than this it shows nothing
+    if not cut and fit * scale * max(ib.size.X, ib.size.Y) > 15:  # smaller than this it shows nothing
         iso = iso.moved(Location((-ib.center().X, -ib.center().Y, 0))).scale(fit)
         mid = Location(((picture[0] + picture[2]) / 2, (picture[1] + picture[3]) / 2, 0))
         for edge in iso.moved(mid).edges():
@@ -974,6 +1049,31 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         msp.add_text(str(number), height=(2.5 if number < 100 else 1.8) * k,
                      dxfattribs={"layer": "DIMENSIONS", "style": "NOTE"}).set_placement(at, align=TextEntityAlignment.MIDDLE_CENTER)
 
+    if cut:
+        doc.layers.add("SECTION", lineweight=13)
+        for i, loops in cut_faces:
+            hatch = msp.add_hatch(dxfattribs={"layer": "SECTION"})
+            hatch.set_pattern_fill("ANSI31", scale=k * 0.8, angle=90 * (i % 2))
+            for j, loop in enumerate(loops):
+                hatch.paths.add_polyline_path(loop, is_closed=True, flags=1 if not j else 16)
+        name = "A-A" + (f" ({_num(k_cut)}:1)" if k_cut > 1 else f" (1:{_num(1 / k_cut)})") * (k_cut != scale)
+        text(((picture[0] + picture[2]) / 2, shift[1] + ratio * cut.hi[1] + 5 * k), name, 5, align="CENTER")
+        # The cut as a line across a view that looks along it, with arrows the way the section is seen.
+        ends = [[centre[i] if i != cut.axis else cut_at for i in range(3)] for _ in (0, 1)]
+        along = 3 - cut.axis - across.axis
+        ends[0][along], ends[1][along] = box[0][along], box[1][along]
+        a, b = (across.place(across.flat(tuple(p))) for p in ends)
+        run = tuple((q - p) / math.dist(a, b) for p, q in zip(a, b))
+        seen_way = (_dot(cut.direction, across.right), _dot(cut.direction, across.up))
+        msp.add_line(a, b, dxfattribs={"layer": "CENTRE"})
+        for end, out in ((a, -1), (b, 1)):
+            tip = tuple(e + out * 4 * k * r for e, r in zip(end, run))
+            tail = tuple(t - 7 * k * s for t, s in zip(tip, seen_way))
+            msp.add_line(end, tip, dxfattribs={"layer": "VISIBLE", "lineweight": 50})
+            msp.add_leader([tip, tail], dimstyle="WORKSHOP", dxfattribs=on)
+            at = tuple(t - 3 * k * s for t, s in zip(tail, seen_way))
+            text((at[0], at[1] - TEXT / 2 * k), "A", align="CENTER")
+
     beside_text = 1 + TAG  # paper mm
     measured = defaultdict(list)
     for view in views:
@@ -983,7 +1083,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         flip = sum(view.right) < 0
         for i, offset in enumerate(view.x_dims):
             a, b = (x + w, x + w - offset) if flip else (x, x + offset)
-            line = y - (FIRST + ROW * i) * k
+            line = y - (view.first[0] + ROW * i) * k
             dim = msp.add_linear_dim(base=(x, line), p1=(min(a, b), y), p2=(max(a, b), y),
                                      dimstyle="WORKSHOP", dxfattribs=on)
             number, half = view.tags.get(("x", offset)), _text_width(_num(offset)) / 2
@@ -1001,7 +1101,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
                 dim.dimension.get_geometry_block().add_line((max(a, b), line), (edge + width * k, line))
             measured[view.name].append(offset)
         for i, offset in enumerate(view.y_dims):
-            line = x - (FIRST + ROW * i) * k
+            line = x - (view.first[1] + ROW * i) * k
             dim = msp.add_linear_dim(base=(line, y), p1=(x, y), p2=(x, y + offset), angle=90,
                                      dimstyle="WORKSHOP", dxfattribs=on)
             number, half = view.tags.get(("y", offset)), _text_width(_num(offset)) / 2
@@ -1082,6 +1182,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         "dimensions_mm": dict(measured),
         "callouts": [_plain(c.text) for v in views for c in v.callouts],
         "not_dimensioned": missing,
+        **({"section": {"parallel_to": cut.name, "at_mm": round(cut_at, 3), "axis": "XYZ"[cut.axis]}} if cut else {}),
         **({"parts_list": [{"item": i, "name": p["name"], "quantity": p["quantity"]} for i, p in enumerate(parts, 1)]}
            if parts else {}),
         **({"hole_table": [{**{key: h[key] for key in ("hole", "view", "x_mm", "y_mm", "from_far_side")},

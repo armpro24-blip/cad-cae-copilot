@@ -674,6 +674,39 @@ result = Compound(children=parts)
         assert made["code"] == "drawing_failed" and says in made["message"]
 
 
+def test_a_section_shows_the_inside(workbench) -> None:
+    """Oil passages and stepped bores were only to be seen as dashed lines."""
+    import ezdxf
+
+    project_id = _project("""
+from build123d import *
+block = Box(100, 60, 40)
+block -= Pos(-25, 0, 10) * Cylinder(8, 20) + Pos(-25, 0, -10) * Cylinder(5, 20)
+block -= Pos(30, 0, 15) * Cylinder(3, 10)
+result = block
+""", "Block")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "section": "side"})["drawing"]
+    sheet = drawn
+    assert sheet["section"] == {"parallel_to": "side", "at_mm": -25.0, "axis": "X"}, drawn
+    space = ezdxf.readfile(drawn["dxf_path"]).modelspace()
+    [*hatches] = space.query("HATCH")
+    # 60 x 40 less the Ø16 x 20 and Ø10 x 20 bore, at the scale of the sheet.
+    areas = []
+    for hatch in hatches:
+        for path in hatch.paths.external_paths():
+            points = [v[:2] for v in path.vertices]
+            areas.append(abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))) / 2)
+    assert sum(areas) == pytest.approx(60 * 40 - 16 * 20 - 10 * 20, rel=1e-3)
+    texts = [t.dxf.text for t in space.query("TEXT")]
+    assert "A-A" in texts and texts.count("A") == 2
+
+    at = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "section": "side 30"})["drawing"]["section"]
+    assert at["at_mm"] == 30.0
+    for bad, says in (("back", "front"), ("side 80", "does not meet"), ("side -80", "does not cut")):
+        made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "section": bad})
+        assert made["code"] == "drawing_failed" and says in made["message"], made
+
+
 def test_names_in_chinese_instructions_stay_whole() -> None:
     from app.assembly_guide import _wrap
 
