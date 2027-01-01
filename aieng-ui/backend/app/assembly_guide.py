@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 import textwrap
 from pathlib import Path
 
 AXES = {"+Z": (0, 0, 1), "-Z": (0, 0, -1), "+X": (1, 0, 0), "-X": (-1, 0, 0), "+Y": (0, 1, 0), "-Y": (0, -1, 0)}
+# A word, or one Chinese character, with the brackets and punctuation that must not be parted from it.
+PIECE = re.compile(r"[（《“【]*(?:[!-\u2e7f]+|\S)[，。、；：）》”】！？]*")
 BLOCKED = 0.15  # share of a part's points that meet another part on the way out
 CJK = ("Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans SC", "SimHei", "PingFang SC", "WenQuanYi Micro Hei")
 WORDS = {"en": ("Assembly instructions", "Item", "Qty", "Part", "Size (mm)", "Material", "Step"),
@@ -77,26 +80,26 @@ def _in_the_way(body: Body, other: Body, axis) -> bool:
                for a, lo, hi, lo2, hi2 in zip(axis, body.low, body.high, other.low, other.high))
 
 
-def _pull_out(new: list[Body], present: list[Body], wanted: str | None, gap: float) -> tuple[list[tuple], list[str], list[int]]:
-    """How far each new part is drawn from its place, from which side it comes, and which find no free way."""
-    ways = []
-    for body in new:
-        if wanted:
-            ways.append((wanted, 0.0))
-            continue
+def _pull_out(new: list[Body], present: list[Body], wanted: str | None, gap: float) -> tuple[list[tuple], list[str], dict[int, tuple[str, bool]]]:
+    """How far each new part is drawn from its place, from which side it comes, and each blocked part's best side and whether that is free."""
+    ways, blocked = [], {}
+    for i, body in enumerate(new):
         share = _ways(body, present)
         free = min(share.values())
-        ways.append((next(name for name in AXES if share[name] <= free + 0.02), free))
+        best = next(name for name in AXES if share[name] <= free + 0.02)
+        ways.append(wanted or best)
+        if share[ways[i]] > BLOCKED:
+            blocked[i] = (best, free <= BLOCKED)
     shifts = [(0.0, 0.0, 0.0)] * len(new)
     for name, axis in AXES.items():
         front: list[tuple[Body, float]] = [(body, 0.0) for body in present]
-        mine = [i for i, way in enumerate(ways) if way[0] == name]
+        mine = [i for i, way in enumerate(ways) if way == name]
         for i in sorted(mine, key=lambda i: new[i].reach(axis)[1]):
             tops = [other.reach(axis)[1] + moved for other, moved in front if _in_the_way(new[i], other, axis)]
             far = max(0.0, max(tops) - new[i].reach(axis)[0] + gap) if tops else 0.0
             shifts[i] = tuple(far * a for a in axis)
             front.append((new[i], far))
-    return shifts, [name for name, _ in ways], [i for i, (_, free) in enumerate(ways) if free > BLOCKED]
+    return shifts, ways, blocked
 
 
 def _lines(groups: list[list], eye) -> tuple[list[list], callable]:
@@ -182,13 +185,13 @@ def _picture(ax, done: list[Body], new: list[Body], shifts: list[tuple], ways: l
 
 
 def _wrap(text: str, width: int) -> list[str]:
-    """Chinese has no spaces to break at and its letters are twice as wide."""
+    """Chinese breaks between any two characters, which are twice as wide; names and numbers in it stay whole."""
     lines = []
     for paragraph in text.splitlines():
-        line, used = "", 0
-        for word in (paragraph.split(" ") if paragraph.isascii() else list(paragraph)):
-            wide = sum(2 if ord(c) > 0x2E7F else 1 for c in word)
-            space = " " if paragraph.isascii() and line else ""
+        line, used, end = "", 0, 0
+        for piece in PIECE.finditer(paragraph):
+            word, space = piece[0], " " if line and piece.start() > end else ""
+            wide, end = sum(2 if ord(c) > 0x2E7F else 1 for c in word), piece.end()
             if line and used + len(space) + wide > width:
                 lines.append(line)
                 line, used, space = "", 0, ""
@@ -257,14 +260,17 @@ def draw(step: Path, pdf: Path, info: dict) -> dict:
             bottom = 0.52 if i % 2 == 0 else 0.06
             done = [b for earlier in plan[:i] for b in earlier]
             shifts, ways, stuck = _pull_out(new, done, one.get("from"), 0.04 * size)
-            if stuck:
-                names = ", ".join(sorted({info["parts"][new[j].item - 1]["name"] for j in stuck}))
-                warnings.append(f"Step {i + 1}: {names} finds no free straight way to its place past the parts of earlier steps. Check the order, unless it is sprung or pressed in.")
+            for side, free in sorted(set(stuck.values())):
+                names = ", ".join(sorted({info["parts"][new[j].item - 1]["name"] for j in stuck if stuck[j] == (side, free)}))
+                warnings.append(
+                    f"Step {i + 1}: {names} cannot come from {one['from']}, parts of earlier steps are in the way; from {side} it goes in freely. Correct the side and the text." if free
+                    else f"Step {i + 1}: {names} finds no free straight way to its place past the parts of earlier steps; least is in the way from {side}. Check the order and the side, unless it is sprung or pressed in.")
             came.append({"step": i + 1, "parts": [f"{len(p['boxes'])}x {p['name']}" for p in one["parts"]],
                          "from": sorted(set(ways)) if done else []})
             sheet.text(0.08, bottom + 0.405, f"{step_word} {i + 1}", fontsize=14, weight="bold")
             needed = [f"{p['item']}   {len(p['boxes'])}x {p['name']}" for p in one["parts"]]
-            written = _wrap(one["text"], 46)
+            # The heading already carries the number.
+            written = _wrap(re.sub(rf"^\s*(?:第\s*{i + 1}\s*步|(?:step\s*)?{i + 1}(?=\s*[:.)：、])(?!\.\d))\s*[:.)：、]?\s*", "", one["text"], flags=re.I), 46)
             sheet.text(0.08, bottom + 0.39, "\n".join(written), fontsize=10, va="top", linespacing=1.4)
             sheet.text(0.62, bottom + 0.39, "\n".join(line for n in needed for line in textwrap.wrap(n, 38, subsequent_indent="      ")),
                        fontsize=9, va="top", linespacing=1.4, color="#0b57c5")

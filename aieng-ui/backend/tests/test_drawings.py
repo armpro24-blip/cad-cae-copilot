@@ -665,9 +665,24 @@ result = Compound(children=parts)
     wrong = [steps[0], {"parts": ["bolt", "nut"], "text": "Bolts first."}, {"parts": ["cover"], "text": "Then the cover."}]
     made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "assembly_steps": wrong})
     assert ["Step 3: cover" in w for w in made["instructions"]["warnings"]] == [True], made["instructions"]
+    # A side that the agent gives is checked too.
+    above = [*steps[:3], {**steps[3], "from": "+Z"}]
+    made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "assembly_steps": above})
+    assert any("cannot come from +Z" in w and "from -Z" in w for w in made["instructions"]["warnings"]), made["instructions"]
     for bad, says in (([{"parts": ["lid"], "text": ""}], "base"), ([steps[0], steps[0]], "already fitted")):
         made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "assembly_steps": bad})
         assert made["code"] == "drawing_failed" and says in made["message"]
+
+
+def test_names_in_chinese_instructions_stay_whole() -> None:
+    from app.assembly_guide import _wrap
+
+    text = "将方形板 body_007(37×37×4 mm)放在垫片 body_009 上，四边对齐，压平到位。"
+    lines = _wrap(text, 43)
+    assert len(lines) > 1 and not any(line[0] in "，。" for line in lines)
+    assert "".join(lines).replace(" ", "") == text.replace(" ", "")
+    assert all(any(name in line for line in lines) for name in ("body_007(37×37×4", "body_009"))
+    assert _wrap("Lay the base on the bench.", 12) == ["Lay the base", "on the", "bench."]
 
 
 def test_crossing_passages_of_a_valve_block_are_sized(workbench) -> None:
