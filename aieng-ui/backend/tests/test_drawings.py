@@ -238,6 +238,40 @@ def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
     assert any("irregular hole" in line for line in missing)
 
 
+def test_bores_of_hubs_and_housings_are_called_out() -> None:
+    """A hub drawing gave its keyed bore as R15 and refused H7; a bore chamfered at both ends had no size at all."""
+    from build123d import Axis, Box, Cylinder, GeomType, Pos, Rotation, chamfer
+
+    from app.drawing_sheet import FRONT, FROM_LEFT, TOP, View, _fill_views
+
+    def sheet(part, *fits):
+        views = [View("front", *FRONT), View("top", *TOP), View("side", *FROM_LEFT)]
+        for view in views:
+            view.origin = (0, 0, 0)
+        bounds = part.bounding_box()
+        missing = _fill_views(part, views, (tuple(bounds.min), tuple(bounds.max)),
+                              fits=[{"diameter_mm": d, "tolerance": t} for d, t in fits])
+        assert not missing
+        return {c.text for v in views for c in v.callouts}, {d for v in views for d in v.x_dims + v.y_dims}
+
+    hub = Cylinder(27.5, 40) - Cylinder(15, 40)
+    hub = chamfer([e for e in hub.edges().filter_by(GeomType.CIRCLE) if abs(e.radius - 15) < 1e-6], 1)
+    assert "%%c30 THRU, 1 x 45%%d BOTH ENDS" in sheet(hub)[0]
+    keyed = hub - Pos(0, 16.3, 0) * Box(8, 4, 40)
+    for part in (keyed, keyed.rotate(Axis.Z, 45).rotate(Axis.Y, 90)):  # a keyway may lie at any angle
+        texts, sizes = sheet(part, (30, "H7"), (8, "JS9"))
+        assert "%%c30 H7 THRU, 1 x 45%%d BOTH ENDS, KEYWAY 8 JS9, 33.3 OVER BORE" in texts
+        assert sizes == {40}
+    # A set screw over the key neither hides the bore nor counts as an irregular hole.
+    texts, _ = sheet(keyed - Pos(0, 20, 0) * Rotation(90, 0, 0) * Cylinder(2.1, 20), (30, "H7"))
+    assert "%%c4.2 THRU ONE WALL, FROM FAR SIDE" in texts and any(t.startswith("%%c30 H7 THRU") for t in texts)
+
+    housing = Box(100, 100, 60) - Cylinder(20, 60) - Pos(0, 0, 22.5) * Cylinder(26, 15) - Pos(0, 0, -25) * Cylinder(31, 10)
+    assert sheet(housing, (52, "H7"))[0] == {"FROM THIS SIDE: %%c52 H7 x 15, %%c40 x 35, %%c62 x 10"}
+    blind = Cylinder(40, 50) - Pos(0, 0, -20) * Cylinder(20, 10) - Pos(0, 0, -10) * Cylinder(15, 10) - Cylinder(10, 10)
+    assert "FROM FAR SIDE: %%c40 x 10, %%c30 x 10, %%c20 x 10" in sheet(blind)[0]
+
+
 def test_trimmed_bore_is_not_a_through_hole_or_a_shorter_blind_hole() -> None:
     from build123d import Box, Cone, Cylinder, Pos
 
@@ -336,6 +370,17 @@ def test_report_pdf(workbench, monkeypatch, tmp_path) -> None:
     assert report["format"] == "html" and Path(report["report_path"]).exists()
     assert "Chrome" in report["warnings"][0]
     assert workbench.get(f"/api/projects/{project_id}/report.pdf").status_code == 503
+
+
+def test_a_hand_calculation_stands_in_the_report(workbench) -> None:
+    project_id = _project("from build123d import *\nresult = Box(10, 20, 30)")
+    sent = runtime.invoke_tool("report.generate", {"project_id": project_id, "include_html": True, "calculation":
+        "# Fillet weld\n```\nA = 2 * 4 * 60 = 480 mm2\ntau = 9000 / 480 = 18.8 MPa < 208\n```\n| a | 4 mm |\n|---|---|\n| <b>x | y |"})
+    page = sent["html"]
+    assert "No simulation was run. The result is in the hand calculation below." in page
+    assert "A = 2 * 4 * 60 = 480 mm2<br>tau = 9000 / 480 = 18.8 MPa &lt; 208" in page
+    assert "did not check it" in page and "&lt;b&gt;x" in page and "```" not in page
+    assert runtime.invoke_tool("report.generate", {"project_id": project_id, "calculation": 5})["ok"] is False
 
 
 FRAME = """

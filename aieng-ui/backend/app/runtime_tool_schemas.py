@@ -1136,6 +1136,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
             },
             "output_path": {"type": "string", "description": "Save it: the user's full path, .pdf or .html. Replaces format."},
+            "calculation": {"type": "string", "description": "Your hand calculation as Markdown: formulas, values, result."},
             "format": {
                 "type": "string",
                 "enum": ["html", "pdf"],

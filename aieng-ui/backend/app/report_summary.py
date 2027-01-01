@@ -125,6 +125,8 @@ def _headline(payload: dict[str, Any], checks: dict[str, Any], margin: dict[str,
     if analysis.get("hold"):
         return "Do not use the saved results. The part or the setup changed after the calculation."
     if tier != "executed_solver_result":
+        if payload.get("calculation"):
+            return "No simulation was run. The result is in the hand calculation below."
         return "This report holds no completed strength calculation."
     if items:
         met = sum(row["verdict"] == "pass" for row in items)
