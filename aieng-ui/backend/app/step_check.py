@@ -1,6 +1,10 @@
 """Check a converted STEP file: ``python step_check.py in.step out.step [dump.json]`` prints one JSON object.
 
 Runs as its own process, because a damaged solid can crash or stall OpenCASCADE.
+
+--envelope SOURCE OUTPUT_STEP flattens embedded solid assemblies in world
+coordinates. Closed inner shells and enclosed solids are disposable. Open
+recesses, through holes and exposed faces remain; this is not redaction.
 """
 
 from __future__ import annotations
@@ -269,7 +273,7 @@ def _bounds(shape):
     return box.Get()
 
 
-def _split_reader(source):
+def _split_reader(source, *, allow_compound=False):
     """Check links and bound the occurrence graph before XCAF can follow references."""
     import io
     import re
@@ -347,6 +351,8 @@ def _split_reader(source):
                 if not isinstance(entity.ItemsValue(j), (StepGeom_Axis2Placement3d, StepShape_ManifoldSolidBrep)):
                     raise ValueError("Loose or mixed STEP geometry is not supported.")
     roots = definitions.difference(*children.values())
+    if allow_compound and not links and not placements and len(roots) == 1 and 1 <= solids <= 64:
+        return reader, None, solids, warnings
     if len(roots) != 1 or not links or placements != links:
         raise ValueError("Expected one STEP assembly with one placement per occurrence.")
     seen = set()
@@ -403,8 +409,6 @@ def _write_part(shape, path):
 
 
 def _read_assembly(source, *, require_names=False):
-    from OCP.TDF import TDF_Label, TDF_LabelSequence
-
     reader, leaves, count, warnings = _split_reader(source)
     if require_names:
         # XCAF silently substitutes the product ID when the STEP name is blank.
@@ -414,6 +418,12 @@ def _read_assembly(source, *, require_names=False):
             raise ValueError("STEP comparison requires a nonempty product name or ID.")
         if unnamed:
             warnings.append("Blank STEP product names: using product IDs as definition names. Verify these IDs.")
+    return _placed_parts(reader, leaves, count, warnings)
+
+
+def _placed_parts(reader, leaves, count, warnings):
+    from OCP.TDF import TDF_Label, TDF_LabelSequence
+
     doc, tool = _document()
     if reader.NbRootsForTransfer() != 1 or not reader.Transfer(doc):
         raise ValueError("Cannot transfer the complete STEP assembly.")
@@ -708,8 +718,222 @@ def _assembly(folder):
     return check(path, str(folder / "unused.step"), stock=False)
 
 
+def _solid_members(shape):
+    from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_COMPSOLID
+    from OCP.TopoDS import TopoDS_Iterator
+
+    if shape.ShapeType() == TopAbs_SOLID:
+        _properties(shape)
+        if not all(shell.Closed() for shell in _parts(shape, TopAbs_SHELL)):
+            raise ValueError("Open STEP shells cannot be simplified.")
+        return [shape]
+    if shape.ShapeType() not in (TopAbs_COMPOUND, TopAbs_COMPSOLID):
+        raise ValueError("Expected only embedded STEP solids.")
+    members = []
+    children = TopoDS_Iterator(shape)
+    while children.More():
+        members.extend(_solid_members(children.Value()))
+        children.Next()
+    if not members:
+        raise ValueError("Missing embedded STEP geometry.")
+    return members
+
+
+def _envelope_input(source):
+    from OCP.StepShape import StepShape_BrepWithVoids, StepShape_ManifoldSolidBrep
+
+    reader, leaves, count, warnings = _split_reader(source, allow_compound=True)
+    if count > 64:
+        raise ValueError("Envelope supports at most 64 placed solids.")
+    if leaves is not None:
+        _, shapes, rows, locations, _ = _placed_parts(reader, leaves, count, warnings)
+        solids = [shapes[row["part"]].Moved(loc) for row, loc in zip(rows, locations, strict=True)]
+        definitions = list(shapes.values())
+        for solid in definitions:
+            _solid_members(solid)
+    else:
+        transfer = reader.Reader()
+        if transfer.NbRootsForTransfer() != 1 or transfer.TransferRoots() != 1:
+            raise ValueError("Cannot transfer STEP solids.")
+        solids = _solid_members(transfer.OneShape())
+        definitions = solids
+        if len(solids) != count:
+            raise ValueError("Missing STEP solids on transfer.")
+    # STEP transfer can silently discard a bad face or an entire void shell.
+    model = reader.Reader().StepModel()
+    expected = []
+    for i in range(1, model.NbEntities() + 1):
+        entity = model.Value(i)
+        if isinstance(entity, StepShape_ManifoldSolidBrep):
+            sizes = [entity.Outer().NbCfsFaces()]
+            if isinstance(entity, StepShape_BrepWithVoids):
+                sizes.extend(entity.VoidsValue(j).NbCfsFaces() for j in range(1, entity.NbVoids() + 1))
+            expected.append(sorted(sizes))
+    actual = [sorted(len(_parts(shell, TopAbs_FACE)) for shell in _parts(s, TopAbs_SHELL)) for s in definitions]
+    if sorted(actual) != sorted(expected):
+        raise ValueError("STEP faces or shells changed during transfer.")
+    return solids, warnings
+
+
+def _without_enclosed(solids):
+    # Bounds are only a rejection filter. A part in a through hole also fits
+    # the box, but has nonempty material outside the exact solid.
+    bounds = np.array([_bounds(s) for s in solids])
+    keep = []
+    for i, solid in enumerate(solids):
+        for j, container in enumerate(solids):
+            if (np.all(bounds[i, :3] > bounds[j, :3]) and np.all(bounds[i, 3:] < bounds[j, 3:])
+                    and not _has_difference(solid, container)):
+                break
+        else:
+            keep.append(solid)
+    return keep
+
+
+def _envelope_boolean(operation, left, right):
+    from OCP.BOPAlgo import BOPAlgo_BOP
+
+    op = BOPAlgo_BOP()
+    op.SetNonDestructive(True)
+    op.SetRunParallel(False)
+    for solid in left:
+        op.AddArgument(solid)
+    for solid in right:
+        op.AddTool(solid)
+    op.SetOperation(operation)
+    op.Perform()
+    if op.HasErrors() or op.HasWarnings() or op.Shape().IsNull():
+        raise ValueError("Cannot reliably combine STEP solids.")
+    return op.Shape()
+
+
+def _integrated_volume(shape):
+    props = GProp_GProps()
+    error = BRepGProp.VolumePropertiesGK_s(shape, props, 1e-12)
+    if not 0 <= error <= 1e-10 or not np.isfinite(props.Mass()) or props.Mass() <= 0:
+        raise ValueError("Cannot verify STEP volume.")
+    return props.Mass()
+
+
+def _joined_solids(solids):
+    """Verify the union before filling any closed cavities."""
+    from OCP.BOPAlgo import BOPAlgo_COMMON, BOPAlgo_CUT, BOPAlgo_FUSE
+
+    if len(solids) == 1:
+        return solids, False
+    joined = _solid_members(_envelope_boolean(BOPAlgo_FUSE, solids[:1], solids[1:]))
+    total = sum(map(_integrated_volume, solids))
+    volume = sum(map(_integrated_volume, joined))
+    # Intersect against all preceding material to count triple overlaps correctly.
+    overlap = 0.0
+    for i, solid in enumerate(solids[1:], 1):
+        common = _envelope_boolean(BOPAlgo_COMMON, [solid], solids[:i])
+        if common.NbChildren():
+            overlap += sum(map(_integrated_volume, _solid_members(common)))
+    if not overlap:
+        if not np.isclose(total, volume, rtol=1e-12, atol=0):
+            raise ValueError("Ambiguous STEP union.")
+        return joined, False
+    # Compare against the measured overlap, not the much larger device volume.
+    if (not np.isclose(total - volume, overlap, rtol=1e-9, atol=0)
+            or _envelope_boolean(BOPAlgo_CUT, solids, joined).NbChildren()
+            or _envelope_boolean(BOPAlgo_CUT, joined, solids).NbChildren()):
+        raise ValueError("Ambiguous STEP union.")
+    return joined, True
+
+
+def _exterior_faces(shape):
+    from collections import Counter
+
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
+
+    planar = 0
+    diameters = Counter()
+    for face in _parts(shape, TopAbs_FACE):
+        surface = BRepAdaptor_Surface(TopoDS.Face_s(face))
+        if surface.GetType() == GeomAbs_Plane:
+            planar += 1
+        elif surface.GetType() == GeomAbs_Cylinder:
+            diameters[format(2 * surface.Cylinder().Radius(), ".9g")] += 1
+    rows = [f"{d} x {diameters[d]}" for d in sorted(diameters, key=float)]
+    result = [f"Exterior faces: {planar} planar, {sum(diameters.values())} cylindrical."]
+    if rows:
+        suffix = " (truncated)" if len(rows) > 24 else ""
+        result.append("Cylinder diameter (mm) x faces: " + ", ".join(rows[:24]) + suffix)
+    return result
+
+
+def _write_envelope(shape, retained, path):
+    writer = STEPControl_Writer()
+    if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone or writer.Write(str(path)) != IFSelect_RetDone:
+        raise ValueError("Cannot write STEP envelope.")
+    reader = STEPControl_Reader()
+    if reader.ReadFile(str(path)) != IFSelect_RetDone or reader.TransferRoots() != 1:
+        raise ValueError("Cannot reopen STEP envelope.")
+    actual = _solid_members(reader.OneShape())
+    if len(actual) != len(retained) or not all(_same_geometry(a, b) for a, b in zip(retained, actual)):
+        raise ValueError("STEP envelope geometry changed on readback.")
+    return _bounds(reader.OneShape()), _exterior_faces(reader.OneShape())
+
+
+def _envelope(source, output):
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid
+    from OCP.BRepClass3d import BRepClass3d
+
+    if output.exists():
+        raise ValueError("Envelope output already exists.")
+    original, warnings = _envelope_input(source)
+    visible = _without_enclosed(original)
+    filled = 0
+    shells = []
+    joined, overlap = _joined_solids(visible)
+    if overlap or len(visible) != len(original):
+        warnings.append("Input solids overlap. Exterior geometry only; not for interference or mass checks.")
+    for solid in joined:
+        outer = BRepClass3d.OuterShell_s(TopoDS.Solid_s(solid))
+        if outer.IsNull():
+            raise ValueError("Missing STEP exterior shell.")
+        exterior = BRepBuilderAPI_MakeSolid(outer).Solid()
+        volume = _properties(exterior)[1]
+        voids = len(_parts(solid, TopAbs_SHELL)) - 1
+        if voids and not volume > _properties(solid)[1]:
+            raise ValueError("Cannot verify sealed STEP voids.")
+        filled += voids
+        shells.append(exterior)
+    if not filled and len(visible) == len(original):
+        raise ValueError("No sealed voids or fully enclosed solids to simplify.")
+    retained = _without_enclosed(shells)
+    shape = retained[0]
+    if len(retained) > 1:
+        builder, shape = BRep_Builder(), TopoDS_Compound()
+        builder.MakeCompound(shape)
+        for solid in retained:
+            builder.Add(shape, solid)
+    before = np.array([_bounds(s) for s in original])
+    with TemporaryDirectory(dir=output.parent) as folder:
+        path = Path(folder) / "envelope.step"
+        bounds, faces = _write_envelope(shape, retained, path)
+        if not np.allclose(bounds, [*before[:, :3].min(axis=0), *before[:, 3:].max(axis=0)], rtol=0, atol=1e-5):
+            raise ValueError("STEP envelope bounds changed.")
+        path.rename(output)
+    return {"input_solids": len(original), "output_solids": len(retained), "filled_shells": filled,
+            "bounds_mm": bounds, "warnings": warnings,
+            "retained": ["Exterior faces and open passages remain. This is not a confidentiality guarantee.", *faces]}
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "--split":
+    if sys.argv[1] == "--envelope":
+        from pathlib import Path
+
+        try:
+            result = _envelope(Path(sys.argv[2]), Path(sys.argv[3]))
+        except Exception as exc:
+            result = {"problems": [str(exc) or "Cannot simplify STEP assembly."]}
+    elif sys.argv[1] == "--split":
         from pathlib import Path
 
         try:

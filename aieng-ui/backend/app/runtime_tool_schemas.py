@@ -1046,7 +1046,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "revision": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$"},
             "supplier_parts": {"type": "array", "items": {"type": "object"},
                                "description": "parts: {name,part_number,revision,flat?,k_factor?,pdf?:{path,part_number,revision,sha256}}. Confirm PDF mapping and K."},
-            "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad", "flat", "parts"]},
+            "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad", "flat", "parts", "envelope"]},
             "parts_projection": {"type": "string", "enum": ["first_angle", "third_angle"],
                                  "description": "Draft PDF/DXF. Ask first."},
             "k_factor": {"type": "number", "description": "flat only: ask workshop. 0–1, default 0.5."},
