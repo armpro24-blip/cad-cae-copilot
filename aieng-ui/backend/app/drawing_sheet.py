@@ -115,6 +115,7 @@ class Size:
     hi: float
     tolerance: str = ""
     count: int = 1
+    steps: int = 1  # equal steps between the first and the last place of a row
 
     @property
     def long(self) -> float:
@@ -122,7 +123,40 @@ class Size:
 
     @property
     def text(self) -> str:
+        if self.steps > 1:
+            return self.shown.replace("<>", _num(self.long))
         return (f"{self.count}x " if self.count > 1 else "") + _num(self.long) + (f" {self.tolerance}" if self.tolerance else "")
+
+    @property
+    def shown(self) -> str:
+        """The text of the dimension entity; <> is the length it measures."""
+        if self.steps > 1:
+            return f"{self.steps}x {_num(self.long / self.steps)} (= <>)"
+        return self.text if self.tolerance else "<>"
+
+
+def _in_rows(places: set[float], room: int) -> tuple[set[float], list[Size]]:
+    """Equally spaced places become one size each row, from the first to the last, until all sizes fit in ``room``.
+
+    The first place of a row stays among the single places."""
+    left, rows = set(places), []
+    firsts: set[float] = set()
+    while len(left) + len(rows) > room:
+        best: list[float] = []
+        free = sorted(left - firsts)
+        for i, a in enumerate(free):
+            for b in free[i + 1:]:
+                row = [a, b]
+                while (after := next((p for p in free if abs(p - a - len(row) * (b - a)) < 0.006), None)) is not None:
+                    row.append(after)
+                if len(row) > len(best):
+                    best = row
+        if len(best) < 4:
+            break
+        left -= set(best[1:])
+        firsts.add(best[0])
+        rows.append(Size(best[0], best[-1], steps=len(best) - 1))
+    return left, rows
 
 
 @dataclass
@@ -140,6 +174,7 @@ class View:
     hi: tuple = ()
     at: tuple = (0.0, 0.0)
     tags: dict[tuple[str, Size], int] = field(default_factory=dict)  # numbers of the x and y dimensions
+    to_middles: str = ""  # the axis along which the sizes go to the middle of the parts
     first: tuple = (FIRST, FIRST)  # paper mm to the first dimension line below and to the left
 
     @property
@@ -417,7 +452,7 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
             for r in stack if from_lo else stack[::-1]:
                 long, near, last = r.hi - r.lo, *((r.r_lo, r.r_hi) if from_lo else (r.r_hi, r.r_lo))
                 if not r.is_cone:
-                    steps.append(f"{_diameter(2 * r.r, True, fits)} x {_num(long)}")
+                    steps.append(f"{_thread(2 * r.r, threads)}{_diameter(2 * r.r, True, fits)} x {_num(long)}")
                 elif last < TOL:
                     steps.append("DRILL TIP")
                 elif max(long, abs(near - last)) <= r.r / 4:
@@ -578,7 +613,7 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
             text = f"{_thread(2 * drill.r, threads)}{_diameter(2 * drill.r, True, fits)} " + (
                 "THRU" if open_lo and open_hi else f"x {_num(depth(drill))} DEEP")
             for bore in cylinders[1:]:
-                text += f", CBORE {_diameter(2 * bore.r, True, fits)} x {_num(depth(bore))} DEEP"
+                text += f", {_thread(2 * bore.r, threads) or 'CBORE '}{_diameter(2 * bore.r, True, fits)} x {_num(depth(bore))} DEEP"
             for cone in (r for r in stack if r.is_cone and r.r > drill.r + TOL):
                 angle = 2 * math.degrees(math.atan2(abs(cone.r_hi - cone.r_lo), cone.hi - cone.lo))
                 text += f", CSK %%c{_num(2 * cone.r)} x {_num(angle)}%%d"
@@ -697,7 +732,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
                and (key := _keyway(shape, r))}
     from_low = tuple(next(v.direction[v.axis] > 0 for v in views if v.axis == i) for i in range(3))
     holes, unclear = _holes(shape, rounds, threads, fits, from_low, keyways)
-    drilled = [min(r.r for r in stack if not r.is_cone) for stack, *_ in holes]
+    drilled = [r.r for stack, *_ in holes for r in stack if not r.is_cone]
     for wanted in threads:
         if not _thread_fits(wanted, [text for _, text, _ in holes]):
             sizes = ", ".join(sorted({_num(2 * r) for r in drilled})) or "none"
@@ -830,14 +865,29 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         ranked = sorted(spots) + sorted(steps, key=lambda o: -steps[o])
         room = rows - len(wanted)
         kept = list(dict.fromkeys(ranked))
-        if outlines and len(kept) > room:
-            kept = sorted(spots) if len(spots) <= room else []
-            if spots and not kept:
-                missing.append(f"places of holes along {'XYZ'[axis]} in the {view.name} view")
-        elif len(kept) > room:
-            missing.append(f"{len(kept) - room} position(s) along {'XYZ'[axis]} in the {view.name} view")
         own = [(s, pairs) for i, s, pairs in toleranced if i == axis and flat]
-        sizes = {s for s, _ in own}
+        evenly: list[Size] = []
+        if len(kept) > room and not own:
+            single, evenly = _in_rows(set(kept), room)
+            if outlines and len(single) + len(evenly) > room:
+                drilled_at = {round(p[axis] - box[0][axis], 3) for points in centres.values() for p in points}
+                middles = {round((b[axis] + b[axis + 3]) / 2 - box[0][axis], 3) for b in outlines
+                           if b[axis + 3] - b[axis] < size[axis] / 2} - drilled_at if steps else set()
+                for places in (spots | middles, spots):
+                    single, evenly = _in_rows(places, room)
+                    if fits_here := len(single) + len(evenly) <= room:
+                        view.to_middles = "XYZ"[axis] if places - spots else ""
+                        break
+                if middles and not view.to_middles:
+                    missing.append(f"places of parts along {'XYZ'[axis]} in the {view.name} view")
+                if not fits_here:
+                    missing.append(f"places of holes along {'XYZ'[axis]} in the {view.name} view")
+                    single, evenly = set(), []
+            kept = [o for o in dict.fromkeys([*kept, *sorted(single)]) if o in single]
+            room -= len(evenly)
+        if len(kept) > room:
+            missing.append(f"{len(kept) - room} position(s) along {'XYZ'[axis]} in the {view.name} view")
+        sizes = {s for s, _ in own} | set(evenly)
         # A place that the toleranced lengths already fix gets no second dimension: the chain must stay open.
         fixed = {0.0}
         for o in sorted(set(kept[:room]) - wanted) + [None]:
@@ -977,7 +1027,8 @@ def _number_sizes(views: list[View], box) -> list[dict]:
                 view.tags[way, size] = len(found) + 1
                 found.append({"no": len(found) + 1, "view": view.name, "size": round(size.long, 2), "tolerance": size.tolerance,
                               "count": size.count, "what": f"Overall size along {'XYZ'[axis]}" if whole else
-                              f"Length along {'XYZ'[axis]}, {_num(size.lo)} to {_num(size.hi)}" if size.lo else
+                              f"Length along {'XYZ'[axis]}, {_num(size.lo)} to {_num(size.hi)}"
+                              + (f", in {size.steps} equal steps" if size.steps > 1 else "") if size.lo else
                               f"Distance from the {edge} edge"})
         for callout in view.callouts:
             callout.tag = len(found) + 1
@@ -1430,6 +1481,9 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     if welds:
         lines.append("Welds, length in all: " + ", ".join(f"{kind} {_num(total)} mm" for kind, total in weld_total.items())
                      + ". Symbols: number of places, throat a, length of each.")
+    for view in views:
+        if view.to_middles:
+            lines.append(f"Sizes along {view.to_middles} in the {view.name} view go to the middle of the parts.")
     flat = None
     if bent:
         said = bent[0]["sheet"]
@@ -1583,7 +1637,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         for i, size in enumerate(view.x_dims):
             a, b = (x + w - size.hi, x + w - size.lo) if flip else (x + size.lo, x + size.hi)
             line = y - (view.first[0] + ROW * i) * k
-            dim = msp.add_linear_dim(base=(x, line), p1=(a, y), p2=(b, y), text=size.text if size.tolerance else "<>",
+            dim = msp.add_linear_dim(base=(x, line), p1=(a, y), p2=(b, y), text=size.shown,
                                      dimstyle="WORKSHOP", dxfattribs=on)
             number, half = view.tags.get(("x", size)), _text_width(size.text) / 2
             middle = (a + b) / 2
@@ -1605,7 +1659,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         for i, size in enumerate(view.y_dims):
             line = x - (view.first[1] + ROW * i) * k
             a, b = y + size.lo, y + size.hi
-            dim = msp.add_linear_dim(base=(line, y), p1=(x, a), p2=(x, b), angle=90, text=size.text if size.tolerance else "<>",
+            dim = msp.add_linear_dim(base=(line, y), p1=(x, a), p2=(x, b), angle=90, text=size.shown,
                                      dimstyle="WORKSHOP", dxfattribs=on)
             number, half = view.tags.get(("y", size)), _text_width(size.text) / 2
             middle, onward = (a + b) / 2, 1
