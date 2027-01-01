@@ -389,7 +389,10 @@ def _indirect_breps(assignments, definitions, leaves, relationships, placements,
             raise ValueError(error)
         frames = [target.ItemsValue(i) for i in range(1, target.NbItems() + 1)
                   if isinstance(target.ItemsValue(i), StepGeom_Axis2Placement3d)]
-        if frames != [source.ItemsValue(1)] or target.NbItems() < 2:
+        # A same-context B-rep may omit the source frame, but cannot introduce another.
+        frame = source.ItemsValue(1)
+        if (not isinstance(frame, StepGeom_Axis2Placement3d) or frames not in ([], [frame])
+                or target.NbItems() <= len(frames)):
             raise ValueError(error)
         targets[source] = target
     if (targets.keys() != {sources[leaf] for leaf in leaves}

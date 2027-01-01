@@ -83,25 +83,26 @@ def multisolid(tmp_path):
     return source, out
 
 
-def _indirect(data, count=2):
+def _indirect(data, count=2, *, repeat_frame=True):
     # Keep occurrence endpoints on the original representation, moving only its solids.
     leaves = re.findall(r"(#\d+) = SHAPE_REPRESENTATION\('',\((#\d+),(#\d+,#\d+)\),(#\d+)\);", data)
     assert len(leaves) == 2
     for i, (rep, frame, solids, context) in enumerate(leaves[:count]):
+        items = f"{frame},{solids}" if repeat_frame else solids
         data = data.replace(
             f"{rep} = SHAPE_REPRESENTATION('',({frame},{solids}),{context});",
             f"{rep} = SHAPE_REPRESENTATION('',({frame}),{context});\n"
-            f"#900{i} = ADVANCED_BREP_SHAPE_REPRESENTATION('',({frame},{solids}),{context});\n"
+            f"#900{i} = ADVANCED_BREP_SHAPE_REPRESENTATION('',({items}),{context});\n"
             f"#910{i} = SHAPE_REPRESENTATION_RELATIONSHIP('','',{rep},#900{i});",
         )
     return data
 
 
-@pytest.mark.parametrize("indirect", [False, True])
-def test_multisolid_definitions_keep_local_geometry_and_world_occurrences(tmp_path, multisolid, indirect):
+@pytest.mark.parametrize("layout", ["direct", "repeated_frame", "solids_only"])
+def test_multisolid_definitions_keep_local_geometry_and_world_occurrences(tmp_path, multisolid, layout):
     source, out = multisolid
-    if indirect:
-        source.write_text(_indirect(source.read_text()))
+    if layout != "direct":
+        source.write_text(_indirect(source.read_text(), repeat_frame=layout == "repeated_frame"))
     for args in [("--changes", source, source, out), ("--envelope", source, out / "envelope.step")]:
         assert "Multi-solid" in _run(*args)["problems"][0]
         assert not list(out.iterdir())
@@ -127,7 +128,8 @@ def test_multisolid_definitions_keep_local_geometry_and_world_occurrences(tmp_pa
 
     # Removing a representation item still leaves its B-rep entity in the file.
     data = source.read_bytes()
-    changed = re.sub(rb"(SHAPE_REPRESENTATION\('',\(#\d+,#\d+),#\d+\)", rb"\1)", data, count=1)
+    solid = re.search(rb"(#\d+) = MANIFOLD_SOLID_BREP", data)[1]
+    changed = data.replace(solid + b",", b"", 1)
     assert changed != data
     source.write_bytes(changed)
     empty = tmp_path / "empty"
@@ -137,7 +139,7 @@ def test_multisolid_definitions_keep_local_geometry_and_world_occurrences(tmp_pa
 
 
 @pytest.mark.parametrize("problem", [
-    "mixed", "duplicate", "reversed", "shared", "context", "frame", "chained", "transformed", "endpoint",
+    "mixed", "duplicate", "reversed", "shared", "context", "frame", "extra_frame", "chained", "transformed", "endpoint",
 ])
 def test_ambiguous_indirect_ownership(multisolid, problem):
     source, out = multisolid
@@ -157,11 +159,12 @@ def test_ambiguous_indirect_ownership(multisolid, problem):
                                      f"{transform} SHAPE_REPRESENTATION_RELATIONSHIP() );")
     elif problem == "endpoint":
         data = data.replace(f" REPRESENTATION_RELATIONSHIP('','',{link[1]},", " REPRESENTATION_RELATIONSHIP('','',#9000,")
-    elif problem in ("frame", "context"):
+    elif problem in ("frame", "extra_frame", "context"):
         root = re.search(r"SHAPE_REPRESENTATION\('',\(#\d+,(#\d+),#\d+,#\d+\),(#\d+)\);", data)
         target = re.search(r"#9000 = ADVANCED_BREP_SHAPE_REPRESENTATION\('',\((#\d+),#\d+,#\d+\),(#\d+)\);", data)
-        index = 1 if problem == "frame" else 2
-        data = data.replace(target[0], target[0].replace(target[index], root[index]))
+        index = 2 if problem == "context" else 1
+        replacement = target[1] + "," + root[1] if problem == "extra_frame" else root[index]
+        data = data.replace(target[0], target[0].replace(target[index], replacement))
     source.write_text(data)
     with pytest.raises(ValueError, match="Ambiguous STEP solid ownership"):
         step_check._split(source, out)
