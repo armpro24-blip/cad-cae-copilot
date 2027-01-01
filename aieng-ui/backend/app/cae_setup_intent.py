@@ -923,13 +923,16 @@ _LOAD_KIND_WORDS = {
     "point_force": "point_force", "point_load": "point_force", "concentrated_force": "point_force",
     "集中力": "point_force", "点力": "point_force",
     "bearing": "bearing", "bearing_load": "bearing", "轴承载荷": "bearing", "轴承力": "bearing",
+    "heat": "heat", "heat_source": "heat", "热源": "heat", "发热": "heat",
+    "convection": "convection", "film": "convection", "cooling": "convection", "对流": "convection", "散热": "convection",
 }
 #: The key that states each load's size; `point_mm` is the other telling key.
 _LOAD_SIZE_KEYS = {
     "force": "force_n", "remote_force": "force_n", "point_force": "force_n", "bearing": "force_n",
     "torque": "torque_n_m", "pressure": "pressure_mpa", "gravity": "acceleration_g",
+    "heat": "power_w", "convection": "film_w_m2k",
 }
-_LOAD_UNITS = {"force_n": "N", "torque_n_m": "N·m", "pressure_mpa": "MPa", "acceleration_g": "g"}
+_LOAD_UNITS = {"power_w": "W", "film_w_m2k": "W/(m²·K)", "force_n": "N", "torque_n_m": "N·m", "pressure_mpa": "MPa", "acceleration_g": "g"}
 _SUPPORT_WORDS = {
     "fixed": "fixed", "clamped": "fixed", "固定": "fixed",
     "sliding": "sliding", "slide": "sliding", "roller": "sliding", "滑动": "sliding",
@@ -962,24 +965,42 @@ def _word(value: Any, words: dict[str, str], what: str) -> str:
     return kind
 
 
+def load_kind(spec: dict[str, Any], label: str = "load") -> str:
+    """Which load an entry is, from its type or else from its keys."""
+    if spec.get("type"):
+        return _word(spec["type"], _LOAD_KIND_WORDS, f"{label}.type")
+    return next(
+        (k for key, k in (("torque_n_m", "torque"), ("pressure_mpa", "pressure"), ("acceleration_g", "gravity"),
+                          ("power_w", "heat"), ("film_w_m2k", "convection"), ("point_mm", "remote_force"))
+         if key in spec), "force")
+
+
+def _parse_heat(spec: dict[str, Any], kind: str, label: str) -> dict[str, Any]:
+    keys = ("power_w",) if kind == "heat" else ("film_w_m2k", "ambient_c")
+    values = [spec.get(key) for key in keys]
+    if (spec.keys() - {"type", "at", *keys} or not all(type(v) in (int, float) and math.isfinite(v) for v in values)
+            or not values[0] or kind == "convection" and (values[0] < 0 or values[1] < -273.15)):
+        raise SetupSpecError("bad_load", {
+            "heat": f"{label} is heat: give {{at, power_w}}, the total watts that go into the face(s).",
+            "convection": f"{label} is convection: give {{film_w_m2k, ambient_c}} and, for part of the surface only, at. "
+                          "Still air takes about 5 to 10 W/(m²·K), a fan 20 to 100."}[kind])
+    return {"kind": kind, "at": spec.get("at"), "size": float(values[0]), "direction": None, "point": None,
+            **({"ambient_c": float(values[1])} if kind == "convection" else {})}
+
+
 def parse_load(spec: dict[str, Any], label: str = "load") -> dict[str, Any]:
     """One authored load as ``{kind, at, size, direction, point}``.
 
     ``type`` may be left out: the keys used say which load it is. ``size`` is in
     the authored unit (N, N·m, MPa or g) and ``direction`` a unit vector.
     """
-    known = {"type", "at", "direction", "point_mm", *_LOAD_SIZE_KEYS.values()}
+    if (kind := load_kind(spec, label)) in ("heat", "convection"):
+        return _parse_heat(spec, kind, label)
+    known = {"type", "at", "direction", "point_mm", *_LOAD_SIZE_KEYS.values()} - {"power_w", "film_w_m2k"}
     if unknown := sorted(str(key) for key in spec.keys() - known):
         raise SetupSpecError(
             "bad_load", f"{label} has no key {', '.join(unknown)}. Its keys are at, direction, type, force_n (N), "
             "torque_n_m (N·m), pressure_mpa (MPa), acceleration_g and point_mm ([x, y, z] in mm).")
-    if spec.get("type"):
-        kind = _word(spec["type"], _LOAD_KIND_WORDS, f"{label}.type")
-    else:
-        kind = next(
-            (k for key, k in (("torque_n_m", "torque"), ("pressure_mpa", "pressure"),
-                              ("acceleration_g", "gravity"), ("point_mm", "remote_force"))
-             if key in spec), "force")
     size_key = _LOAD_SIZE_KEYS[kind]
     foreign = {*_LOAD_SIZE_KEYS.values(), "point_mm"} - {size_key}
     if kind in ("remote_force", "point_force"):
@@ -1083,24 +1104,25 @@ def parse_supports(fix: Any) -> list[dict[str, Any]]:
     return supports
 
 
-def check_thermal(analysis: str, supports: list[dict[str, Any]], has_load: bool, reference: Any) -> None:
-    """Refuse temperatures an analysis would ignore, and a thermal analysis that lacks one."""
+def check_thermal(analysis: str, supports: list[dict[str, Any]], loads: list[str], reference: Any) -> None:
+    """Refuse temperatures an analysis would ignore, and a thermal analysis that lacks one. ``loads`` are kinds."""
+    heat = [kind for kind in loads if kind in ("heat", "convection")]
     temperatures = [s for s in supports if s["type"] == "temperature"]
     if analysis not in ("thermal", "thermal_structural"):
-        if temperatures:
+        if temperatures or heat:
             raise SetupSpecError(
-                "temperature_not_used", f"A {analysis} analysis ignores temperatures. Set analysis_type to thermal "
+                "temperature_not_used", f"A {analysis} analysis ignores temperatures, heat and convection. Set analysis_type to thermal "
                 "(temperature field) or thermal_structural (thermal stress).")
         return
-    if not temperatures:
+    if not temperatures and "convection" not in heat:
         raise SetupSpecError(
-            "missing_temperature", "A thermal analysis needs the temperature of at least one face: add "
-            "{at, temperature_c} to fix, e.g. {\"at\": \"left\", \"temperature_c\": 100}.")
+            "missing_temperature", "A thermal analysis needs a place where the heat can leave. Add {at, temperature_c} to "
+            "fix, e.g. {\"at\": \"left\", \"temperature_c\": 100}, or {film_w_m2k, ambient_c} to load.")
     if analysis == "thermal":
-        if len(temperatures) < len(supports) or has_load:
+        if len(temperatures) < len(supports) or len(heat) < len(loads):
             raise SetupSpecError(
                 "not_thermal", "A thermal analysis finds temperatures only: give fix as {at, temperature_c} entries and "
-                "no load. For stress from heat use analysis_type thermal_structural.")
+                "load as {at, power_w} or {film_w_m2k, ambient_c}. For stress from heat use analysis_type thermal_structural.")
         return
     if len(temperatures) == len(supports):
         raise SetupSpecError(
@@ -1175,6 +1197,11 @@ def describe_load(load: dict[str, Any]) -> str | None:
                     "on the whole part")
         if kind == "torque":
             return f"torque {load['torque_n_m']:g} N·m about {along} (right-hand rule)"
+        if kind == "heat":
+            return f"heat {load['power_w']:g} W into the part"
+        if kind == "convection":
+            return (f"convection {load['film_w_m2k']:g} W/(m²·K) to {load['ambient_c']:g} °C"
+                    + (" on the whole part, except faces with their own heat entry" if load.get("target") == "EALL" else ""))
         if kind == "pressure":
             return f"pressure {load['pressure_mpa']:g} MPa normal to the face (+ = into it)"
         if kind == "bearing":

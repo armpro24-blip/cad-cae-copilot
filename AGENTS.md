@@ -170,7 +170,7 @@ and returns the results, what it bound and the checks below. Its `imported`
 block gives the part's size in mm, its bodies and the length unit the file
 declared: check the size before trusting a number (an inch file read as mm is
 25.4x off). A refusal after
-the project exists (e.g. ambiguous words) comes back with the `project_id`;
+the project exists comes back with the `project_id`;
 call it again with that `project_id`. The
 same STEP's import is reused only while it is still the meshed geometry and has
 real OCC topology; otherwise the refusal says which
@@ -191,23 +191,23 @@ omitting `project_id`.
    `{type: "bearing", at, force_n, direction}`, `{type: "gravity"}`
    (`acceleration_g`, `direction`). `fix` words are fully fixed; else
    `{at, type}`: `sliding`, `symmetry`, `hinge`, `{at, axes: "xz"}`
-   (free along y), or `{at, temperature_c}`
-   for thermal. Mixed materials: `set_part_material` first. To record a load case with acceptance criteria use
+   (free along y). `thermal`: fix `{at, temperature_c}` and/or load `{at, power_w}`,
+   `{film_w_m2k, ambient_c}` (air cooling, every free face without `at`). Mixed materials: `set_part_material` first. To record a load case with acceptance criteria use
    `cae.author_load_case`, then `cae.apply_load_case`.
 2. `cae.run_simulation_pipeline {project_id, mesh_size_mm}` (approval) meshes
    (quadratic C3D10; with no size given, about 60,000 elements and never below
    2.5 mm; `mesh.size_basis` says why), writes the deck, solves into the next
    free `run_NNN` and returns `metrics`, `mesh.accuracy_band`, `acceptance_verdict` (when criteria
-   are recorded) and `change_since_previous_run`. It never overwrites a run.
+   are recorded) and `change_since_previous_run`.
 3. After any geometry change (`cad.edit_parameter`, a rebuild, a part edit),
    call it again — `{project_id}` is enough. It re-meshes at the previous size
-   because the old mesh predates the edit, solves a new run, and its
+   solves a new run, and its
    `change_since_previous_run` is the before/after. Faces that moved are
    re-found from the words recorded by `cae.setup_static`, or — for an explicit
    `@face:` — from the face's type, normal and area when exactly one face still
    matches; each move is reported as a warning. If neither picks one face the
    deck is refused (`unbound_setup_faces`): re-run `cae.setup_static` with words
-   or the new `@face:` ids, which replaces the old binding.
+   or the new `@face:` ids.
 4. `report.generate` writes an HTML report (or `format: "pdf"`).
 
 **Step by step, when you need the control:** `cae.generate_mesh` →
@@ -1144,7 +1144,7 @@ extraction to the right file:
 | `static` (default) | `*STATIC` | material, **loads**, constraints | `.frd` (DISP/S) | `max_displacement`, `max_von_mises_stress` |
 | `modal` / `frequency` | `*FREQUENCY` + `num_modes` (default 10) | material (**+ density**), constraints — **no loads** | `.dat` | `natural_frequencies_hz`, `first_natural_frequency_hz` |
 | `buckling` / `buckle` | `*BUCKLE` + `num_factors` (default 5) | material, **loads** (reference), constraints | `.dat` | `buckling_factors`, `lowest_buckling_factor` |
-| `thermal` / `heat_transfer` | `*HEAT TRANSFER, STEADY STATE` | material (**conductivity**), temperature constraints (**`*BOUNDARY` DOF 11**); heat flux load optional | `.frd` (NDTEMP) | `max_temperature`, `min_temperature` |
+| `thermal` / `heat_transfer` | `*HEAT TRANSFER, STEADY STATE` | material (**conductivity**), temperature constraints (**`*BOUNDARY` DOF 11**) and/or convection (`*FILM`); heat optional | `.frd` (NDTEMP) | `max_temperature`, `min_temperature` |
 | `thermal_structural` with `thermal_cycle` | `*UNCOUPLED TEMPERATURE-DISPLACEMENT, DIRECT` | steady inputs below plus density, specific heat, reference temperature and temperature curves | `.frd` per increment | sampled peaks and `thermal_cycle.samples` |
 | `thermal_structural` / `thermal_stress` | `*UNCOUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE` | material (**conductivity + elastic + expansion**), temperature constraints (DOF 11) **and** structural constraints (DOF 1-3) | `.frd` (NDTEMP/DISP/S) | `max_temperature`, `max_displacement`, `max_von_mises_stress` |
 
@@ -1153,8 +1153,8 @@ numerically equal to the consistent mm-tonne-s value), temperature BCs are writt
 as ordinary boundary conditions on **DOF 11** with the fixed temperature as their
 `value` (e.g. `{target: "@face:...", dof_start: 11, dof_end: 11, value: 100}`), and
 an optional concentrated heat flux is a load on DOF 11 (`*CFLUX`). A steady-state
-conduction field is driven by its temperature BCs, so **no load is required**
-(like modal).
+field needs a place where heat leaves: a temperature BC or convection. With
+temperature BCs **no load is required** (like modal).
 
 A **`thermal_structural`** analysis adds thermal-expansion stress: it needs a
 material **expansion** coefficient (`thermal_expansion_per_k`, plus `elastic` and
@@ -1203,7 +1203,8 @@ most likely wrong answer this toolset can produce with a perfect credibility
 stamp on it.
 
 Honesty boundary: steady conduction and one-way thermal stress with steady
-or prescribed transient temperatures. No radiation, temperature-dependent
+or prescribed transient temperatures. Convection takes the film coefficient it is
+given: no air flow is calculated. No radiation, temperature-dependent
 properties or fully-coupled (two-way) thermomechanics.
 
 Honesty boundary: modal results are **linear undamped** natural frequencies (no
@@ -1483,7 +1484,7 @@ its solver input as `dp0/SYS*/MECH/ds.dat` in the `<name>_files` folder; the
 `.wbpj` and `.mechdb` files are not read.
 
 **Load types** are `force`, `pressure`, `heat_flux`, `gravity`, `torque`,
-`remote_force`, `point_force` and `bearing`; any other is refused by name.
+`remote_force`, `point_force`, `bearing`, `heat` and `convection`; any other is refused by name.
 
 | Load | Written as | Holds because |
 |---|---|---|
@@ -1491,6 +1492,8 @@ its solver input as `dp0/SYS*/MECH/ds.dat` in the `<name>_files` folder; the
 | `torque`, `remote_force` | `*CLOAD` from the traction `a + b × r` over the faces | same resultant as a distributing coupling (RBE3); the faces are not stiffened, and several faces act as one group |
 | `point_force` | `*CLOAD` on the nodes of the element face that holds the point, by its shape functions | total and moment are exact and the mesh needs no node there. The stress at the point has no finite value: `stress_peak` names `concentrated_load`. A point off the face is refused |
 | `bearing` | `*CLOAD` from a cosine pressure on the pushed side | a direction the surface cannot carry by pressure (e.g. axial) is refused |
+| `heat` (`power_w`) | `*CFLUX` on DOF 11, spread over the faces | the nodes sum to the watts given |
+| `convection` (`film_w_m2k`, `ambient_c`) | `*FILM` per element face | without `at` it covers every free face that has no heat, temperature or convection of its own |
 
 `point_mm` is fixed in space: it does not move when an edit moves the face.
 

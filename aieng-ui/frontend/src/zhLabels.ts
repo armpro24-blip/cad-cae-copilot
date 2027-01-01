@@ -392,6 +392,8 @@ export const zhLabels: Record<string, string> = {
   "remote force {}": "远程力 {}",
   "point force {}": "集中力 {}",
   "bearing {}": "轴承载荷 {}",
+  "heat {}": "热量 {}",
+  "convection {}": "对流 {}",
   "heat flux {}": "热流 {}",
   "max {}": "最大 {}",
   "min {}": "最小 {}",

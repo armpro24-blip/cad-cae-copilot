@@ -622,7 +622,7 @@ def _generated_step(deck: str, text: str, run_id: str, analysis_type: str,
         allowed -= {"*CLOAD", "*DLOAD"}
     if analysis_type == "thermal_structural":
         procedure = "*UNCOUPLEDTEMPERATURE-DISPLACEMENT,STEADYSTATE"
-        allowed.update({"*CONDUCTIVITY", "*EXPANSION", "*INITIALCONDITIONS", "*CFLUX"})
+        allowed.update({"*CONDUCTIVITY", "*EXPANSION", "*INITIALCONDITIONS", "*CFLUX", "*FILM"})
         if _DIRECT in cards:
             procedure = _DIRECT
             allowed.update({"*SPECIFICHEAT", "*AMPLITUDE"})

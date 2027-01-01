@@ -55,10 +55,12 @@ _TET_TYPES = {"C3D4": 4, "C3D10": 10}
 Vec = tuple[float, float, float]
 _Mesh = tuple[dict[int, Vec], list[tuple[int, str, list[int]]], dict[str, list[int]]]
 
-#: The element set of the whole part, which gravity acts on.
+#: The element set of the whole part, for gravity and for convection on every free face.
 WHOLE_PART = "EALL"
 #: Load types that are not one uniform traction in one direction.
 BODY_AND_RESULTANT_LOADS = ("gravity", "torque", "remote_force", "point_force", "bearing")
+#: What puts heat into a part or takes it out.
+HEAT_LOADS = ("heat", "convection")
 
 
 @dataclass(frozen=True)

@@ -95,6 +95,8 @@ function loadLabel(load: object): string {
     "remote force": size("total_force_n", "N"),
     "point force": size("total_force_n", "N"),
     bearing: size("total_force_n", "N"),
+    heat: size("power_w", "W"),
+    convection: [size("film_w_m2k", "W/(m²·K)"), size("ambient_c", "°C")].filter(Boolean).join(", ") || null,
   }[type];
   return special ? `${type} ${special}` : (typeof values.value_n === "number" ? `${quantity(values.value_n)} N` : type);
 }
@@ -113,6 +115,7 @@ export function setupItems(setup: CaeSetupOverlayResponse | null): PickedFace[] 
     target(entry),
   ].filter(Boolean).join(", ") || undefined;
   const loads = (setup?.loads ?? []).map((load, index): PickedFace => {
+    const whole = load.type === "gravity" || load.target_feature === "EALL";
     return {
       kind: "load",
       pointer: load.id ?? `load ${index + 1}`,
@@ -120,8 +123,8 @@ export function setupItems(setup: CaeSetupOverlayResponse | null): PickedFace[] 
       surface_type: load.type ?? "load",
       roles: [],
       faceIds: load.face_ids ?? [],
-      brief: load.type === "gravity" ? "whole part" : brief(load),
-      detail: load.type === "gravity" ? ["whole part", load.id].filter(Boolean).join(" · ") : where(load),
+      brief: whole ? "whole part" : brief(load),
+      detail: whole ? ["whole part", load.id].filter(Boolean).join(" · ") : where(load),
     };
   });
   const supports = (setup?.constraints ?? []).map((support, index): PickedFace => ({
@@ -211,11 +214,12 @@ export function setupFromSummary(
     return { face_ids: each.flatMap((entry) => entry.face_ids), faces: each.flatMap((entry) => entry.faces) };
   };
   // A torque, remote force or bearing load on several faces is stored once per face, each with its whole size.
-  const wholeSize = (load: Row) => load.load_group && ["torque", "remote_force", "point_force", "bearing"].includes(String(load.type));
+  const wholeSize = (load: Row) => load.load_group && ["torque", "remote_force", "point_force", "bearing", "heat", "convection"].includes(String(load.type));
   const rows = (cae?.loads ?? []) as Row[];
   const loads = rows.filter((load) => !wholeSize(load) || rows.find((other) => other.load_group === load.load_group) === load).map((load) => ({
     id: load.id as string,
     selector: load.target_selector as string | undefined,
+    target_feature: load.target === "EALL" ? "EALL" : undefined,
     type: load.type as string,
     value_n: load.value_n as number | undefined,
     magnitude_n: load.value_n as number | undefined,
