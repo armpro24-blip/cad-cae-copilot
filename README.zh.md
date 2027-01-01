@@ -22,9 +22,9 @@
 
 把旧版和新版 STEP 的副本放在同一文件夹，分别命名为 A.step 和 B.step。把这句话发给能使用本地工具的助手：
 
-> 按 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md 的 First STEP job 设置 CAD/CAE Copilot，对比 A.step 和 B.step，检查装配干涉，给我 HTML 报告并说明能否接收新版。
+> 按 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md 的 First STEP job 设置 CAD/CAE Copilot，对比 A.step 和 B.step，检查装配干涉，给我一份可以转发的 HTML 报告并说明能否接收新版。
 
-第一次使用需要下载依赖。部分客户端需要重启一次。若文件保密，请先确认助手的数据处理方式。
+首次运行会下载依赖。此项检查无需注册服务或重启助手。若文件保密，请先确认助手的数据处理方式。
 
 <details>
 <summary>手边没有 STEP？用公开滑板试改孔径</summary>

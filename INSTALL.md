@@ -8,53 +8,43 @@ Install the CAD/CAE Copilot MCP server by following
 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md
 ```
 
-For STEP review, start with [First STEP job](#first-step-job). No permanent registration is required when the agent can start a temporary MCP session.
-
-For a full simulation install, the doctor in step 4 must report the analysis stack and
-the solver as OK. Register the server with the user's agent client. No
-API key is needed: the workbench runs on the user's machine and the agent brings
-its own model.
-
-Ask the user before anything that needs administrator rights (`sudo`, a system
-package manager). None of the steps below edit a shell profile.
+For a STEP revision review, use [First STEP job](#first-step-job). For permanent
+installation with simulation, follow steps 1–6. Ask before installing software
+or making changes that require administrator rights. The workbench needs no
+model API key. The agent brings its own model.
 
 ## First STEP job
 
-For a STEP-only request, use this route instead of the full simulation setup.
-If the client already lists `aieng_compare_files`, `cad_validate_targets` and
-`report_generate`, start the job directly. Otherwise check uv as in steps 1–2.
-Ask before installing software. No solver or model API key is needed for this job.
+For two local STEP files and one forwardable report, run the packaged command
+directly. It fetches the CAD dependencies on first use and exits after writing
+the report. No solver, MCP registration, restart or client script is needed.
 
-Run the CAD check once:
+1. Check uv and uvx as in steps 1–2. Confirm which file is the original and
+   which is the revision. Use copies in a local folder.
+2. Run this command once with the actual paths in that order:
 
 ```bash
-uvx --python 3.12 --from "aieng-workbench-mcp[cad] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --cad-tool-surface --doctor
+uvx --python 3.12 --from "aieng-workbench-mcp[cad] @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng-ui/backend" --with "aieng-format @ git+https://github.com/armpro24-blip/cad-cae-copilot.git#subdirectory=aieng" aieng-workbench-mcp --review-step "A.step" "B.step" "review.html"
 ```
 
-Require tools and the CAD stack to pass. A skipped solver and a missing client
-registration are expected here. For a temporary stdio session, repeat the same
-command with `--data-dir <new-absolute-directory>` in place of `--doctor`.
-Use the client's built-in MCP support or the Python MCP SDK (`ClientSession` and
-`stdio_client`) if available. Keep the default approval checks. If your client
-requires registration, use
-step 5 with the CAD command above, keep `--cad-tool-surface`, omit `--doctor`
-and restart once. Resume the original request instead of the beam exercise.
-Do not register a permanent server just for a temporary trial.
+3. Read the JSON result. Open the path in `user_files` (an existing file is
+   preserved). Return that single HTML file and explain the decision. A completed
+   report does not mean the revision passed. Check overlaps, unknown pairs and
+   cautions. Solid numbers are local to each file. Do not infer motion clearance
+   or match parts by number across revisions.
 
-For two STEP revisions:
+If startup fails, replace `--review-step` and its three paths with
+`--cad-tool-surface --doctor`. Check the reported error before retrying.
+A skipped solver is expected. Respect any local execution restrictions.
 
-1. Call `aieng_compare_files` with absolute `old_path`, `new_path` and a fresh
-   HTML `output_path`. This checks geometry, not fit.
-2. For interference checks, import the revisions in separate scratch projects.
-   Identify the affected bodies from each model. Compare their nominal overlaps
-   with the other bodies using `cad_validate_targets`. Keep unresolved pairs
-   visible. An unchanged bounding box does not establish clearance.
-3. Save the fit evidence with `report_generate` in HTML. Use the same ordered
-   targets and matching acceptance ID for the reviewed revision. Return the
-   report paths, disposition and limits. Never overwrite the inputs.
+### Interactive CAD and the sample plate
 
-If no files are supplied and the user wants a sample, use the sample plate in
-the [quick start](README.md#quick-start). Stop here for CAD-only requests.
+For editing or the [sample plate](README.md#quick-start), use the same CAD
+command with `--cad-tool-surface --doctor` in place of the review arguments.
+After the tools and CAD stack pass, replace `--doctor` with
+`--data-dir <new-absolute-directory>` and connect over stdio. If registration
+is needed, follow step 5 with these CAD arguments and restart the client once.
+Use the sample plate instead of the beam exercise. Stop here for CAD-only jobs.
 
 ## 1. Check what is already there
 

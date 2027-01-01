@@ -22,9 +22,9 @@ You describe the part, the load or the change in plain words. Claude Code, Codex
 
 Put copies of the old and new STEP files in one folder as A.step and B.step. Ask an agent with local tool access:
 
-> Follow First STEP job in https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md to set up CAD/CAE Copilot, compare A.step with B.step, check for interference and give me HTML reports and a recommendation on accepting B.
+> Follow First STEP job in https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md to set up CAD/CAE Copilot, compare A.step with B.step, check for interference and give me one shareable HTML report and a recommendation on accepting B.
 
-First use downloads dependencies. Some clients need one restart. Check your agent's data policy before using confidential files.
+First use downloads dependencies. This review needs no server registration or restart. Check your agent's data policy before using confidential files.
 
 <details>
 <summary>No STEP files? Try a hole edit on the sample plate</summary>
