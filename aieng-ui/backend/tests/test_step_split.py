@@ -141,6 +141,20 @@ def test_nested_repeated_group_and_distinct_identical_definitions(assembly):
     assert _split(out / "P001.step", empty)["problems"]
 
 
+@pytest.mark.parametrize(("token", "kind"), [
+    (b"UNSUPPORTED_RECORD", "UNSUPPORTED_RECORD"),
+    (b"PRIVATE" * 12, "UndefinedEntity"),
+])
+def test_split_unknown_entity(assembly, token, kind):
+    source, out = assembly
+    record = b"#9001=" + token + b"('private data');"
+    source.write_bytes(source.read_bytes().replace(b"DATA;", b"DATA;\n" + record))
+    assert _split(source, out)["problems"] == [
+        f"Unresolved or unsupported STEP entities. {kind} (model index 1): unknown entity type."
+    ]
+    assert not list(out.iterdir())
+
+
 def test_split_explicit_si_dimensions(assembly):
     source, out = assembly
     baseline = source.parent / "baseline"
@@ -159,7 +173,8 @@ def test_split_explicit_si_dimensions(assembly):
                                                   b"ITEM_DEFINED_TRANSFORMATION(42,$,", 1))
     empty = source.parent / "empty"
     empty.mkdir()
-    assert "Unresolved" in _split(source, empty)["problems"][0]
+    message = _split(source, empty)["problems"][0]
+    assert "Unresolved" in message and "ItemDefinedTransformation" in message
     assert not list(empty.iterdir())
 
 

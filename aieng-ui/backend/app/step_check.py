@@ -288,7 +288,37 @@ def _blank_relationship_names(data: bytes) -> bytes:
     )
 
 
-def _explicit_si_units(data, model):
+def _entity_error(model, index):
+    import re
+
+    from OCP.StepData import StepData_UndefinedEntity
+
+    entity = model.Value(index)
+    label = model.IdentLabel(entity)
+    location = f"#{label}" if label > 0 else f"model index {index}"
+    kind = type(entity).__name__.split("_", 1)[-1]
+    reason = "unknown entity type"
+    if isinstance(entity, StepData_UndefinedEntity):
+        token = entity.StepType()
+        if re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", token):
+            kind = token
+    elif model.IsReportEntity(index):
+        check = model.ReportEntity(index).Check()
+        reason = "STEP reader reported a problem"
+        # Reader text may contain file data. Translate only known diagnostics.
+        if check.NbFails():
+            reason = {
+                "Parameter n0.1 (dimensions) not an Entity": "dimensions must reference an entity",
+                "Parameter n0.1 (style_context) : Entity has illegal type": "invalid style_context entity type",
+            }.get(check.CFail(1), "STEP reader error")
+        elif check.NbWarnings():
+            reason = "STEP reader warning"
+            if check.CWarning(1) == "Parameter n0.1 (dimensions) not Derived":
+                reason = "dimensions are not derived"
+    return ValueError(f"Unresolved or unsupported STEP entities. {kind} ({location}): {reason}.")
+
+
+def _verify_explicit_si_units(data, model, first_report):
     """Verify the original references: OCP discards SI dimensions on read."""
     import re
 
@@ -303,7 +333,7 @@ def _explicit_si_units(data, model):
     records = re.findall(rb"(#[1-9]\d*)\s*=\s*([^;]+);", masked)
     by_label = dict(records)
     if len(records) != model.NbEntities() or len(by_label) != len(records) or model.GlobalCheck().NbWarnings():
-        return False
+        raise _entity_error(model, first_report)
     units = {
         StepBasic_SiUnitAndLengthUnit: rb"\(LENGTH_UNIT\(\)NAMED_UNIT\((#\d+)\)SI_UNIT\((?:\.MILLI\.|\$),\.METRE\.\)\)",
         StepBasic_SiUnitAndPlaneAngleUnit: rb"\(NAMED_UNIT\((#\d+)\)PLANE_ANGLE_UNIT\(\)SI_UNIT\(\$,\.RADIAN\.\)\)",
@@ -316,17 +346,16 @@ def _explicit_si_units(data, model):
         kind = type(model.Value(i))
         if (kind not in units or check.NbFails() or check.NbWarnings() != 1
                 or check.CWarning(1) != "Parameter n0.1 (dimensions) not Derived"):
-            return False
+            raise _entity_error(model, i)
         # Remove spacing around delimiters, never inside a label or token.
         compact = re.sub(rb"(?<=[(),])\s+|\s+(?=[(),])", b"", record)
         match = re.fullmatch(units[kind], compact)
         if not match:
-            return False
+            raise _entity_error(model, i)
         first = b"1" if kind is StepBasic_SiUnitAndLengthUnit else b"0"
         dimensions = rb"DIMENSIONAL_EXPONENTS\s*\(\s*" + first + rb"\.0*(?:\s*,\s*0\.0*){6}\s*\)\s*"
         if not re.fullmatch(dimensions, by_label.get(match[1], b"")):
-            return False
-    return True
+            raise _entity_error(model, i)
 
 
 def _split_reader(source, *, allow_compound=False, allow_multibody=False):
@@ -382,10 +411,11 @@ def _split_reader(source, *, allow_compound=False, allow_multibody=False):
     verified_units = False
     for i in range(1, model.NbEntities() + 1):
         if model.IsUnknownEntity(i):
-            raise ValueError("Unresolved or unsupported STEP entities.")
+            raise _entity_error(model, i)
         if not verified_units and model.IsReportEntity(i):
-            if not allow_multibody or not _explicit_si_units(data, model):
-                raise ValueError("Unresolved or unsupported STEP entities.")
+            if not allow_multibody:
+                raise _entity_error(model, i)
+            _verify_explicit_si_units(data, model, i)
             verified_units = True
             warnings.append("Explicit STEP SI dimensions were verified against the standard units.")
         entity = model.Value(i)
