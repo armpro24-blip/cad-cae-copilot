@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
+import re
 import sys
 import tempfile
 import zipfile
@@ -15,6 +17,7 @@ from typing import Any
 import numpy as np
 
 from . import cad_convert as cad
+from . import sheet_metal
 from .cad_convert import CadConvertError
 
 
@@ -72,39 +75,145 @@ def _draw(step: Path, projection: str, warnings: list[str]) -> list[Path]:
     return [dxf, pdf]
 
 
-def _archive(folder: Path, receipt: dict, projection: str | None, warnings: list[str]) -> bytes:
+def _mappings(parts: list[dict], requests: list[dict]) -> dict[str, dict]:
+    counts = Counter(part["name"] for part in parts)
+    mappings = {}
+    stems = set()
+    for index, item in enumerate(requests, 1):
+        prefix = f"Supplier mapping {index}: "
+        if not isinstance(item, dict) or item.keys() - {"name", "part_number", "revision", "pdf", "flat", "k_factor"}:
+            raise CadConvertError("bad_input", prefix + "use name, part_number, revision and optionally pdf, flat, k_factor.")
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip() or counts[name] != 1 or name in mappings:
+            raise CadConvertError("bad_input", prefix + "use an exact, unique STEP definition name once. Check parts in a plain export.")
+        for key in ("part_number", "revision"):
+            label = item.get(key)
+            if not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", label):
+                raise CadConvertError("bad_input", prefix + key + " must start with a letter or digit; use 1–48 ASCII letters, digits, _ or -.")
+        stem = f"{item['part_number']}_rev-{item['revision']}"
+        if stem.lower() in stems:
+            raise CadConvertError("bad_input", prefix + "choose distinct part numbers and revisions to avoid filename collisions.")
+        stems.add(stem.lower())
+        if not isinstance(item.get("flat", False), bool) or ("k_factor" in item and not item.get("flat")):
+            raise CadConvertError("bad_input", prefix + "flat must be boolean; k_factor requires flat=true.")
+        if "pdf" in item:
+            pdf = item["pdf"]
+            if (not isinstance(pdf, dict) or pdf.keys() != {"path", "part_number", "revision", "sha256"}
+                    or not all(isinstance(value, str) for value in pdf.values())
+                    or not re.fullmatch(r"[0-9a-fA-F]{64}", pdf["sha256"])):
+                raise CadConvertError("bad_input", prefix + "provide pdf path, part_number, revision and 64 hex digits of sha256.")
+        mappings[name] = dict(item, stem=stem)
+    return mappings
+
+
+def _original(item: dict) -> bytes:
+    pdf = item["pdf"]
+    if any(pdf[key] != item[key] for key in ("part_number", "revision")):
+        raise ValueError("Check the original PDF part number and revision against the mapping.")
+    path = Path(pdf["path"])
+    if (not path.is_absolute() or path.suffix.lower() != ".pdf" or ":" in str(path)[len(path.drive):]
+            or path.drive.startswith("\\\\") or "\x00" in pdf["path"]):
+        raise ValueError("Supply the absolute local path of a regular .pdf file.")
+    limit = 16 << 20
+    try:
+        if cad._regular(path).st_size > limit:
+            raise ValueError("Supply a PDF of at most 16 MiB.")
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
+    except (OSError, CadConvertError) as exc:
+        raise ValueError("Supply a readable, regular, unlinked PDF.") from exc
+    if len(data) > limit or not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
+        raise ValueError("Supply a PDF with header and end marker, at most 16 MiB.")
+    if hashlib.sha256(data).hexdigest() != pdf["sha256"].lower():
+        raise ValueError("PDF SHA-256 mismatch. Confirm the selected revision and its trusted digest.")
+    return data
+
+
+def _archive(folder: Path, receipt: dict, projection: str | None, warnings: list[str],
+             mappings: dict[str, dict], manifest: dict | None) -> bytes:
     table = io.StringIO(newline="")
     writer = csv.writer(table)
     writer.writerow(["id", "name", "file", "quantity"])
     buffer = io.BytesIO()
     remaining = 64 << 20
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        def add(path: Path) -> None:
+        def reserve(size: int) -> None:
             nonlocal remaining
-            if not path.is_file() or not (size := cad._regular(path).st_size):
-                raise CadConvertError("not_converted", f"Missing or empty {path.name}. No package written.")
             remaining -= size
             if remaining < 0:
                 raise CadConvertError("not_converted", "STEP and drawing files exceed 64 MiB total.")
-            archive.write(path, path.name)
+
+        def add(path: Path, filename: str) -> None:
+            if not path.is_file() or not (size := cad._regular(path).st_size):
+                raise CadConvertError("not_converted", f"Missing or empty {path.name}. No package written.")
+            reserve(size)
+            archive.write(path, filename)
 
         for part in receipt["parts"]:
             name = part["name"]
+            step = folder / part["file"]
+            item = mappings.get(name)
+            stem = item["stem"] if item else part["id"]
+            part["file"] = stem + ".step"
             if name.lstrip().startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠")) or any(c in name for c in "\t\r\n\ufeff"):
                 name = "'" + name
             writer.writerow([part["id"], name, part["file"], part["quantity"]])
-            step = folder / part["file"]
-            add(step)
+            add(step, part["file"])
+            entry = part.copy()
             if projection:
+                entry["drafts"] = []
                 for drawing in _draw(step, projection, warnings):
-                    add(drawing)
+                    filename = stem + "_draft" + drawing.suffix if manifest is not None else drawing.name
+                    add(drawing, filename)
+                    entry["drafts"].append(filename)
+            if manifest is None:
+                continue
+            manifest["parts"].append(entry)
+            missing = manifest["missing"]
+            if not item:
+                missing.append(f"{stem}: supply part_number and revision using its unique STEP name.")
+                continue
+            entry.update(part_number=item["part_number"], revision=item["revision"])
+            if "pdf" in item:
+                try:
+                    original = _original(item)
+                except ValueError as exc:
+                    missing.append(f"{stem} original PDF: {exc}")
+                else:
+                    reserve(len(original))
+                    entry["original_pdf"] = stem + "_original.pdf"
+                    entry["sha256"] = item["pdf"]["sha256"].lower()
+                    archive.writestr(entry["original_pdf"], original)
+            if item.get("flat"):
+                if item.get("k_factor") is None:
+                    missing.append(f"{stem} flat: supply the workshop k_factor from 0 to 1.")
+                    continue
+                try:
+                    flat, report = sheet_metal.to_flat(step, item["k_factor"])
+                except (CadConvertError, OSError) as exc:
+                    missing.append(f"{stem} flat: {exc}")
+                    continue
+                if not flat:
+                    missing.append(f"{stem} flat: empty DXF. Check the sheet geometry.")
+                    continue
+                reserve(len(flat))
+                entry.update(flat=stem + "_flat.dxf", k_factor=item["k_factor"])
+                archive.writestr(entry["flat"], flat)
+                warnings.extend(f"{stem} flat: {line}" for line in report["warnings"])
+                warnings.append(f"{stem} flat omits " + "; ".join(report["not_carried"]) + ".")
+        if manifest is not None:
+            if manifest["missing"]:
+                warnings.append("Partial review package. Missing requirements (supplier.json):")
+                warnings.extend(manifest["missing"])
+            manifest["warnings"] = warnings
+            archive.writestr("supplier.json", json.dumps(manifest, indent=2))
         archive.writestr("parts.csv", table.getvalue().encode("utf-8-sig"))
         archive.writestr("placements.json", json.dumps({"units": "mm", "parts": receipt["parts"],
                          "placements": receipt["placements"]}, allow_nan=False, indent=2))
     return buffer.getvalue()
 
 
-def package(source: Path, projection: str | None) -> tuple[bytes, dict[str, Any]]:
+def package(source: Path, projection: str | None, supplier_parts: list[dict] | None = None) -> tuple[bytes, dict[str, Any]]:
     """Build the whole package before the caller creates a delivery folder."""
     if not source.is_absolute() or source.suffix.lower() not in (".step", ".stp") or not source.is_file():
         raise CadConvertError("bad_input", "For parts, give the absolute path of a .step or .stp assembly.")
@@ -127,13 +236,21 @@ def package(source: Path, projection: str | None) -> tuple[bytes, dict[str, Any]
                 if len(receipt["parts"]) > 8:
                     raise CadConvertError("bad_input", "Drawings support at most 8 definitions. No package written.")
                 warnings.append(f"Draft PDF/DXF ({projection}): dimensions may be incomplete. DXF is not a cutting file.")
-            data = _archive(folder, receipt, projection, warnings)
+            extra = {}
+            mappings = {}
+            if supplier_parts is not None:
+                mappings = _mappings(receipt["parts"], supplier_parts)
+                extra["supplier_manifest"] = {"parts": [], "missing": []}
+                warnings.append("Check supplier.json against the order. PDF SHA-256 binds selected bytes only; "
+                                "verify each original's title block, part number and revision yourself.")
+            data = _archive(folder, receipt, projection, warnings, mappings, extra.get("supplier_manifest"))
         except (ValueError, KeyError, TypeError, RecursionError) as exc:
             raise CadConvertError("not_converted", "Invalid STEP split or drawing report. No package written.") from exc
     return data, {"target": "parts", "source": {"name": source.name, "program": "STEP", "read_by": "OpenCASCADE"},
                   "parts": receipt["parts"], "placement_count": len(receipt["placements"]),
-                  "parts_projection": projection, "warnings": warnings,
+                  "parts_projection": projection, "warnings": warnings, **extra,
                   "not_carried": ["assembly mates, constraints and colours", "editable history and PMI",
+                                  "materials, tolerances, finishes" if supplier_parts is not None else
                                   "materials, tolerances, finishes, supplier numbers and original drawings"]}
 
 

@@ -1038,8 +1038,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["source_path", "target"],
         "properties": {
-            "source_path": {"type": "string", "description": "Absolute. .inp .bdf .dat .nas .cdb; step: .igs .iges .brep .brp "
-                                                              ".FCStd .sldprt .ipt .prt .CATPart .f3d or assembly; freecad/parts: .step .stp."},
+            "source_path": {"type": "string", "description": "Absolute file path."},
+            "supplier_parts": {"type": "array", "items": {"type": "object"},
+                               "description": "parts: {name,part_number,revision,flat?,k_factor?,pdf?:{path,part_number,revision,sha256}}. Confirm PDF mapping and K."},
             "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad", "flat", "parts"]},
             "parts_projection": {"type": "string", "enum": ["first_angle", "third_angle"],
                                  "description": "parts only: add draft PDF/DXF per part. Ask first."},

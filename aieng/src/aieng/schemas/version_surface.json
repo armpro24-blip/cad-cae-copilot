@@ -24,7 +24,7 @@
     },
     "mcp_tool_surface": {
       "policy": "unstable",
-      "sha256": "e0457408ffc1ee1fe4165bfc8d77ebc6b90cb4f5c93149da24f4acb500610853",
+      "sha256": "3f7aaf244644cb0774e5bb3c81f9ee83c751e13f8b2b28d2fda696387f47a6e9",
       "version": "0.1.0-alpha.150"
     },
     "skill_prompts": {

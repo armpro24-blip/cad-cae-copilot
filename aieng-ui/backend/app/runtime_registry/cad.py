@@ -365,14 +365,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "aieng.convert_file",
         _tool_convert_file,
         description=(
-            "No project. New sibling folder + README. Relay warnings. "
-            "Linear static/modal solids: mesh, material, supports, loads, bonds. not_read stops. Say unopened in target. "
-            "step: checked STEP from IGES, OCC BREP (mm), FreeCAD; cadmpeg: FreeCAD fallback, SOLIDWORKS, Inventor, NX, "
-            "CATIA V5, Fusion, some Creo. Flat ZIP/folder: one CATProduct + all matching single-solid CATParts only "
-            "(V5R20 SP0 HF0; max 16 parts/64 instances/16 MiB). Verify placement; constraints/colours lost. "
-            "freecad: editable STEP boxes ± vertical through holes. One standard install or trusted FREECAD_CMD. "
-            "Check target: step = STEP only. flat: bent STEP/native sheet to cutting DXF + bends. "
-            "parts: STEP assembly to ZIP (STEPs, counts, placements). Not for release."
+            "New sibling folder. Relay warnings, not_read and unopened targets. Static/modal solids. "
+            "step: IGES/BREP(mm)/FCStd or cadmpeg native. CATProduct+CATParts flat ZIP/folder V5R20 SP0 HF0 only; "
+            "check positions, mates/colours lost. freecad: STEP boxes ± vertical bores. flat: bent sheet DXF. "
+            "parts: STEP assembly review ZIP, counts/placements. Ask for missing data."
         ),
         input_schema=_schema("aieng.convert_file"),
     )

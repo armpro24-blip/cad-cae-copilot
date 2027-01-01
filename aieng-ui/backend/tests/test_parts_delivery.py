@@ -1,5 +1,6 @@
 """Delivery tests at the STEP checker subprocess boundary."""
 import csv
+import hashlib
 import io
 import json
 import subprocess
@@ -8,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from app import cad_convert
+from app import cad_convert, sheet_metal
 from app.analysis_convert import convert_file
 
 
@@ -131,3 +132,126 @@ def test_drawing_omissions_and_missing_pdf(assembly, monkeypatch, tmp_path):
     result = convert_file(args)
     assert "P001 not dimensioned: radius" in result["warnings"]
     assert "radius" in (Path(result["path"]) / "README.md").read_text("utf-8")
+
+
+@pytest.fixture
+def supplier(assembly, tmp_path):
+    args, receipt, files = assembly
+    files["P002.step"] = b"bracket"
+    receipt["parts"].append({"id": "P002", "file": "P002.step", "name": "Bracket", "quantity": 1})
+    receipt["placements"].append({**receipt["placements"][0], "part": "P002", "path": ["bracket"]})
+    path = tmp_path / "drawing.pdf"
+    path.write_bytes(b"%PDF-1.7\nnew drawing\n%%EOF\n")
+    pdf = dict(path=str(path), part_number="B-12", revision="03", sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    item = dict(name="Bracket", part_number="B-12", revision="03", pdf=pdf)
+    args["supplier_parts"] = [item]
+    return args, item, path
+
+
+def test_supplier_original_draft_and_flat(supplier, monkeypatch):
+    args, item, path = supplier
+    item.update(flat=True, k_factor=0)
+    args["supplier_parts"].append(dict(name=" =SUM(1,2)", part_number="Pin", revision="A"))
+    run = cad_convert._run
+
+    def draw(cmd, what):
+        if "--split" in cmd:
+            return run(cmd, what)
+        dxf, pdf, _, report = map(Path, cmd[-4:])
+        dxf.write_bytes(b"draft")
+        pdf.write_bytes(b"draft")
+        report.write_text(json.dumps({"projection": "first_angle", "not_dimensioned": [], "warnings": []}))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    def unfold(cmd, what):
+        assert Path(cmd[-3]).read_bytes() == b"bracket" and float(cmd[-1]) == 0
+        Path(cmd[-2]).write_bytes(b"flat")
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(
+            {"sheet": {"volume_mm3": 10}, "bends": [], "uneven_holes": 1, "volume_off_percent": 0}))
+
+    monkeypatch.setattr(cad_convert, "_run", draw)
+    monkeypatch.setattr(sheet_metal, "_run", unfold)
+    result = convert_file(dict(args, parts_projection="first_angle"))
+    assert result["status"] == "completed", result
+    assert any("smallest diameter" in warning for warning in result["warnings"])
+    folder = Path(result["path"])
+    assert "title block" in (folder / "README.md").read_text("utf-8")
+    with zipfile.ZipFile(folder / "parts.zip") as archive:
+        manifest = json.loads(archive.read("supplier.json"))
+        assert manifest == result["supplier_manifest"] and not manifest["missing"]
+        assert manifest["parts"][1]["sha256"] == item["pdf"]["sha256"]
+        assert archive.read("B-12_rev-03_original.pdf") == path.read_bytes()
+        assert archive.read("B-12_rev-03_draft.pdf") == archive.read("B-12_rev-03_draft.dxf") == b"draft"
+        assert archive.read("B-12_rev-03_flat.dxf") == b"flat"
+        assert archive.read("B-12_rev-03.step") == b"bracket"
+        assert archive.read("Pin_rev-A.step") == b"pin"
+        assert b"B-12_rev-03.step" in archive.read("parts.csv")
+        assert json.loads(archive.read("placements.json"))["parts"] == result["parts"]
+
+
+@pytest.mark.parametrize("problem", ["name", "duplicate", "ambiguous", "collision", "traversal", "unknown", "digest", "target"])
+def test_supplier_rejects_bad_mapping(assembly, supplier, tmp_path, problem):
+    args, item, _ = supplier
+    if problem == "name":
+        item["name"] = "bracket"
+    elif problem == "duplicate":
+        args["supplier_parts"].append(dict(item, part_number="other"))
+    elif problem == "ambiguous":
+        assembly[1]["parts"][0]["name"] = "Bracket"
+    elif problem == "collision":
+        args["supplier_parts"].append(dict(name=" =SUM(1,2)", part_number="b-12", revision="03"))
+    elif problem == "traversal":
+        item["revision"] = "../01"
+    elif problem == "unknown":
+        item["flats"] = True
+    elif problem == "digest":
+        del item["pdf"]["sha256"]
+    else:
+        args["target"] = "step"
+    result = convert_file(args)
+    assert result["code"] == "bad_input" and not list(tmp_path.glob("*-for-*"))
+
+
+@pytest.mark.parametrize("problem,reason", [
+    ("old", "SHA-256 mismatch"), ("revision", "revision"), ("part_number", "part number"),
+    ("missing", "readable"), ("format", "header"), ("large", "16 MiB"),
+    ("no_k", "workshop k_factor"), ("bad_k", "number from 0 to 1"), ("geometry", "not a sheet"),
+])
+def test_supplier_partial_review(supplier, monkeypatch, problem, reason):
+    args, item, path = supplier
+    if problem == "old":
+        path.write_bytes(b"%PDF-1.7\nold drawing\n%%EOF\n")
+    elif problem in ("revision", "part_number"):
+        item["pdf"][problem] = "01"
+    elif problem == "missing":
+        path.unlink()
+    elif problem == "format":
+        path.write_bytes(b"not PDF")
+        item["pdf"]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    elif problem == "large":
+        with path.open("ab") as stream:
+            stream.truncate((16 << 20) + 1)
+    else:
+        del item["pdf"]
+        item["flat"] = True
+        if problem != "no_k":
+            item["k_factor"] = True if problem == "bad_k" else 0.4
+
+    def unfold(cmd, what):
+        assert problem == "geometry"
+        return subprocess.CompletedProcess(cmd, 0, '{"problem":"not a sheet"}')
+
+    monkeypatch.setattr(sheet_metal, "_run", unfold)
+    result = convert_file(args)
+    assert result["status"] == "completed", result
+    folder = Path(result["path"])
+    page = (folder / "README.md").read_text("utf-8")
+    assert "Partial review package" in page
+    with zipfile.ZipFile(folder / "parts.zip") as archive:
+        manifest = json.loads(archive.read("supplier.json"))
+        assert any("Partial review package" in line for line in manifest["warnings"])
+        missing = manifest["missing"]
+        assert len(missing) == 2 and "P001" in missing[0] and reason in missing[1]
+        assert all(line in page and line in result["warnings"] for line in missing)
+        assert not any(name.endswith((".pdf", ".dxf")) for name in archive.namelist())
+        assert archive.read("P001.step") == b"pin"
