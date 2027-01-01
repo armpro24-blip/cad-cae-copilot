@@ -415,3 +415,68 @@ def test_a_hole_table_counts_from_the_corner_the_workshop_uses(workbench, tmp_pa
     assert sizes == [12, 80, 120] and {"A4", "110", "Ø9 THRU".replace("Ø", "%%c")} <= set(texts)
 
     assert listed("upper_right")[1]["C1"] == ("top", -40, -30, "Ø10 x 6 DEEP")
+
+
+JIG = """
+from build123d import *
+plate = Box(130, 90, 16)
+for x in (-50, 50):
+    plate -= Pos(x, 20, 0) * Cylinder(7.5, 16)
+plate.label = "jig_plate"
+bush = Cylinder(7.5, 16) - Cylinder(4.5, 16)
+bushes = [Pos(x, 20, 0) * bush for x in (-50, 50)]
+for i, b in enumerate(bushes):
+    b.label = f"bush_{i + 1}"
+brace = Box(200, 30, 10) - Pos(-80, 0, 0) * Cylinder(4, 10) - Pos(60, 0, 0) * extrude(SlotOverall(50, 12), 5, both=True)
+brace = Pos(0, 200, 60) * Rotation(0, 0, 37) * Rotation(20, 0, 0) * brace
+brace.label = "brace"
+result = Compound(children=[plate, *bushes, brace])
+"""
+
+
+def test_one_part_of_an_assembly_gets_its_own_drawing(workbench, tmp_path) -> None:
+    """A drill jig left as one assembly sheet, and its plate could not be made from that."""
+    project_id = _project(JIG, "Jig")
+
+    def drawn(**asked):
+        return runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, **asked})
+
+    wanted = tmp_path / "plate.pdf"
+    plate = drawn(part="Jig_Plate", hole_table="lower_left", output_path=str(wanted))
+    assert [(h["x_mm"], h["y_mm"], h["size"]) for h in plate["drawing"]["hole_table"]] == [
+        (15, 65, "Ø15 THRU"), (115, 65, "Ø15 THRU")]
+    sizes, texts = _sheet(str(wanted.with_suffix(".dxf")))
+    assert sizes == [16, 90, 130] and {"Jig_Plate", "Quantity: 1"} <= set(texts)
+
+    # The parts list calls both bushes one part, and either name finds it.
+    _, texts = _sheet(drawn(part="bush_2")["drawing"]["dxf_path"])
+    assert {"Quantity: 2", "%%c9 THRU", "%%c15"} <= set(texts)
+
+    # A brace that lies askew is drawn square, its slot with width, tolerance and length.
+    brace = drawn(part="brace", fits=[{"diameter_mm": 12, "tolerance": "H9"}])["drawing"]
+    sizes, texts = _sheet(brace["dxf_path"])
+    assert {10, 30, 200} <= set(sizes) and brace["overall_size_mm"] in ([200, 30, 10], [30, 200, 10]), sizes
+    assert {"SLOT 12 H9 x 50", "%%c8 THRU"} <= set(texts) and not brace["not_dimensioned"]
+
+    missing = drawn(part="lid")
+    assert missing["code"] == "drawing_failed" and "jig_plate, bush, brace" in missing["message"]
+    assert drawn(part="brace", parts_list=True)["code"] == "drawing_failed"
+
+    # The drawings of parts do not follow an edit, and the edit says so.
+    edited = runtime.invoke_tool("cad.execute_build123d", {"project_id": project_id, "code": JIG.replace("90, 16", "95, 16")})
+    assert edited["drawing"]["status"] == "check_part_drawings" and "part-Jig_Plate" in edited["drawing"]["message"]
+
+
+def test_a_keyway_is_one_callout_with_its_width_class(workbench) -> None:
+    """A shaft drawing gave a keyway as 2x R6 and left width and N9 to a note."""
+    project_id = _project("""
+from build123d import *
+shaft = Rotation(0, 90, 0) * Cylinder(20, 120) - Pos(0, 0, 15) * extrude(SlotOverall(45, 12), 7)
+result = shaft
+""", "Shaft")
+    made = runtime.invoke_tool("cad.generate_drawing", {
+        "project_id": project_id, "fits": [{"diameter_mm": 40, "tolerance": "k6"}, {"diameter_mm": 12, "tolerance": "N9"}]})
+    sizes, texts = _sheet(made["drawing"]["dxf_path"])
+    assert {"SLOT 12 N9 x 45", "%%c40 k6"} <= set(texts) and not [t for t in texts if "R6" in t]
+    # Keyway floor from the far side of the shaft, and the centre of the keyway's first end.
+    assert {35, 43.5, 120} <= set(sizes) and 76.5 not in sizes

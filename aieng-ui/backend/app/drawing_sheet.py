@@ -188,6 +188,26 @@ def _rounds(shape) -> tuple[list[Round], int]:
     return found, skipped
 
 
+def _slots(rounds: list[Round]) -> list[tuple[Round, Round]]:
+    """The two half-round ends of each slot, such as a keyway."""
+    ends = [r for r in rounds if r.concave and not r.is_cone and math.pi * 0.99 <= r.turn <= math.pi * 1.01]
+    found = []
+    while ends:
+        one = ends.pop(0)
+
+        def faces(other: Round) -> bool:
+            way = [b - a for a, b in zip(one.centre, other.centre)]
+            return (other.axis == one.axis and sum(abs(d) > TOL for d in way) == 1
+                    and all(abs(a - b) < TOL for a, b in ((one.r, other.r), (one.lo, other.lo), (one.hi, other.hi)))
+                    and all(_dot(way, [0.0 if i == one.axis else (m - c) * sign for i, (m, c) in enumerate(zip(r.mark, r.centre))]) < 0
+                            for r, sign in ((one, 1), (other, -1))))
+
+        if other := min(filter(faces, ends), key=lambda r: math.dist(r.centre, one.centre), default=None):
+            ends.remove(other)
+            found.append((min(one, other, key=lambda r: r.centre), max(one, other, key=lambda r: r.centre)))
+    return found
+
+
 def _shoulder_radii(shape) -> list[tuple[int, tuple, float, float, float, int]]:
     """Fillets running round the outside of a turned part.
 
@@ -454,6 +474,8 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     in_hole = {id(r) for stack, *_ in holes for r in stack}
     sized = [(2 * r.r, r.concave) for r in rounds if not r.is_cone
              and (id(r) in in_hole if r.concave else r.turn >= 2 * math.pi * 0.99)]
+    slots = _slots(rounds)
+    sized += [(2 * one.r, True) for one, _ in slots]
     for fit in fits:
         if "ra_um" in fit:
             raise ValueError("fits takes diameter_mm and tolerance only. Write a roughness in notes, naming its surface.")
@@ -490,8 +512,12 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     for axis, centre, along, away, radius, faces in [] if bare else _shoulder_radii(shape):
         breaks[axis, centre, f"R{_num(radius)}"].append((along, away))
         freeform -= faces
+    for one, other in slots:
+        width = _diameter(2 * one.r, True, fits).removeprefix("%%c")
+        specs[one.axis, f"SLOT {width} x {_num(math.dist(one.centre, other.centre) + 2 * one.r)}"].append((one, ""))
+    in_slot = {id(r) for pair in slots for r in pair}
     for r in rounds:
-        if id(r) in in_hole:
+        if id(r) in in_hole | in_slot:
             continue
         if r.is_cone:
             if text := _chamfer(r, rounds):
@@ -515,7 +541,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         view = by_axis[axis]
         points = sorted({r.centre for r, _ in group})
         count = f"{len(group)}x " if len(group) > 1 else ""
-        mark = max((r.mark for r, _ in group), key=lambda m: view.flat(m)[1]) if text.startswith("R") else None
+        mark = max((r.mark for r, _ in group), key=lambda m: view.flat(m)[1]) if text.startswith(("R", "SLOT")) else None
         round_things = {r.centre for (a, _), g in specs.items() if a == axis for r, _ in g if r.turn >= math.tau * 0.99}
         on = _bolt_circle(points, round_things - set(points), view, {c for a, c in round_centres if a == axis}
                           ) if group[0][0].concave and group[0][0].turn >= math.tau * 0.99 and len(points) == len(group) else None
@@ -524,7 +550,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         view.callouts.append(Callout(count + text, points, group[0][0].r, mark, on and on[:2]))
         if on:
             continue  # the circle locates them
-        # The two half-round ends of a slot are located like holes.
+        # One end of a slot is located like a hole; its length gives the other.
         located = {r.centre for r, _ in group if r.turn >= math.pi * 0.99 and (r.concave or r.turn > math.pi * 1.98)}
         centres[axis] |= {p for p in located if (axis, p) not in round_centres}
 
@@ -678,6 +704,8 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     shape = import_step(step)
     if not shape.solids():
         raise ValueError("The geometry has no solid to draw.")
+    if info.get("part"):
+        shape = _squared(_the_part(shape, info["part"]["box"]))
     bounds = shape.bounding_box()
     box = (tuple(bounds.min), tuple(bounds.max))
     centre = tuple((a + b) / 2 for a, b in zip(*box))
@@ -715,6 +743,8 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         lines.append(f"Holes: X to the right and Y up from the {info['hole_table'].replace('_', ' ')} corner of each view.")
     if any("°" in (p.get("saw") or "") for p in parts):
         lines.append("Saw angles are measured off a square cut, lengths from tip to tip.")
+    if info.get("part"):
+        lines.append(f"Quantity: {info['part']['quantity']}")
     lines += ["Without a dimension on this sheet:", *missing] if missing else []
     scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + table)
     k = 1 / scale
@@ -890,6 +920,37 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
                             "size": h["size"].replace("%%c", "Ø").replace("%%d", "°")} for h in holes]} if holes else {}),
         "warnings": warnings,
     }
+
+
+def _the_part(shape, box: list[float]):
+    def off(solid) -> float:
+        own = solid.bounding_box()
+        return max(abs(a - b) for a, b in zip((*own.min, *own.max), box))
+
+    solid = min(shape.solids(), key=off)
+    if off(solid) > 0.05:
+        raise ValueError("The part was not found in the geometry. Rebuild the model and draw it again.")
+    return solid
+
+
+def _squared(solid):
+    """Turn a part that lies askew in its assembly, such as a brace, square to the views."""
+    from build123d import GeomType, Plane, Vector
+
+    areas: list[list] = []
+    for face in solid.faces().filter_by(GeomType.PLANE):
+        normal = tuple(face.normal_at())
+        same = next((item for item in areas if abs(_dot(item[1], normal)) > 1 - 1e-9), None)
+        if same:
+            same[0] += face.area
+        else:
+            areas.append([face.area, normal])
+    areas.sort(key=lambda item: -item[0])
+    first = areas[0][1] if areas else None
+    second = next((n for _, n in areas if abs(_dot(n, first)) < 1e-6), None)
+    if second is None or all(max(map(abs, n)) > 1 - 1e-9 for n in (first, second)):
+        return solid
+    return Plane((0, 0, 0), x_dir=Vector(*_cross(first, second)), z_dir=Vector(*first)).to_local_coords(solid)
 
 
 def _place(value: float) -> str:
