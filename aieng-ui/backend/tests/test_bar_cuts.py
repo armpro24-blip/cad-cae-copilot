@@ -103,3 +103,30 @@ def test_the_parts_list_tells_the_saw_how_to_cut_each_bar(workbench, tmp_path: P
     runtime.invoke_tool("aieng.convert", {"project_id": taken, "sourcePath": str(step)})
     # STEP keeps one name for a part that is used twice.
     assert sorted(_listed(taken, tmp_path).values()) == sorted(rebuilt.values())
+
+
+TURNED = """
+from build123d import *
+parts = {
+    "pin": Cylinder(9, 50),
+    "collar": Pos(60, 0, 0) * (Rot(0, 90, 0) * (Cylinder(15, 10) - Cylinder(8, 10))),
+    "stepped": Pos(120, 0, 0) * (Cylinder(10, 20) + Pos(0, 0, 20) * Cylinder(6, 20)),
+    "foot": Pos(180, 0, 0) * (Box(30, 30, 5) + Pos(0, 0, 10) * Cylinder(15, 15)),
+    "half": Pos(240, 0, 0) * (Cylinder(15, 8) - Pos(20, 0, 0) * Box(40, 40, 20)),
+}
+for name, part in parts.items():
+    part.label = name
+result = Compound(children=list(parts.values()))
+"""
+
+
+def test_turned_parts_are_listed_by_diameter_and_length(workbench, tmp_path: Path) -> None:
+    """The saw and the lathe want a diameter. A square foot with a round boss of its own width is no turned part."""
+    built = runtime.invoke_tool("aieng.create_project", {"name": "Turned"})["id"]
+    made = runtime.invoke_tool("cad.execute_build123d", {"project_id": built, "code": TURNED})
+    assert made["status"] != "error", made
+    wanted = tmp_path / "turned.csv"
+    runtime.invoke_tool("generate_bom", {"project_id": built, "output_path": str(wanted)})
+    with wanted.open(encoding="utf-8-sig", newline="") as file:
+        sizes = {row["part_name"]: row["size_mm"] for row in csv.DictReader(file)}
+    assert sizes == {"pin": "Ø18 x 50", "collar": "Ø30 x 10", "stepped": "Ø20 x 40", "foot": "30 x 30 x 20", "half": "15 x 30 x 8"}

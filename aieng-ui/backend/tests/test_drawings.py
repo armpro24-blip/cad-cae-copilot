@@ -841,6 +841,43 @@ result = Compound(children=parts)
     assert "other places of parts along Z in the front view" in sheet["not_dimensioned"]
 
 
+def test_equal_steps_of_a_stair_share_one_size(workbench) -> None:
+    """A stair of 17 treads gave the height of every second one, for three of them."""
+    sheet = runtime.invoke_tool("cad.generate_drawing", {"parts_list": True, "project_id": _project("""
+from build123d import *
+RISE, parts = 500 / 3, []
+def add(label, size, at):
+    parts.append(Pos(*at) * Box(*size, align=(Align.MIN, Align.MIN, Align.MIN))); parts[-1].label = label
+for i in range(1, 11):
+    add(f"tread_{i}", (900, 270, 5), (0, 270 * i, RISE * i - 5))
+    add(f"bracket_{i}", (40, 200, 30 + i * i), (0, 270 * i, RISE * i - 35 - i * i))
+    add(f"bar_{i}", (12, 12, 800 + 7 * i * i), (0, 270 * i, RISE * i))
+add("floor", (900, 200, 10), (0, 0, 0))
+result = Compound(children=parts)
+""", "Compound")})["drawing"]
+    assert {166.667, 1500.0} <= set(sheet["dimensions_mm"]["front"]), sheet
+    assert not {333.333, 500.0} & set(sheet["dimensions_mm"]["front"])
+
+
+def test_a_stack_of_turned_parts_keeps_its_diameters_in_the_parts_list(workbench) -> None:
+    """Thirteen leaders ran to the one centre of a screw jack."""
+    import ezdxf
+
+    sheet = runtime.invoke_tool("cad.generate_drawing", {"parts_list": True, "project_id": _project("""
+from build123d import *
+foot = Pos(0, 0, 5) * Cylinder(60, 10)
+tube = Pos(0, 0, 60) * (Cylinder(28, 100) - Cylinder(20, 100))
+screw = Pos(0, 0, 70) * Cylinder(12, 120)
+head = Pos(0, 0, 140) * Cylinder(22, 20)
+foot.label, tube.label, screw.label, head.label = "foot", "tube", "screw", "head"
+result = Compound(children=[foot, tube, screw, head])
+""", "Compound")})["drawing"]
+    texts = [t.dxf.text for t in ezdxf.readfile(sheet["dxf_path"]).modelspace().query("TEXT")]
+    assert [t for t in texts if t.startswith("%%c") and " x " not in t] == ["%%c120"], texts
+    assert {"Ø120 x 10", "Ø24 x 120", "Ø44 x 20"} <= {t.replace("%%c", "Ø").replace(", L=", " x ") for t in texts}, texts
+    assert any("which their own drawings give" in n for n in sheet["not_dimensioned"])
+
+
 def test_a_section_shows_the_inside(workbench) -> None:
     """Oil passages and stepped bores were only to be seen as dashed lines."""
     import ezdxf

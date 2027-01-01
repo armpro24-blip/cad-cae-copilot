@@ -109,6 +109,8 @@ def _centre_of_mass(step: bytes, topology: dict[str, Any], items: list[dict[str,
 
 
 def _bom_line_items(bom: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from .part_table import size_text
+
     rows: list[dict[str, Any]] = []
     for idx, item in enumerate(bom, start=1):
         saw = item.get("saw") or {}
@@ -122,7 +124,7 @@ def _bom_line_items(bom: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "canonical_type": item.get("canonical_type", "") or "",
             "designation": item.get("designation", "") or "",
             "source_library": item.get("source_library", "") or "",
-            "size_mm": " x ".join(f"{side:g}" for side in item.get("size_mm") or []),
+            "size_mm": size_text(item),
             "volume_mm3": item.get("volume_mm3", ""),
             "unit_weight_kg": item.get("unit_weight_kg", ""),
             "profile": saw.get("profile", ""),
@@ -904,11 +906,11 @@ def generate_bom(
     listed = {item["part_name"] for item in items}
     for item in items:
         if (row := measured.get(item["part_name"])) and row["quantity"] == 1:
-            item.update({key: row[key] for key in ("size_mm", "volume_mm3", "saw") if key in row})
+            item.update({key: row[key] for key in ("size_mm", "round_mm", "volume_mm3", "saw") if key in row})
     for row in solids:
         if row["name"] not in listed and (not has_parts or row["name"] not in row["bodies"]):
             items.append({"part_name": row["name"], "part_type": "body", "material": "",
-                          **{key: row[key] for key in ("quantity", "bodies", "size_mm", "volume_mm3", "saw") if key in row}})
+                          **{key: row[key] for key in ("quantity", "bodies", "size_mm", "round_mm", "volume_mm3", "saw") if key in row}})
     if not has_parts and any(row["quantity"] > 1 for row in solids):
         warnings.append({"kind": "equal_bodies", "message":
                          "Bodies with equal volume and area count as one part. Check left and right-hand parts."})

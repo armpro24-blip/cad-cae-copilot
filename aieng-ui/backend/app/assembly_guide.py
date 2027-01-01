@@ -344,7 +344,7 @@ def _wrap(text: str, width: int) -> list[str]:
 def _parts_rows(parts: list[dict], columns: list[str]) -> tuple[list[str], list[float], list[list[str]], list[float]]:
     """Heads, widths, cells and row heights of the parts list; without materials it has no such column."""
     rows = [[str(p["item"]), str(p["quantity"]), "\n".join(textwrap.wrap(p["name"], 36)),
-             " x ".join(f"{v:g}" for v in p["size_mm"]), "\n".join(textwrap.wrap(p["material"] or "", 20))] for p in parts]
+             ("Ø" if p.get("round_mm") else "") + " x ".join(f"{v:g}" for v in p.get("round_mm") or p["size_mm"]), "\n".join(textwrap.wrap(p["material"] or "", 20))] for p in parts]
     widths = [0.08, 0.08, 0.4, 0.26, 0.18]
     if not any(row[-1] for row in rows):
         rows, columns, widths = [row[:-1] for row in rows], columns[:-1], [0.08, 0.08, 0.5, 0.34]

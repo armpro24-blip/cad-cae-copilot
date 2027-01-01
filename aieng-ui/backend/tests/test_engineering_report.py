@@ -1351,3 +1351,52 @@ def test_a_list_item_keeps_its_second_line() -> None:
     shown = _render_markdown_subset("Given\n- X = 2a/p + 42\n  = 106.4 links\n- a = 2*3*4, *about* 24 mm\nDone", "<br>")
     assert shown.split("\n") == ["<p>Given</p>", "<ul><li>X = 2a/p + 42<br>= 106.4 links</li><li>a = 2*3*4, <em>about</em> 24 mm</li></ul>",
                                  "<p>Done</p>"]
+
+
+OFFER = """# Quotation
+
+| Rate | Value | Unit |
+|---|---|---|
+| Machine rate | 75 | EUR/h |
+| Pieces | 50 | |
+| **Overhead** | 10 | % |
+
+| Operation | Time | Set-up | Cost |
+|---|---|---|---|
+| 10 Milling | 9.2 | 90 | =([@Time]+[@Set-up]/[Pieces])/60*[Machine rate] |
+| 20 Drilling | 2.8 | 60 | =([@Time] + [@Set-up] / [Pieces]) / 60 * [Machine rate] |
+| Each piece | =SUM([Time]) | | =SUM([Cost])*(1+[Overhead]%) |
+| Whole order | | | =ROUNDUP([Each piece][Cost]*[Pieces]; 0) |
+| Dear? | | | =IF([Whole order]>800,"yes","no") |
+| Bolt | = 1962/27.5 [MPa] | = 200 x 9.81 | -12.5 |
+"""
+
+
+def test_a_price_in_excel_follows_its_rates(tmp_path: Path) -> None:
+    """A quotation whose rates the customer changes came with fixed numbers."""
+    import zipfile
+
+    from app import runtime as rt
+
+    create_app(_make_settings(tmp_path))
+    pid = rt.invoke_tool("aieng.create_project", {"name": "quotation"})["id"]
+
+    def sheet(text: str, name: str = "offer.xlsx"):
+        return rt.invoke_tool("report.generate", {"project_id": pid, "calculation": text, "output_path": str(tmp_path / name)})
+
+    made = sheet(OFFER)
+    # (9.2 + 90/50)/60*75 = 13.75 and (2.8 + 60/50)/60*75 = 5.00; with 10 % 20.625 each, 1031.25 for 50.
+    assert made["calculated"] == {"10 Milling / Cost": 13.75, "20 Drilling / Cost": 5.0, "Each piece / Time": 12.0,
+                                  "Each piece / Cost": 20.625, "Whole order / Cost": 1032.0, "Dear? / Cost": "yes"}, made
+    cells = zipfile.ZipFile(tmp_path / "offer.xlsx").read("xl/worksheets/sheet1.xml").decode()
+    assert "<f>(B9+C9/B5)/60*B4</f><v>13.75</v>" in cells and "<f>SUM(B9:B10)</f>" in cells
+    assert "<f>SUM(D9:D10)*(1+B6%)</f>" in cells and "<f>ROUNDUP(D11*B5,0)</f>" in cells
+    assert "= 1962/27.5 [MPa]" in cells and "= 200 x 9.81" in cells
+
+    for wrong, said in (("=[Machine rat]*2", "no row or column"), ("=[Each piece][Cots]", "no such column"), ("=[Machine rate][Unit]*2", "holds the text"),
+                        ("=[Dear now]+1", "no row or column"), ("=1/0", "division by zero"), ("=D14", "refers to itself")):
+        refused = sheet(OFFER.replace("| -12.5 |", f"| {wrong} |"))
+        assert refused["status"] == "error" and said in refused["message"], (wrong, refused)
+    assert "in an .xlsx only" in sheet(OFFER, "offer.pdf")["message"]
+    assert "fixed" in sheet("| A | B |\n|---|---|\n| x | 2 |")["calculated"]
+    assert sheet("| A | B |\n|---|---|\n| x | =2*FOO([x]) |")["stayed_text"] == ["=2*FOO([x])"]

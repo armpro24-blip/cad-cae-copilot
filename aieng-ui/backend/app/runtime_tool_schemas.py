@@ -1093,7 +1093,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "properties": {
                         "hole_diameter_mm": {"type": "number"},
                         "thread": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ./-]{0,19}$",
-                                   "description": "e.g. M8 or M8x1.25-6H"},
+                                   "description": "M8 or M8x1.25-6H"},
                     },
                     "additionalProperties": False,
                 },
@@ -1168,16 +1168,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
             },
             "output_path": {"type": "string", "description": "The user's full path. Replaces format. .pdf, .html or .xlsx (a worksheet of the calculation)."},
-            "calculation": {"type": "string", "description": "Hand calculation as Markdown: formulas, values, result; or any other table. A line [picture] shows the model large. Needs no geometry."},
+            "calculation": {"type": "string", "description": "Hand calculation as Markdown: formulas, values, result; or any other table. A line [picture] shows the model large. Needs no geometry. In .xlsx write results as formulas: =[Rate]*[@Time] with [row], [row][column], [@column] of this row, SUM([column]) above; units in a cell of their own."},
             "format": {
                 "type": "string",
                 "enum": ["html", "pdf"],
                 "description": "pdf needs Chrome or Edge.",
             },
-            "include_html": {
-                "type": "boolean",
-                "description": "Also return the HTML.",
-            },
+            "include_html": {"type": "boolean"},
         },
         "additionalProperties": True,
         "description": (
@@ -1187,14 +1184,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "aieng.value_demo_check": {
         "type": "object",
         "properties": {
-            "project_id": {
-                "type": "string",
-                "description": "Project to check.",
-            },
-            "package_path": {
-                "type": "string",
-                "description": "Or the path of a package.",
-            },
+            "project_id": {"type": "string"},
+            "package_path": {"type": "string"},
         },
         "additionalProperties": True,
         "description": (
@@ -1208,7 +1199,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "status": {
                 "type": "object",
-                "description": "Per-category validation status fields to merge.",
+                "description": "Fields to merge.",
             },
         },
         "additionalProperties": True,
