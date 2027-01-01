@@ -397,12 +397,12 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         except ValueError as exc:
             return {"status": "error", "code": "invalid_output_path", "message": str(exc)}
         project = project_dir(active_settings, str(inp.get("project_id") or ""))
-        if inp.get("assembly_steps"):
+        if inp.get("assembly_steps") or inp.get("exploded"):
             try:
                 guide = drawings.assembly_guide(active_settings, str(inp.get("project_id") or ""), inp)
             except drawings.DrawingError as exc:
                 return {"status": "error", "code": "drawing_failed", "message": str(exc)}
-            return {"status": "completed", "instructions": guide, "message": "Made for the model as it is now; call again after a change.",
+            return {"status": "completed", "instructions" if inp.get("assembly_steps") else "exploded": guide, "message": "Made for the model as it is now; call again after a change.",
                     **(place(Path(guide["pdf_path"]).read_bytes(), wanted, project) if wanted
                        else copies(active_settings, inp["project_id"], [guide["pdf_path"]], prefix=True))}
         try:
@@ -432,8 +432,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cad.generate_drawing",
         _tool_cad_generate_drawing,
         description=(
-            "Write auto-updating PDF/DXF workshop drawing, or assembly "
-            "instructions with pictures, to drawings/. Disclose not_dimensioned. No GD&T."
+            "Write auto-updating PDF/DXF workshop drawing, picture assembly "
+            "instructions or exploded view to drawings/. Disclose not_dimensioned. No GD&T."
         ),
         input_schema=_schema("cad.generate_drawing"),
     )

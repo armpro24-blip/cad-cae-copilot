@@ -175,7 +175,8 @@ def _drawn(script: str, files: list[Path], timeout: int | None = None) -> None:
 
 
 def assembly_guide(settings: Any, project_id: str, options: dict[str, Any]) -> dict[str, Any]:
-    """Write drawings/assembly.pdf: the parts list, then a picture with its text for each of ``assembly_steps``."""
+    """Write drawings/assembly.pdf: the parts list, then a picture with its text for each of ``assembly_steps``.
+    With ``exploded`` write drawings/exploded.pdf: one picture of all parts pulled apart, with item numbers and the parts list."""
     package, member, shown = _source(settings, project_id, {"title": options.get("title"), "parts_list": True,
                                                             "material": options.get("material")})
     with zipfile.ZipFile(package) as zf:
@@ -203,9 +204,11 @@ def assembly_guide(settings: Any, project_id: str, options: dict[str, Any]) -> d
 
     steps = [{"text": str(one.get("text") or ""), "from": one.get("from"),
               "parts": [taken(str(name), i) for name in one.get("parts") or []]}
-             for i, one in enumerate(options["assembly_steps"], 1)]
+             for i, one in enumerate(options.get("assembly_steps") or [], 1)]
     if empty := [str(i) for i, one in enumerate(steps, 1) if not one["parts"]]:
         raise DrawingError(f"Step {', '.join(empty)} adds no part. Put its text into the step before.")
+    if not steps and sum(part["quantity"] for part in parts) < 2:
+        raise DrawingError("An exploded view needs at least two parts.")
     folder = _folder(settings, project_id)
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="aieng_guide_") as tmp:
@@ -215,12 +218,12 @@ def assembly_guide(settings: Any, project_id: str, options: dict[str, Any]) -> d
                                         "parts": parts, "steps": steps}), "utf-8")
         _drawn("assembly_guide.py", files)
         record = json.loads(files[3].read_text("utf-8"))
-        pdf = folder / "assembly.pdf"
+        pdf = folder / ("assembly.pdf" if steps else "exploded.pdf")
         try:
             pdf.write_bytes(files[1].read_bytes())
         except PermissionError as exc:
-            raise DrawingError("assembly.pdf is open in another program; close it and try again.") from exc
-    if missing := [part["name"] for part in parts if left[part["item"]]]:
+            raise DrawingError(f"{pdf.name} is open in another program; close it and try again.") from exc
+    if steps and (missing := [part["name"] for part in parts if left[part["item"]]]):
         record["warnings"].append(f"In no step, so the worker never sees them fitted: {', '.join(missing)}.")
     return {**record, "pdf_path": str(pdf)}
 
@@ -283,8 +286,8 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
         record["warnings"] += _only_in_notes(shown)
         if options.get("inspection"):
             sizes = inspection_sheet.rows(record, shown.get("general_tolerance"))
-            test_sheet.write_bytes(inspection_sheet.write(record, shown, sizes))
-            record["inspection"] = {"rows": len(sizes)}
+            test_sheet.write_bytes(inspection_sheet.write(record, shown, sizes, pieces := int(options["inspection"])))
+            record["inspection"] = {"rows": len(sizes), "pieces": pieces, "excel_works_out": "OK or NOT OK for every size and every whole piece"}
             if bare := [row["no"] for row in sizes if not row["limits"] and row.get("remark") != "Gauge"]:
                 record["inspection"]["without_limits"] = bare
                 if not shown.get("general_tolerance"):

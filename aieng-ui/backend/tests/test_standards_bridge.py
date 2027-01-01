@@ -202,10 +202,11 @@ def test_generate_bom_xlsx_export_is_openxml_workbook(tmp_path: Path) -> None:
         assert "xl/workbook.xml" in names
         assert "xl/worksheets/sheet1.xml" in names
         sheet = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
-    assert "line_no" in sheet
+    assert "Designation" in sheet and "M6" in sheet
+    assert "bd_warehouse" not in sheet and "Cut length" not in sheet  # nothing a buyer needs, and nothing at all
     assert "washer_M6" in sheet
     assert "base_plate" in sheet
-    assert "total_parts" in sheet
+    assert "Parts in all" in sheet
 
 
 def test_to_bom_frontend_payload_maps_to_camelcase_shape() -> None:

@@ -200,6 +200,7 @@ class View:
     callouts: list[Callout] = field(default_factory=list)
     holes: list[dict] = field(default_factory=list)  # with a hole table: label, point, r, x, y, size
     corner: tuple = ()  # and the corner that X and Y start from
+    rings: list[tuple] = field(default_factory=list)  # with a hole table: the holes on a bolt circle, its centre and radius
     lo: tuple = ()
     hi: tuple = ()
     at: tuple = (0.0, 0.0)
@@ -505,7 +506,9 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                 beside = [c + (one.r - 10 * TOL if i == (axis + 1) % 3 else 0) for i, c in enumerate(centre)]
                 ends = [tuple(z if i == axis else c for i, c in enumerate(beside)) for z in (mouth + way * 10 * TOL, end)]
                 if in_air(ends):
-                    return f"{_diameter(2 * one.r, True, fits)} x {_len(one.hi - one.lo)} DEEP", way
+                    ring = any(not r.concave and r.complete and (r.axis, r.centre) == (axis, centre) and one.r / 2 < r.r < one.r
+                               and r.lo < one.lo + TOL and r.hi > one.hi - TOL for r in rounds)
+                    return f"{'GROOVE ' if ring else ''}{_diameter(2 * one.r, True, fits)} x {_len(one.hi - one.lo)} DEEP", way
             return None
 
         def in_order(stack: list[Round], from_lo: bool) -> str:
@@ -907,7 +910,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
 
     specs: dict[tuple, list[tuple[Round, str]]] = defaultdict(list)
     if corner:
-        _number_holes(holes, views, corner)
+        _number_holes(holes, views, corner, {(r.axis, r.centre) for r in rounds if r.turn >= math.tau * 0.99}, round_centres)
     for stack, text, mouth in [] if corner else holes:
         text += _far(by_axis[stack[0].axis], mouth)
         specs[stack[0].axis, text].append((min([r for r in stack if not r.is_cone] or stack, key=lambda r: r.r), text))
@@ -1022,7 +1025,15 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
                         view.to_middles = "XYZ"[axis] if places - spots else ""
                         break
                 if middles and not view.to_middles:
-                    missing.append(f"places of parts along {'XYZ'[axis]} in the {view.name} view")
+                    # At least the large faces, such as the treads of steps: the higher of those that lie close together.
+                    large: list[float] = []
+                    for o in sorted(steps, key=lambda o: -steps[o]):
+                        o = o if horizontal else max(p for p in steps if 0 <= p - o <= size[axis] / 20)
+                        if len(large) < room // 2 and all(abs(o - p) > size[axis] / 20 for p in [*large, 0.0, size[axis]]):
+                            large.append(o)
+                    if fits_here and len(single) + len(evenly) + len(large) <= room:
+                        single |= set(large)
+                    missing.append(f"{'other ' if single & set(large) else ''}places of parts along {'XYZ'[axis]} in the {view.name} view")
                 if not fits_here:
                     missing.append(f"places of holes along {'XYZ'[axis]} in the {view.name} view")
                     single, evenly = set(), []
@@ -1157,7 +1168,7 @@ def _lines_of_holes(at: list[tuple]) -> list[list[tuple]]:
     return min(found, key=len)
 
 
-def _number_holes(holes: list[tuple], views: list[View], corner: str) -> None:
+def _number_holes(holes: list[tuple], views: list[View], corner: str, centres: set[tuple], round_centres: set[tuple]) -> None:
     """Letter for each size, number for each hole, and its place from the corner as that view shows it."""
     letters = iter("ABCDEFGHJKLMNPQRSTUVWXYZ")
     for view in views:
@@ -1172,6 +1183,10 @@ def _number_holes(holes: list[tuple], views: list[View], corner: str) -> None:
             letter = next(letters, None)
             if letter is None:
                 raise ValueError("The part has more than 24 kinds of holes. Draw it without hole_table.")
+            points = [stack[0].centre for stack, _ in group]
+            if ring := _bolt_circle(points, {c for a, c in centres if a == view.axis} - set(points), view,
+                                    {c for a, c in round_centres if a == view.axis}):
+                view.rings.append((f"{letter}1 to {letter}{len(group)}", *ring[:2]))
             at = [(view.flat(stack[0].centre), stack, far) for stack, far in group]
             lines = _lines_of_holes(at)
             lines.sort(key=lambda line: (round(line[0][0][0] - view.corner[0], 3), round(line[0][0][1] - view.corner[1], 3)))
@@ -1213,7 +1228,8 @@ def _text_width(text: str) -> float:
     from ezdxf.fonts import fonts
 
     _use_bundled_font()
-    return fonts.make_font(FONT, TEXT).text_width(text.replace("%%c", "Ø").replace("%%d", "°"))
+    # The font has no Chinese; such a character is as wide as a W.
+    return fonts.make_font(FONT, TEXT).text_width(re.sub(r"[\u2e80-\uffff]", "W", text.replace("%%c", "Ø").replace("%%d", "°")))
 
 
 def _outside_width(size: Size, k: float, tagged: bool = False) -> float:
@@ -1732,6 +1748,10 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
              for line in _wrapped(note)]
     if holes:
         lines.append(f"Holes: X to the right and Y up from the {info['hole_table'].replace('_', ' ')} corner of each view.")
+        for view in views:
+            for names, middle, radius in view.rings:
+                x, y = (_place(round(a - b, 3)) for a, b in zip(view.flat(middle), view.corner))
+                lines.append(f"{names}: evenly spaced on a %%c{_len(2 * radius)} bolt circle round X {x}, Y {y}.")
     if not _inch and any("°" in (p.get("saw") or "") for p in parts):
         lines.append("Saw angles are measured off a square cut, lengths from tip to tip.")
     if info.get("part"):
@@ -1956,6 +1976,9 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             here = [h["hole"] for h in view.holes if h["hole"] in ends and math.dist(h["point"], hole["point"]) < k]  # one behind another
             if here[0] == hole["hole"]:
                 text((cx + off, cy + off), " ".join(here), 2.5, layer="DIMENSIONS")
+        for _, middle, radius in view.rings:
+            msp.add_circle(view.place(view.flat(tuple(centre[i] if i == view.axis else c for i, c in enumerate(middle)))), radius,
+                           dxfattribs={"layer": "CENTRE"})
         if view.holes:
             cx, cy = view.place(view.corner)
             msp.add_circle((cx, cy), 1.5 * k, dxfattribs=on)
@@ -2149,7 +2172,7 @@ def _balloons(shape, parts: list[dict], eye, centre, on_sheet, aside: float, mid
     placed = []
     for side in (-1, 1):
         group, x = [f for f in found if (f[1][0] > middle.X) == (side > 0)], middle.X + side * aside
-        step = min(4 * BALLOON * k, (picture[3] - picture[1]) / max(len(group), 1))
+        step = max(2.1 * BALLOON * k, min(4 * BALLOON * k, (picture[3] - picture[1]) / max(len(group), 1)))
         for i, (item, tip) in enumerate(sorted(group, key=lambda f: -f[1][1])):
             placed.append((item, tip, (x, middle.Y + ((len(group) - 1) / 2 - i) * step)))
     return sorted(placed)

@@ -18,7 +18,7 @@ def _sizes(segment: str) -> list[tuple[str, str, float, str, float]] | None:
     """What one piece of a callout gives to measure: name, kind, nominal, its own tolerance, shorter side of an angle."""
     if segment in ("FROM FAR SIDE", "DRILL TIP"):
         return []
-    if m := re.fullmatch(rf"(?P<name>CBORE |CSK )?Ø(?P<d>{_N}){_TOL}(?P<how> THRU(?: (?:ONE|BOTH|ALL) WALLS?)?)?(?: x (?P<long>{_N})(?P<deg>°)?(?: DEEP(?: INTO CROSS HOLE)?)?)?"
+    if m := re.fullmatch(rf"(?P<name>CBORE |CSK |GROOVE )?Ø(?P<d>{_N}){_TOL}(?P<how> THRU(?: (?:ONE|BOTH|ALL) WALLS?)?)?(?: x (?P<long>{_N})(?P<deg>°)?(?: DEEP(?: INTO CROSS HOLE)?)?)?"
                          rf"(?: ON Ø(?P<circle>{_N}) BOLT CIRCLE)?", segment):
         what = {"CBORE ": "Counterbore ", "CSK ": "Countersink "}.get(m["name"], "")
         found = [(f"{what}{'d' if what else 'D'}iameter", "length", float(m["d"]), m["tol"] or "", 0.0)]
@@ -98,15 +98,18 @@ def rows(sheet: dict[str, Any], note: str | None) -> list[dict[str, Any]]:
     return found
 
 
-def write(sheet: dict[str, Any], shown: dict[str, Any], measured: list[dict[str, Any]]) -> bytes:
-    """The rows as an Excel file that calculates OK or NOT OK from the reading."""
+def write(sheet: dict[str, Any], shown: dict[str, Any], measured: list[dict[str, Any]], pieces: int = 1) -> bytes:
+    """The rows as an Excel file that calculates OK or NOT OK from the readings, for each size and for each piece."""
     note = shown.get("general_tolerance")
+    at = [name for name, _ in _COLUMNS].index("Measured")
+    columns = [*_COLUMNS[:at], *([_COLUMNS[at]] if pieces == 1 else [(f"Piece {i}", 10) for i in range(1, pieces + 1)]), *_COLUMNS[at + 1:]]
     head = [["Inspection sheet", "", shown.get("title") or ""], ["Drawing no.", "", shown.get("drawing_number") or "-"],
             ["Model revision", "", shown.get("revision") or "-"], ["Material", "", shown.get("material") or "-"],
             ["General tolerance", "", note or "none given: fill in the limits"],
-            ["Part / serial no.", "", "", "", "", "Inspected by", "", "", "Date"], []]
+            ["Part / serial no." if pieces == 1 else "Order / batch no.", "", "", "", "", "Inspected by", "", "", "Date"], []]
     start = len(head) + 1
-    low, high, read = (column(1 + [name for name, _ in _COLUMNS].index(n)) for n in ("Lower limit", "Upper limit", "Measured"))
+    last = start + len(measured)
+    low, high, first, end = column(at - 1), column(at), column(at + 1), column(at + pieces)
     body = []
     for number, row in enumerate(measured, start + 1):
         limits = row["limits"]
@@ -114,11 +117,27 @@ def write(sheet: dict[str, Any], shown: dict[str, Any], measured: list[dict[str,
         tolerance = row["tolerance"] or (
             "" if not limits else f"±{limits[1]:g}" if row["unit"] == "mm" else
             f"±{limits[1]:g}°" if limits[1] >= 1 else f"±{limits[1] * 60:.0f}'")
-        check = Formula(f'IF(OR({read}{number}="",{low}{number}="",{high}{number}=""),"",'
-                        f'IF(AND({read}{number}>={low}{number},{read}{number}<={high}{number}),"OK","NOT OK"))')
-        body.append([row["no"], row["view"], row["feature"], row["nominal"], row["unit"], tolerance, *ends, "", check, row.get("remark", "")])
+        read, lo, hi = f"{first}{number}:{end}{number}", f"{low}{number}", f"{high}{number}"
+        bad, good = f'COUNTIF({read},"NOT OK")', f'COUNTIF({read},"OK")'
+        if row.get("remark") != "Gauge":
+            bad = f'COUNTIF({read},"<"&{lo})+COUNTIF({read},">"&{hi})'
+            good = f"COUNT({read})"
+        check = f'IF({bad}>0,"NOT OK",IF({good}={pieces},"OK",""))'
+        if row.get("remark") != "Gauge":
+            check = f'IF(OR({lo}="",{hi}=""),"",{check})'
+        body.append([row["no"], row["view"], row["feature"], row["nominal"], row["unit"], tolerance, *ends, *[""] * pieces, Formula(check),
+                     row.get("remark", "")])
+    verdicts = []
+    for i in range(pieces):
+        read, lo, hi = (f"{c}{start + 1}:{c}{last}" for c in (column(at + 1 + i), low, high))
+        # A number with no limit beside it is not judged, and then neither is the piece.
+        verdicts.append(Formula(f'IF(SUMPRODUCT(ISNUMBER({read})*ISNUMBER({lo})*(({read}<{lo})+({read}>{hi})))+COUNTIF({read},"NOT OK")>0,"NOT OK",'
+                                f'IF(COUNTBLANK({read})+SUMPRODUCT(ISNUMBER({read})*(1-ISNUMBER({lo})))>0,"","OK"))'))
+    whole = [["", "", "Whole piece", "", "", "", "", "", *verdicts, "", ""]] if measured else []
     tail = [[], ["The numbers are those on the drawing."]]
+    if any(row.get("remark") == "Gauge" for row in measured):
+        tail.append(["For a gauge write OK or NOT OK."])
     if left_out := sheet.get("not_dimensioned"):
         tail.append([f"Not on the drawing and so not here: {'; '.join(left_out)}."])
-    return workbook([*head, [name for name, _ in _COLUMNS], *body, *tail], "Inspection", [width for _, width in _COLUMNS],
-                    (start, start + len(body)))
+    return workbook([*head, [name for name, _ in columns], *body, *whole, *tail], "Inspection", [width for _, width in columns],
+                    (start, last + len(whole)))
