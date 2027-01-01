@@ -365,16 +365,14 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "aieng.convert_file",
         _tool_convert_file,
         description=(
-            "No project. File + README.md in new sibling folder. Relay warnings. "
-            "Linear static/modal solids: keep mesh, material, supports, loads and bonds. "
-            "Unsupported items stop conversion (not_read). Say analysis wasn't opened in target. "
-            "step: checked STEP. Built-in: IGES, OpenCASCADE BREP (mm), FreeCAD. "
-            "cadmpeg: FreeCAD fallback, SOLIDWORKS, Inventor, NX, CATIA V5, Fusion, some Creo. "
-            "Assembly: ZIP/folder, no subdirs, only one .CATProduct + all matching single-solid .CATPart files "
-            "(V5R20 SP0 HF0). Max 16 parts, 64 instances, 16 MiB. Check placement; constraints and colours lost. "
-            "freecad: STEP boxes to editable features, optional vertical through holes. One standard install or trusted FREECAD_CMD path. "
-            "Check result target: step = checked STEP only. "
-            "flat: bent sheet (STEP/native part) to cutting DXF with bend lines."
+            "No project. New sibling folder + README. Relay warnings. "
+            "Linear static/modal solids: mesh, material, supports, loads, bonds. not_read stops. Say unopened in target. "
+            "step: checked STEP from IGES, OCC BREP (mm), FreeCAD; cadmpeg: FreeCAD fallback, SOLIDWORKS, Inventor, NX, "
+            "CATIA V5, Fusion, some Creo. Flat ZIP/folder: one CATProduct + all matching single-solid CATParts only "
+            "(V5R20 SP0 HF0; max 16 parts/64 instances/16 MiB). Verify placement; constraints/colours lost. "
+            "freecad: editable STEP boxes ± vertical through holes. One standard install or trusted FREECAD_CMD. "
+            "Check target: step = STEP only. flat: bent STEP/native sheet to cutting DXF + bends. "
+            "parts: STEP assembly to ZIP (STEPs, counts, placements). Not for release."
         ),
         input_schema=_schema("aieng.convert_file"),
     )

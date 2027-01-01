@@ -1039,10 +1039,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["source_path", "target"],
         "properties": {
-            "source_path": {"type": "string", "description": "Absolute. Abaqus/CalculiX .inp, Nastran .bdf/.dat/.nas, "
-                                                              "Ansys ds.dat/.cdb. step: .igs .iges .brep .brp .FCStd "
-                                                              ".sldprt .ipt .prt .CATPart .f3d or assembly. freecad: .step .stp."},
-            "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad", "flat"]},
+            "source_path": {"type": "string", "description": "Absolute. .inp .bdf .dat .nas .cdb; step: .igs .iges .brep .brp "
+                                                              ".FCStd .sldprt .ipt .prt .CATPart .f3d or assembly; freecad/parts: .step .stp."},
+            "target": {"type": "string", "enum": ["abaqus", "ansys", "nastran", "calculix", "step", "freecad", "flat", "parts"]},
+            "parts_projection": {"type": "string", "enum": ["first_angle", "third_angle"],
+                                 "description": "parts only: add draft PDF/DXF per part. Ask first."},
             "k_factor": {"type": "number", "description": "flat only: ask workshop. 0–1, default 0.5."},
             "file_case": {"type": "integer", "description": "Select subcase or step."},
             "mesh_only": {"type": "boolean", "description": "Missing material only. Get user consent in chat first. Not solvable as is."},
