@@ -92,6 +92,8 @@ on:
       - "aieng-ui/backend/app/cad_convert.py"
       - "aieng-ui/backend/app/step_check.py"
       - "aieng-ui/backend/tests/test_cad_convert.py"
+      - "aieng-ui/backend/tests/test_step_split.py"
+      - "aieng-ui/backend/tests/test_parts_delivery.py"
       - "aieng-ui/backend/app/analysis_import.py"
       - "aieng-ui/backend/tests/test_analysis_import.py"
       - "aieng-ui/backend/tests/test_requirement_verdict.py"
@@ -185,6 +187,8 @@ on:
       - "aieng-ui/backend/app/cad_convert.py"
       - "aieng-ui/backend/app/step_check.py"
       - "aieng-ui/backend/tests/test_cad_convert.py"
+      - "aieng-ui/backend/tests/test_step_split.py"
+      - "aieng-ui/backend/tests/test_parts_delivery.py"
       - "aieng-ui/backend/app/analysis_import.py"
       - "aieng-ui/backend/tests/test_analysis_import.py"
       - "aieng-ui/backend/tests/test_requirement_verdict.py"
@@ -291,7 +295,7 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.suite != 'mcp-diagnostic' }}
         run: |
           python scripts/restore_solver_archives.py --check
-          pytest aieng-ui/backend/tests/test_package_conformance_ratchet.py                  aieng-ui/backend/tests/test_load_case_requirement.py aieng-ui/backend/tests/test_made_by.py aieng-ui/backend/tests/test_cad_import.py aieng-ui/backend/tests/test_drawing_reconstruction.py aieng-ui/backend/tests/test_analysis_import.py aieng-ui/backend/tests/test_analysis_convert.py -q -rs
+          pytest aieng-ui/backend/tests/test_package_conformance_ratchet.py                  aieng-ui/backend/tests/test_load_case_requirement.py aieng-ui/backend/tests/test_made_by.py aieng-ui/backend/tests/test_cad_import.py aieng-ui/backend/tests/test_drawing_reconstruction.py aieng-ui/backend/tests/test_analysis_import.py aieng-ui/backend/tests/test_analysis_convert.py aieng-ui/backend/tests/test_step_split.py aieng-ui/backend/tests/test_parts_delivery.py -q -rs
 
       # cadmpeg reads native CAD files. Users install it themselves, so it is no dependency here either.
       - name: Native CAD parts read by cadmpeg

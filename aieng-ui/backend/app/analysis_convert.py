@@ -607,6 +607,15 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
         mesh_only = inp.get("mesh_only", False)
         if not isinstance(mesh_only, bool) or mesh_only and target not in TARGETS:
             raise AnalysisImportError("mesh_only must be a boolean for an analysis target.")
+        if "parts_projection" in inp and (target != "parts" or inp["parts_projection"] not in ("first_angle", "third_angle")):
+            raise CadConvertError("bad_input", "parts_projection requires target parts and first_angle or third_angle.")
+        if target == "parts":
+            from . import parts_delivery
+
+            if any(inp.get(key) is not None for key in ("k_factor", "file_case")) or inp.get("accept_not_read"):
+                raise CadConvertError("bad_input", "For parts, the only conversion option is parts_projection.")
+            data, record = parts_delivery.package(source, inp.get("parts_projection"))
+            return _deliver(source, target, "parts.zip", data, parts_delivery.page, record)
         if target == "freecad":
             data, record = to_freecad(source)
             ext = "FCStd" if record["target"] == "freecad" else "step"
