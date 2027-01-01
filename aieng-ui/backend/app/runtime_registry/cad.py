@@ -365,10 +365,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "aieng.convert_file",
         _tool_convert_file,
         description=(
-            "New sibling folder. Relay warnings, not_read and unopened targets. Static/modal solids. "
-            "step: IGES/BREP(mm)/FCStd or cadmpeg native. CATProduct+CATParts flat ZIP/folder V5R20 SP0 HF0 only; "
-            "check positions, mates/colours lost. freecad: STEP boxes ± vertical bores. flat: bent sheet DXF. "
-            "parts: STEP assembly review ZIP, counts/placements. Ask for missing data."
+            "Sibling folder. Relay warnings/not_read and unopened targets. Static/modal solids. "
+            "STEP: IGES/BREP(mm)/FCStd/cadmpeg; flat CATProduct+CATParts V5R20 SP0 HF0 loses mates/colours. "
+            "freecad: STEP boxes ± vertical bores. flat: sheet DXF. parts: STEP review ZIP; "
+            "previous_step + revision resend changed solids only."
         ),
         input_schema=_schema("aieng.convert_file"),
     )

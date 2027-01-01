@@ -19,10 +19,14 @@ from OCP.TopLoc import TopLoc_Location
 from app import step_check
 
 
-def _split(source, out):
-    run = subprocess.run([sys.executable, step_check.__file__, "--split", source, out],
+def _run(*args):
+    run = subprocess.run([sys.executable, step_check.__file__, *args],
                          capture_output=True, timeout=30, check=True)
     return json.loads(run.stdout.splitlines()[-1])
+
+
+def _split(source, out):
+    return _run("--split", source, out)
 
 
 @pytest.fixture
@@ -92,4 +96,151 @@ def test_invalid_assembly(assembly, pattern, replacement, message):
     assert changed != data
     source.write_bytes(changed)
     assert message in _split(source, out)["problems"][0]
+    assert not list(out.iterdir())
+
+
+def _revision(path, instances, notch=1, rotated=()):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.gp import gp_Pnt, gp_Vec
+
+    doc, tool = step_check._document()
+    root = tool.NewShape()
+    TDataStd_Name.Set_s(root, TCollection_ExtendedString("unit"))
+    labels = {}
+    for name, occurrence, x in instances:
+        if name not in labels:
+            shape = BRepPrimAPI_MakeBox(10, 4, 2).Shape()
+            if name == "plate":
+                cutter = BRepPrimAPI_MakeBox(gp_Pnt(notch, 1, -1), 1, 1, 4).Shape()
+                shape = BRepAlgoAPI_Cut(shape, cutter).Shape()
+            labels[name] = tool.AddShape(shape, False)
+            TDataStd_Name.Set_s(labels[name], TCollection_ExtendedString(name))
+        tr = gp_Trsf()
+        tr.SetTranslation(gp_Vec(x, 0, 0))
+        if name in rotated:
+            tr.SetValues(0, -1, 0, 0, 1, 0, 0, x, 0, 0, 1, 0)
+        child = tool.AddComponent(root, labels[name], TopLoc_Location(tr))
+        TDataStd_Name.Set_s(child, TCollection_ExtendedString(occurrence))
+    tool.UpdateAssemblies()
+    writer = STEPCAFControl_Writer()
+    assert writer.Transfer(doc, STEPControl_AsIs)
+    assert writer.Write(str(path)) == IFSelect_RetDone
+    return path
+
+
+def test_changes_shared_equal_volume_and_bounds(tmp_path):
+    old = _revision(tmp_path / "old.step", [
+        ("plate", "a", 0), ("plate", "b", 20), ("base", "fixed", 40)])
+    new = _revision(tmp_path / "new.step", [
+        ("base", "fixed", 40), ("plate", "b", 21), ("plate", "a", 0)], notch=6)
+    out = tmp_path / "out"
+    out.mkdir()
+    result = _run("--changes", old, new, out)
+    assert result["parts"] == [
+        {"id": "P002", "name": "plate", "file": "P002.step", "quantity": 2},
+    ]
+    assert list(out.iterdir()) == [out / "P002.step"]
+    change, = result["changes"]
+    assert (change["name"], change["kind"]) == ("plate", "modified")
+    assert result["placements"] == change["after"]
+    for side, pid, xs in (("before", "P001", [0, 20]), ("after", "P002", [21, 0])):
+        rows = change[side]
+        assert [row["part"] for row in rows] == [pid, pid]
+        assert [row["matrix"][0][3] for row in rows] == xs
+
+
+def test_changes_new_and_removed_list_only(tmp_path):
+    old = _revision(tmp_path / "old.step", [("base", "a", 0), ("plate", "b", 20)])
+    new = _revision(tmp_path / "new.step", [("base", "a", 0), ("cap", "b", 20)])
+    out = tmp_path / "out"
+    out.mkdir()
+    result = _run("--changes", old, new, out)
+    assert result["parts"] == result["placements"] == []
+    assert not list(out.iterdir())
+    assert [(r["name"], r["kind"], len(r["before"]), len(r["after"])) for r in result["changes"]] == [
+        ("cap", "added", 0, 1), ("plate", "removed", 1, 0)]
+
+
+@pytest.mark.parametrize("instances, kind", [
+    ([("pin", "same", 20), ("pin", "same", 0)], None),
+    ([("pin", "same", 0), ("pin", "same", 21)], "placement"),
+    ([("pin", "other", 0), ("pin", "same", 20)], None),
+    ([("pin", "same", 0)], "quantity"),
+])
+def test_changes_occurrences_only(tmp_path, instances, kind):
+    original = [("pin", "same", 0), ("pin", "same", 20)]
+    base = ("base", "fixed", 40)
+    old = _revision(tmp_path / "old.step", [*original, base])
+    new = _revision(tmp_path / "new.step", [base, *instances])
+    out = tmp_path / "out"
+    out.mkdir()
+    result = _run("--changes", old, new, out)
+    assert result["parts"] == result["placements"] == result["warnings"] == []
+    assert not list(out.iterdir())
+    if kind is None:
+        assert result["changes"] == []
+    else:
+        change, = result["changes"]
+        assert (change["name"], change["kind"]) == ("pin", kind)
+        for side, expected in (("before", original), ("after", instances)):
+            assert [(r["path"][-1].partition(": ")[2], r["matrix"][0][3])
+                    for r in change[side]] == [(name, x) for _, name, x in expected]
+
+
+@pytest.mark.parametrize("rotated, expected", [
+    (["base", "pin"], []),
+    (["base"], [("base", "placement")]),
+])
+def test_changes_rotation(tmp_path, rotated, expected):
+    instances = [("base", "a", 0), ("pin", "b", 20)]
+    old = _revision(tmp_path / "old.step", instances)
+    new = _revision(tmp_path / "new.step", instances[::-1], rotated=rotated)
+    out = tmp_path / "out"
+    out.mkdir()
+    result = _run("--changes", old, new, out)
+    assert [(r["name"], r["kind"]) for r in result["changes"]] == expected
+    assert any("frame" in w for w in result["warnings"]) == (not expected)
+    assert not list(out.iterdir())
+
+
+def test_changes_unpaired_duplicate_names(assembly):
+    source, out = assembly
+    result = _run("--changes", source, source, out)
+    assert result["warnings"]
+    assert [(r["kind"], len(r["before"]), len(r["after"])) for r in result["changes"]] == [
+        ("unpaired", 2, 0), ("unpaired", 2, 0), ("unpaired", 0, 2), ("unpaired", 0, 2)]
+    assert not list(out.iterdir())
+
+
+@pytest.mark.parametrize("names", [["rod"], ["rod", "axle"]])
+def test_changes_possible_rename(tmp_path, names):
+    base = ("base", "fixed", 0)
+    old = _revision(tmp_path / "old.step", [base, ("bar", "a", 20)])
+    new = _revision(tmp_path / "new.step", [base, *((n, "a", 20 * i) for i, n in enumerate(names, 1))])
+    out = tmp_path / "out"
+    out.mkdir()
+    result = _run("--changes", old, new, out)
+    assert not list(out.iterdir())
+    assert result["warnings"]
+    assert {r["kind"] for r in result["changes"]} == {"unpaired"}
+    if len(names) == 1:
+        change, = result["changes"]
+        assert change["name"] == "rod" and change["before"] and change["after"]
+        assert any("bar" in w and "rod" in w for w in result["warnings"])
+    else:
+        assert [(r["name"], len(r["before"]), len(r["after"])) for r in result["changes"]] == [
+            ("axle", 0, 1), ("bar", 1, 0), ("rod", 0, 1)]
+
+
+def test_changes_product_id_fallback(tmp_path):
+    source = _revision(tmp_path / "source.step", [("pin", "a", 0), ("base", "b", 20)])
+    blank = tmp_path / "blank.step"
+    blank.write_bytes(source.read_bytes().replace(b"PRODUCT('pin','pin'", b"PRODUCT('pin',''"))
+    out = tmp_path / "out"
+    out.mkdir()
+    result = _run("--changes", source, blank, out)
+    assert result["changes"] == []
+    assert any("product IDs" in w for w in result["warnings"])
+    blank.write_bytes(blank.read_bytes().replace(b"PRODUCT('pin',''", b"PRODUCT('',''"))
+    assert "nonempty" in _run("--changes", source, blank, out)["problems"][0]
     assert not list(out.iterdir())
