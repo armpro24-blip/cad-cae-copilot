@@ -143,15 +143,6 @@ def bores(shape, height):
             raise ValueError("Incomplete bore")
     return sorted(areas)
 
-def dimensions(holes):
-    values = {}
-    for i, hole in enumerate(holes, 1):
-        for dimension, value in zip(("centre X", "centre Y", "diameter"), hole):
-            values[f"bore {i} {dimension}"] = value
-    if len(holes) == 2:
-        values["bore pitch"] = math.dist(holes[0][:2], holes[1][:2])
-    return values
-
 root = Path.cwd()
 source = Part.read(str(root / "solid.brep"))
 box = source.optimalBoundingBox(False, False)
@@ -185,9 +176,8 @@ if (not shape.isValid() or len(shape.Solids) != 1
         or abs(shape.Volume - source.Volume) > source.Volume * 1e-9
         or source.cut(shape).Solids or shape.cut(source).Solids):
     raise ValueError("Shape mismatch")
-expected = dimensions(holes)
-measured = dimensions(bores(shape, bounds.ZLength))
-if expected.keys() != measured.keys() or any(abs(measured[k] - expected[k]) > 1e-6 for k in expected):
+measured = bores(shape, bounds.ZLength)
+if len(measured) != len(holes) or any(math.dist(a, b) > 1e-6 for a, b in zip(measured, holes)):
     raise ValueError("Bore mismatch")
 version = ".".join(App.Version()[:3])
 (root / "checked.json").write_text(json.dumps([len(holes), shape.Volume, version, measured], allow_nan=False))
@@ -273,6 +263,30 @@ def _freecad(command: Path, folder: Path, script: str) -> None:
                    creationflags=flags, check=True)
 
 
+def _bore_checks(holes, label):
+    values = {}
+    for i, hole in enumerate(holes, 1):
+        for dimension, value in zip(("centre X", "centre Y", "diameter"), hole):
+            values[f"bore {i} {dimension}"] = value
+    if len(holes) == 2:
+        values["bore pitch"] = math.dist(holes[0][:2], holes[1][:2])
+    return [{"check": f"{label} {key} (mm)", "value": value} for key, value in values.items()]
+
+
+def _local_bores(solid: Path, record: dict) -> None:
+    """Only complete Z walls spanning the stock, not blind or interrupted bores."""
+    from .step_bore import _sites, solid_faces
+    from .step_check import _integrated_volume
+
+    shape = cad_import._read_brep(solid)
+    record["part"]["volume_mm3"] = round(_integrated_volume(shape), 6)
+    faces = solid_faces([shape])
+    holes = sorted((*xy, diameter) for axis, diameter, low, high, xy in _sites(faces)
+                   if axis == 2 and abs(high - low - record["part"]["size_mm"][2]) <= 1e-4)
+    if 0 < len(holes) <= 32:
+        record["checks"].extend(_bore_checks(holes, "STEP"))
+
+
 def to_freecad(source: Path) -> tuple[bytes, dict[str, Any]]:
     """Rebuild STEP stock, or return the unchanged checked STEP with a reason."""
     if not source.is_absolute() or source.suffix.lower() not in {".step", ".stp"} or not source.is_file():
@@ -304,11 +318,15 @@ def to_freecad(source: Path) -> tuple[bytes, dict[str, Any]]:
                     {"check": "Reopened in FreeCAD: size, placement and volume match; no solids in either difference",
                      "value": "passed"},
                     {"check": "Editable Stock box; through cuts (edit Hole radius or placement)", "value": holes}])
-                record["checks"].extend({"check": f"Reopened {key} (mm)", "value": value}
-                                        for key, value in measured.items())
+                record["checks"].extend(_bore_checks(measured, "Reopened"))
                 record["not_carried"][0] = "original sketches, feature history and design constraints"
                 record["warnings"] = ["These are new features, not recovered design intent. Hole positions are absolute."]
                 return data, record
+        if solid.is_file():
+            try:
+                _local_bores(solid, record)
+            except Exception:
+                record["warnings"].append("Local bore measurement unavailable. Check dimensions in the STEP file.")
         record["warnings"].insert(0, f"STEP only; no editable FreeCAD file. {reason}")
         return step.read_bytes(), record
 
