@@ -77,13 +77,13 @@ def test_imported_plan_is_inspection_only(plate, tmp_path):
 
 
 @pytest.mark.parametrize("plate", ["A", "B"])
-def test_archived_4mm_results(plate, tmp_path):
-    _check_archive(plate, "results.zip", tmp_path, {"A": 0.157178, "B": 0.199234}[plate])
+def test_archived_4mm_results(plate, tmp_path, solver_archive):
+    _check_archive(plate, solver_archive("results.zip"), tmp_path, {"A": 0.157178, "B": 0.199234}[plate])
 
 
 @pytest.mark.parametrize("plate", ["A", "B"])
-def test_archived_2_3mm_results(plate, tmp_path):
-    _check_archive(plate, f"{plate}-refined.zip", tmp_path, {"A": 0.157829, "B": 0.200026}[plate])
+def test_archived_2_3mm_results(plate, tmp_path, solver_archive):
+    _check_archive(plate, solver_archive(f"{plate}-refined.zip"), tmp_path, {"A": 0.157829, "B": 0.200026}[plate])
 
 
 def _check_archive(plate, filename, tmp_path, expected_mm):
@@ -92,7 +92,7 @@ def _check_archive(plate, filename, tmp_path, expected_mm):
         draft = json.loads(package.read("engineering_context/multi_load.json"))["draft"]
         topology = json.loads(package.read("geometry/topology_map.json"))
     bindings, _ = cae_recipe._bind(topology, cae_recipe._MultiDraft(**draft))
-    with ZipFile(PLATES / filename) as archive:
+    with ZipFile(filename) as archive:
         deck = archive.read(f"{plate}.inp").decode().replace("\r\n", "\n")
         frd = Path(archive.extract(f"{plate}.frd", tmp_path))
         dat = Path(archive.extract(f"{plate}.dat", tmp_path))
@@ -122,7 +122,7 @@ def _check_archive(plate, filename, tmp_path, expected_mm):
         assert sample["sampled_max"] == pytest.approx(expected_mm, abs=5e-7)
         assert load["limit_mm"] == 0.20
         assert (sample["sampled_max"] > load["limit_mm"]) == (expected_mm > 0.20)
-        if filename.endswith("-refined.zip"):
+        if filename.name.endswith("-refined.zip"):
             # The static reader rejects non-C3D10 elements before sampling.
             assert sample["element_count"] == {"A": 29165, "B": 26649}[plate]
             assert sample["deck_sha256"] == {
@@ -146,7 +146,7 @@ def _check_archive(plate, filename, tmp_path, expected_mm):
 
 
 @pytest.fixture(scope="module")
-def plate_run(tmp_path_factory):
+def plate_run(tmp_path_factory, solver_archive):
     """Package the published 4 mm deck and fields as a standard static run, without solving."""
     from aieng.simulation import deck_generator as dg
     from aieng.simulation.frd_result_extractor import write_computed_metrics_package
@@ -163,7 +163,7 @@ def plate_run(tmp_path_factory):
               dict(at="@face:face_004", force_n=60, direction="-Z")]))
     assert result["status"] == "ok", result
     simulation_runner.normalize_cae_bindings(package)
-    with ZipFile(PLATES / "results.zip") as archive:
+    with ZipFile(solver_archive("results.zip")) as archive:
         deck = archive.read("A.inp").replace(b"\r\n", b"\n")
         # Restore the two heading records omitted from the bench FRD export.
         _, title, stamp, _ = deck.split(b"\n", 3)

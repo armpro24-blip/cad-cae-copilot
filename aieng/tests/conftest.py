@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import runpy
 
 import pytest
 
@@ -35,3 +36,19 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if item.get_closest_marker("geometry"):
             item.add_marker(skip)
+
+
+@pytest.fixture(scope="session")
+def solver_archive(tmp_path_factory):
+    script = Path(__file__).resolve().parents[2] / "scripts/restore_solver_archives.py"
+    return runpy.run_path(str(script))["archive_lookup"](tmp_path_factory.mktemp("archives"))
+
+
+@pytest.fixture(scope="session")
+def ribbed(solver_archive):
+    return solver_archive("ribbed.aieng")
+
+
+@pytest.fixture(scope="session")
+def redistributed(solver_archive):
+    return solver_archive("redistributed.aieng")

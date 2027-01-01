@@ -45,7 +45,7 @@ def test_portable_fields_reject_generated_nset_before_parsing(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("synthetic", [False, True])
-def test_retained_fields(tmp_path, monkeypatch, synthetic):
+def test_retained_fields(tmp_path, monkeypatch, synthetic, solver_archive):
     pytest.importorskip("OCP")
     settings = Settings(platform_root=tmp_path, workspace_root=tmp_path, data_root=tmp_path / "data",
                         aieng_root=ROOT / "aieng", sample_step=tmp_path / "unused.step")
@@ -58,7 +58,7 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
         recipe_intent["reserve_multi"]([__file__])
         frd = path.with_name("aieng_run.frd")
         dat = frd.with_suffix(".dat")
-        with ZipFile(PLATES / "results.zip") as archive:
+        with ZipFile(solver_archive("results.zip")) as archive:
             deck = archive.read(f"{plate}.inp").decode().replace("\r\n", "\n")
             frd.write_bytes(archive.read(f"{plate}.frd"))
             dat.write_bytes(archive.read(f"{plate}.dat"))
@@ -218,7 +218,7 @@ def test_retained_fields(tmp_path, monkeypatch, synthetic):
             assert rejected["status"] == "blocked" and "imported_evidence" not in rejected
 
         frd_name = fields[".frd"]
-        with ZipFile(PLATES / "results.zip") as archive:
+        with ZipFile(solver_archive("results.zip")) as archive:
             swapped = archive.read("A.frd")
         for replacement in (None, swapped, files[frd_name] + b" "):
             with ZipFile(target, "w") as archive:

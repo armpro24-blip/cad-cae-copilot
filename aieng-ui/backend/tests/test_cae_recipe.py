@@ -233,11 +233,11 @@ def test_multi_load_handoff(fork, monkeypatch, tmp_path, fix):
 
 
 @pytest.fixture
-def archived_fork(fork, monkeypatch, tmp_path):
+def archived_fork(fork, monkeypatch, tmp_path, solver_archive):
     from app.recipe_deck import read_results, verify_authored_setup
 
     _, package, _ = fork
-    with zipfile.ZipFile(FORK / "fork.aieng") as archive:
+    with zipfile.ZipFile(solver_archive("fork.aieng")) as archive:
         prefix = "simulation/runs/run_003/"
         deck = archive.read(prefix + "solver_input.inp").decode()
         frd = tmp_path / "result.frd"
