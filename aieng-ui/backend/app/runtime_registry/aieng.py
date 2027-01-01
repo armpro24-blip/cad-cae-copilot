@@ -1276,8 +1276,12 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         step_summary = None
         if step_enrichment and step_enrichment.get("topology_backend") == "occ":
             step_summary = _step_import_summary(out_path)
+        from ..step_import_summary import imported_picture
+
+        picture = imported_picture(source_path) if step_summary and inp.get("thumbnail") is not False else None
         return {
             "ok": True,
+            **({"thumbnail_png_base64": picture} if picture else {}),
             "tool": "aieng.convert",
             "status": "completed",
             "out_path": result.get("out_path"),
@@ -1454,6 +1458,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             "claim_boundary": result.get("report", {}).get("claim_boundary"),
             "credibility_summary": result.get("credibility", {}).get("summary"),
             "thumbnail_embedded": result.get("report", {}).get("thumbnail_embedded"),
+            **({"overlap_pictures_in_report": result["overlaps_drawn"]} if result.get("overlaps_drawn") else {}),
             "stress_figure_embedded": bool(result.get("report", {}).get("stress_figure")),
             "warnings": result.get("report", {}).get("warnings") or [],
         }

@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from .bar_cuts import end_angles
-from .beside_original import save
+from .beside_original import place, save, wanted_file
+from .folder_parts import folder_rows
 from .materials_bridge import get_material_details, library_name
 from .part_table import part_rows
 from .xlsx_file import workbook
@@ -642,6 +643,10 @@ def to_bom_frontend_payload(
     }
 
 
+def _unnumbered(name: str) -> str:
+    return re.sub(r"[ _-]+\d+$", "", name)
+
+
 def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """List leg_1 .. leg_4 as four of one part when size, volume and material agree.
 
@@ -658,7 +663,7 @@ def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         bought = item["part_type"] == "standard_part" and {"bought": (item.get("canonical_type"), item.get("designation"))}
         stem = stem and stem[1] or (item["part_name"] if saw else None)
         if bought:
-            stem = re.sub(r"[ _-]+\d+$", "", item["part_name"])  # bolt_M8x30_2, but not the 8 of bolt_M8
+            stem = _unnumbered(item["part_name"])  # bolt_M8x30_2, but not the 8 of bolt_M8
         if (item["part_type"] not in ("named_part", "body", "standard_part") or unnamed or not stem
                 or not {"size_mm", "volume_mm3"} <= item.keys()):
             rows.append(item)
@@ -679,15 +684,16 @@ def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     stems = [row.pop("_stem", None) for row in rows]
     for row, stem_name in zip(rows, stems):
         names, mixed = row.pop("_names", []), row.pop("_mixed", False)
-        bought = "bought" in (row.pop("_alike", None) or {})
+        row.pop("_alike", None)
         if stem_name and len(names) == 1:
             if row["part_type"] != "body":
                 del row["bodies"]
         elif stem_name:
             # Where leg_5 is longer than the others, "leg" would not tell which are meant.
             alone = not mixed and stems.count(stem_name) == 1 and all(other["part_name"] != stem_name for other in rows)
-            if mixed and bought:  # bolt_top and bolt_bottom say enough for sixteen bolts
-                names = list(dict.fromkeys(re.sub(r"[ _-]+\d+$", "", name) for name in names))
+            if mixed:  # bolt_top and bolt_bottom say enough for sixteen bolts, unless other parts share the name
+                others = {_unnumbered(item["part_name"]) for item in items if item["part_name"] not in names}
+                names = list(dict.fromkeys(name if _unnumbered(name) in others else _unnumbered(name) for name in names))
             row["part_name"] = stem_name if alone else ", ".join(names)
     return rows
 
@@ -716,6 +722,49 @@ def _setup_material_names(zf: zipfile.ZipFile, names: set[str]) -> list[str]:
     return sorted(found)
 
 
+def _folder_table(folder: str, output_path: str | None, material: str | None) -> dict[str, Any]:
+    """Every STEP file of a folder as one row, without a project."""
+    try:
+        wanted = wanted_file(output_path, (".xlsx", ".csv")) if output_path else None
+        where = Path(folder)
+        if not where.is_absolute() or where.drive.startswith("\\\\") or not where.is_dir():
+            raise ValueError("folder must be the full path of an existing folder on a drive with a letter.")
+        if material and not _density(material):
+            raise ValueError(f"No density for {material}. Give it with the name: {material} 7850 kg/m3.")
+        rows, others = folder_rows(where)
+    except ValueError as exc:
+        return {"status": "error", "code": "invalid_input", "message": str(exc)}
+    density = _density(material) if material else None
+    table = [["File", "X mm", "Y mm", "Z mm", "Bodies", "Volume mm3", *([f"Weight kg ({material})"] if density else []),
+              "Same shape as", "Note"]]
+    for row in rows:
+        if density and "volume_mm3" in row:
+            row["weight_kg"] = round(row["volume_mm3"] * density * 1e-9, 4)
+        table.append([row["file"], *(row.get("size_mm") or [""] * 3), row.get("bodies", ""), row.get("volume_mm3", ""),
+                      *([row.get("weight_kg", "")] if density else []), row.get("same_as", ""), row.get("problem", "")])
+    result: dict[str, Any] = {"status": "ok", "folder": str(where), "files": rows}
+    warnings = []
+    if any("same_as" in row for row in rows):
+        warnings.append("Files marked as the same shape can be mirror images of each other. Check left and right-hand parts.")
+    if others:
+        warnings.append(f"Not read, because they are no STEP files: {', '.join(others[:20])}"
+                        + (f" and {len(others) - 20} more." if len(others) > 20 else "."))
+    result["warnings"] = warnings
+    if wanted:
+        if wanted.suffix.lower() == ".xlsx":
+            content = workbook([*table, [], *([text] for text in warnings)], "Parts",
+                               [34, 11, 11, 11, 9, 14, *([20] if density else []), 30, 30], (1, len(table)))
+        else:
+            buffer = io.StringIO()
+            csv.writer(buffer, lineterminator="\n").writerows(table)
+            content = buffer.getvalue().encode("utf-8-sig")
+        try:
+            result.update(place(content, wanted))
+        except OSError as exc:
+            return {"status": "error", "code": "export_failed", "message": str(exc)}
+    return result
+
+
 def generate_bom(
     active_settings: Any,
     project_id: str | None,
@@ -724,8 +773,13 @@ def generate_bom(
     extra_items: list[dict[str, Any]] | None = None,
     output_path: str | None = None,
     material: str | None = None,
+    folder: str | None = None,
 ) -> dict[str, Any]:
-    """Generate a Bill of Materials from the current project parts, and save it when ``output_path`` is given."""
+    """Generate a Bill of Materials from the current project parts, and save it when ``output_path`` is given.
+
+    With ``folder`` it lists the STEP files of that folder instead and needs no project."""
+    if folder:
+        return _folder_table(folder, output_path, material)
     if output_path is not None:
         fmt = Path(output_path).suffix.lower().lstrip(".")
         if fmt not in ("xlsx", "csv") or not project_id:

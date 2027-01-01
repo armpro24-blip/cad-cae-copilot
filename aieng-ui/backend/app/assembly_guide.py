@@ -265,6 +265,9 @@ def draw(step: Path, pdf: Path, info: dict) -> dict:
                 warnings.append(
                     f"Step {i + 1}: {names} cannot come from {one['from']}, parts of earlier steps are in the way; from {side} it goes in freely. Correct the side and the text." if free
                     else f"Step {i + 1}: {names} finds no free straight way to its place past the parts of earlier steps; least is in the way from {side}. Check the order and the side, unless it is sprung or pressed in.")
+            if done and all(max(max(a.low[k] - b.high[k], b.low[k] - a.high[k]) for k in range(3)) > 1 for a in new for b in done):
+                warnings.append(f"Step {i + 1}: nothing here touches the parts of earlier steps. The pictures show the model as it is, "
+                                "so build it with its parts put together and write this again.")
             came.append({"step": i + 1, "parts": [f"{len(p['boxes'])}x {p['name']}" for p in one["parts"]],
                          "from": sorted(set(ways)) if done else []})
             sheet.text(0.08, bottom + 0.405, f"{step_word} {i + 1}", fontsize=14, weight="bold")

@@ -5857,7 +5857,7 @@ def register_cae_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             reused_import = True
         stages: list[tuple[str, str, dict[str, Any]]] = []
         if not reused_import:
-            stages.append(("import", "aieng.convert", {"project_id": project_id, "sourcePath": str(step)}))
+            stages.append(("import", "aieng.convert", {"project_id": project_id, "sourcePath": str(step), "thumbnail": False}))
         pipeline_input = {"project_id": project_id, **{k: inp[k] for k in ("mesh_size_mm",) if k in inp}}
         setup_input = {**pipeline_input, **{k: inp[k] for k in ("material", "fix", "load") if k in inp}}
         if not named and not contact:
