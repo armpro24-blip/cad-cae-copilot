@@ -80,6 +80,13 @@ def query(q, readers=READERS):
         source = reader.describe()
         result, deck = (_file(q[k], ext) for k, ext in zip(("result_path", "deck_path"), pair))
         try:
+            from .analysis_import import SUFFIXES, unit_comment
+
+            units = unit_comment(deck.decode("utf-8", errors="replace"), SUFFIXES.get(pair[1], ""))
+            if units:
+                if units.split()[0] != q["unit"]:
+                    raise ValueError(f"Deck unit comment ({units}) conflicts with the requested length unit.")
+                source["unit_comment"] = units
             rows = import_module("." + reader.module, __package__).read(result, deck, q["case"])
         except (ImportError, AttributeError) as exc:
             source.update(availability="unavailable", reason=str(exc))

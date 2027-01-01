@@ -236,6 +236,37 @@ def test_the_tool_writes_beside_the_source_and_overwrites_nothing(tmp_path, tool
     assert (Path(first["path"]) / "beam.bdf").exists() and source.read_bytes() == before
 
 
+def test_unit_comments_round_trip_without_changing_numbers(tmp_path):
+    source = _source(tmp_path)
+    original = source.read_text()
+    source.write_text("** mm N\n** mm N Pa\n** check mm N MPa later\n" + original)
+    _, bare, receipt = convert(source, "nastran")
+    assert not any("unit comment" in note for note in receipt["notes"])
+    for comment, units in [("mm N MPa\n** mm N MPa", "mm N MPa"), ("m N Pa", "m N Pa"),
+                           ("Units: in, lbf, psi", "in lbf psi")]:
+        source.write_text(f"** {comment}\n** private\n{original}")
+        name, bdf, receipt = convert(source, "nastran")
+        assert bdf == f"$ {units}\n" + bare
+        assert any(units in note and "unverified" in note for note in receipt["notes"])
+        deck = tmp_path / name
+        deck.write_text(bdf)
+        _, inp, receipt = convert(deck, "calculix")
+        assert inp.startswith(f"** {units}\n")
+        assert any(units in note for note in receipt["notes"])
+
+
+def test_conflicting_unit_comments_stop_conversion(tmp_path):
+    source = _source(tmp_path)
+    source.write_text("** mm N MPa\n" + source.read_text())
+    name, bdf, _ = convert(source, "nastran")
+    deck = tmp_path / name
+    deck.write_text(bdf + "$ m N Pa\n")
+    source.write_text(source.read_text() + "** m N Pa\n")
+    for path, target in [(source, "nastran"), (deck, "calculix")]:
+        with pytest.raises(AnalysisImportError, match="Conflicting unit comments"):
+            convert(path, target)
+
+
 def test_content_that_cannot_be_carried_needs_the_users_agreement(tmp_path, tool):
     source = _source(tmp_path, material=STEEL + "*PLASTIC\n250., 0.\n300., 0.1\n")
     refused = tool(source_path=str(source), target="abaqus")
