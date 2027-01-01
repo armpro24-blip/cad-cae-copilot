@@ -181,7 +181,7 @@ def register_standards_tools(rt: Any, active_settings: Any, app_context: Any, _s
     rt.register_tool(
         "generate_bom",
         _tool_generate_bom,
-        description="Parts and saw list of a project or imported assembly: quantity, size, weight, centre of mass, bar lengths, end angles. Or a table of all STEP files in a folder. Saves Excel or CSV.",
+        description="Parts and saw list of a project or imported assembly: quantity, size, weight, centre of mass, bar lengths, end angles. Or a table of a folder's STEP files. Saves Excel or CSV.",
         input_schema=_schema("generate_bom"),
     )
 

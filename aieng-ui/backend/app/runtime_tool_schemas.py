@@ -2958,7 +2958,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "format": {
                 "type": "string",
                 "enum": ["json", "markdown", "csv", "xlsx"],
-                "description": "Besides items.",
             },
             "material": {"type": "string", "description": "For parts without one, e.g. S235 or NBR 1300 kg/m3. Gives the weights."},
             "output_path": {"type": "string",

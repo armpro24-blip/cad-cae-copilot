@@ -2205,8 +2205,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
         "aieng.convert",
         _tool_aieng_convert,
         description=(
-            "Convert STEP/STP, FCStd or Shape JSON/IR, updating aieng_file. Shape IR generates and by "
-            "default executes build123d source to publish STEP/STL/GLB. For .aieng use "
+            "Import STEP/STP, FCStd or Shape JSON/IR. Shape IR by "
+            "default executes build123d to publish STEP/STL/GLB. For .aieng use "
             "aieng_create_project then project_id and absolute sourcePath (unchanged copy, no execution "
             "or approval, omit newRevision). For active package use newRevision=true with STEP/STP to "
             "switch without overwrite. Both omit overwrite/outPath/converterId. Check "

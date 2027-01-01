@@ -1,6 +1,7 @@
 """Files made for the user land beside the part they brought, and never over anything there."""
 from __future__ import annotations
 
+import base64
 import csv
 import zipfile
 from pathlib import Path
@@ -201,3 +202,32 @@ def test_a_parts_list_with_bought_screws_is_saved_for_excel(desk) -> None:
     again = runtime.invoke_tool("generate_bom", {**asked, "output_path": str(folder / "parts.csv")})
     assert again["user_files"] == [str(folder / "parts-2.csv")] and (folder / "parts.csv").read_text() == "mine"
     assert runtime.invoke_tool("generate_bom", {**asked, "output_path": str(folder / "parts.exe")})["code"] == "invalid_output_path"
+
+
+def test_a_folder_of_step_files_becomes_one_table(desk) -> None:
+    folder, *_ = desk
+    bracket = cad.Box(40, 30, 5) - cad.Pos(10, 5, 0) * cad.Cylinder(3, 5)
+    cad.export_step(bracket, str(folder / "halter.step"))
+    (folder / "neu").mkdir()
+    cad.export_step(cad.Pos(70, 0, 9) * cad.Rot(0, 0, 90) * bracket, str(folder / "neu" / "halter b.stp"))
+    (folder / "broken.step").write_text("ISO-10303-21;")
+    (folder / "notes.txt").write_text("x")
+    made = runtime.invoke_tool("generate_bom", {"folder": str(folder), "material": "S235", "output_path": str(folder / "list.xlsx")})
+    assert made["status"] == "ok" and made["user_files"] == [str(folder / "list.xlsx")], made
+    rows = {row["file"]: row for row in made["files"]}
+    assert list(rows) == ["broken.step", "halter.step", "neu/halter b.stp", "plate.step"]
+    assert rows["neu/halter b.stp"]["same_as"] == "halter.step" and "same_as" not in rows["plate.step"]
+    assert rows["neu/halter b.stp"]["size_mm"] == [30, 40, 5] and "could not be read" in rows["broken.step"]["problem"]
+    assert rows["plate.step"]["weight_kg"] == round(6000 * 7850e-9, 4)
+    assert any("mirror" in w for w in made["warnings"]) and any("notes.txt" in w for w in made["warnings"])
+    with zipfile.ZipFile(folder / "list.xlsx") as book:
+        sheet = book.read("xl/worksheets/sheet1.xml").decode()
+    assert "halter b.stp" in sheet and "Weight kg (S235)" in sheet
+    assert runtime.invoke_tool("generate_bom", {"folder": str(folder / "nowhere")})["code"] == "invalid_input"
+
+
+def test_an_import_shows_the_agent_what_came_in(desk) -> None:
+    folder, *_ = desk
+    pid = runtime.invoke_tool("aieng.create_project", {"name": "plate"})["id"]
+    done = runtime.invoke_tool("aieng.convert", {"project_id": pid, "sourcePath": str(folder / "plate.step")})
+    assert base64.b64decode(done["thumbnail_png_base64"]).startswith(b"\x89PNG")

@@ -564,3 +564,16 @@ def test_equal_bolts_are_one_line_of_the_parts_list() -> None:
     assert [(row["part_name"], row["quantity"]) for row in rows] == [("screw_M8x50", 2), ("bolt_M8", 1)]
     # Equal bodies with another designation are other goods.
     assert len(_merge_numbered([bolt("bolt_1", "M12x45"), bolt("bolt_2", "M12x45-10.9")])) == 2
+
+
+def test_bars_under_several_names_are_listed_by_short_names() -> None:
+    """A frame's drawing printed four rail names in letters too small to read."""
+    from app.standards_bridge import _merge_numbered
+
+    def bar(name: str, length: float = 400.0) -> dict:
+        return {"part_name": name, "part_type": "named_part", "material": "", "quantity": 1,
+                "size_mm": [40.0, 40.0, length], "volume_mm3": 444.0 * length, "saw": {"profile": "40 x 40 x 3", "length_mm": length}}
+
+    rails = [bar("top_rail_1"), bar("top_rail_2"), bar("low_rail_1"), bar("low_rail_2"), bar("low_rail_3", 600.0)]
+    assert [(r["part_name"], r["quantity"]) for r in _merge_numbered(rails)] == [("top_rail, low_rail_1, low_rail_2", 4), ("low_rail_3", 1)]
+    assert _merge_numbered(rails[:4])[0]["part_name"] == "top_rail, low_rail"
