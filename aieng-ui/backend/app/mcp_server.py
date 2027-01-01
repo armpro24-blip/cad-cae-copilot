@@ -1486,6 +1486,10 @@ def _tool_schemas(args: argparse.Namespace) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="aieng-workbench-mcp", description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--review-step", nargs=3, metavar=("OLD", "NEW", "REPORT"),
+        help="Compare two local STEP files and check each for interference. Write one offline HTML file and exit.",
+    )
     parser.add_argument("--http", action="store_true", help="Run over HTTP (SSE) instead of stdio.")
     parser.add_argument("--host", default="127.0.0.1", help="HTTP bind host (only with --http).")
     parser.add_argument("--port", type=int, default=8765, help="HTTP bind port (only with --http).")
@@ -1574,6 +1578,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Print input schemas as JSON keyed by public MCP name (e.g. cad_get_source) and exit.",
     )
     args = parser.parse_args(argv)
+    if args.review_step:
+        if args.http or args.doctor or args.tool_schema or args.backend_url:
+            parser.error("--review-step runs locally and cannot start a server or run diagnostics")
+        if args.approval_mode == "block" or _mcp_hard_blocks_approval_tools():
+            parser.error("Report writing is blocked by the approval policy")
+        from .file_compare import review_step
+
+        result = review_step(*args.review_step)
+        print(json.dumps(result))
+        return 0 if result["status"] == "completed" else 1
     if args.cad_tool_surface and (args.compact_tool_surface or args.experimental_tools):
         parser.error("--cad-tool-surface cannot be combined with --compact-tool-surface or --experimental-tools")
     if args.tool_schema:

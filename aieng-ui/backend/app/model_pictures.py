@@ -66,9 +66,28 @@ def draw(step: Path, pairs: list[list[list[float]]]) -> dict:
         off = [max(abs(a - b) for a, b in zip(own, box)) for own in boxes]
         return solids[off.index(min(off))] if off and min(off) <= 0.05 else None
 
+    return _draw_pairs(solids, [(solid(one), solid(other)) for one, other in pairs])
+
+
+def _indexed(step: Path, request: dict) -> dict:
+    """Use the same STEP explorer order as the direct interference check."""
+    from build123d import Solid
+    from OCP.TopoDS import TopoDS
+    from step_check import IFSelect_RetDone, STEPControl_Reader, TopAbs_SOLID, _parts
+
+    reader = STEPControl_Reader()
+    if reader.ReadFile(str(step)) != IFSelect_RetDone or reader.TransferRoots() != reader.NbRootsForTransfer():
+        raise ValueError("Incomplete STEP transfer")
+    solids = [Solid(TopoDS.Solid_s(s)) for s in _parts(reader.OneShape(), TopAbs_SOLID)]
+    if len(solids) != request["count"]:
+        raise ValueError("STEP count changed")
+    return _draw_pairs(solids, [(solids[a - 1], solids[b - 1]) for a, b in request["indices"]])
+
+
+def _draw_pairs(solids, pairs) -> dict:
     shown: list[dict | None] = []
     overlaps = []
-    for number, (a, b) in enumerate(((solid(one), solid(other)) for one, other in pairs), 1):
+    for number, (a, b) in enumerate(pairs, 1):
         common = a & b if a and b else None
         pieces = [s for s in (common.solids() if common is not None and not isinstance(common, list) else
                               [s for c in common or [] for s in c.solids()])]
@@ -84,4 +103,6 @@ def draw(step: Path, pairs: list[list[list[float]]]) -> dict:
 
 if __name__ == "__main__":
     model, info_file, result_file = map(Path, sys.argv[1:4])
-    result_file.write_text(json.dumps(draw(model, json.loads(info_file.read_text("utf-8")))), "utf-8")
+    request = json.loads(info_file.read_text("utf-8"))
+    render = _indexed if isinstance(request, dict) else draw
+    result_file.write_text(json.dumps(render(model, request)), "utf-8")

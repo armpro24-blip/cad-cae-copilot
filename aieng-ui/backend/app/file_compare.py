@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -148,7 +149,7 @@ def _keep(store: Path, answer: dict[str, Any]) -> str:
     return name
 
 
-def _document(said: dict[str, Any]) -> str:
+def _document(said: dict[str, Any], pictures: str = "") -> str:
     """The answer for an agent as one page to forward."""
     esc = lambda value: html.escape(str(value))  # noqa: E731
     point = lambda values: ", ".join(number(v) for v in values)  # noqa: E731
@@ -158,19 +159,30 @@ def _document(said: dict[str, Any]) -> str:
         for n, c in enumerate(said["changes"], 1))
     table = ("<table><tr><th>No.</th><th>Change</th><th>Shift in x, y, z (mm)</th><th>Where: lowest to highest x, y, z (mm)</th></tr>"
              f"{rows}</table>") if rows else "<p>No change of shape was found.</p>"
+    if not rows and not said["same_shape"]:
+        table = "<p>The shape difference could not be located.</p>"
     lines = [*said["overall"], *said["cautions"]]
     if said.get("changes_not_listed"):
         lines.append(f"{said['changes_not_listed']} more changes are not listed.")
     if said.get("placed_first"):
         lines.append(said["placed_first"]["meaning"])
+    from .engineering_report import _STYLE
+
+    title = f"Changes from {esc(said['old']['name'])} to {esc(said['new']['name'])}"
+    fit = _fit_section(said) if "fit" in said else ""
     return (
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Changes</title><style>'
-        "@page{size:A4;margin:18mm}body{font:11pt sans-serif;max-width:60em;margin:auto}"
-        "table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:4px 7px;text-align:left}"
-        "tr{break-inside:avoid}</style>"
-        f"<h1>Changes from {esc(said['old']['name'])} to {esc(said['new']['name'])}</h1>{table}"
+        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'<title>{title}</title><style>{_STYLE}'
+        'main{overflow-wrap:anywhere;max-width:860px}table{font-variant-numeric:tabular-nums;font-size:14px}'
+        'th,td{border-width:0 0 1px}tr{break-inside:avoid}.muted{font-size:13px}.section{break-inside:auto}'
+        '@media(max-width:540px){h1{font-size:21px}.section{padding:12px}th,td{padding:6px 3px}'
+        'table{font-size:12px}.overlaps{grid-template-columns:1fr}th:first-child{min-width:2em}}'
+        '@media print{figure img{max-height:174px}.overlaps img{max-height:128px}figure{margin-top:5px}}'
+        f'</style><main><header><h1>{title}</h1></header>{fit}'
+        f'<section class="section"><h2>Geometry changes</h2>{table}'
         f"<ul>{''.join(f'<li>{esc(line)}</li>' for line in lines)}</ul>"
-        f"<p>Positions use the coordinates of {esc(said['old']['name'])}. {esc(said['compared'])}</p></html>")
+        f'<p class="muted">Positions use the coordinates of {esc(said["old"]["name"])}. {esc(said["compared"])}</p>'
+        f'</section>{pictures}</main></html>')
 
 
 def _save(said: dict[str, Any], wanted: Path) -> dict[str, Any]:
@@ -197,6 +209,13 @@ def tell_agent(store: Path, inp: dict[str, Any]) -> dict[str, Any]:
     answer = compare_files(*paths)
     if answer["status"] != "completed":
         return answer
+    said = _summary(answer, paths)
+    said["comparison"] = _keep(store, answer)
+    said["show"] = "Offer the coloured 3D view: aieng.open_workbench with this comparison id. It is kept for a day."
+    return {**said, **_save(said, wanted)} if wanted else said
+
+
+def _summary(answer: dict[str, Any], paths: list[Path]) -> dict[str, Any]:
     changes = [{"what": (f"{c['count']} × " if c["count"] > 1 else "") + c["text"], **({"by_mm": c["by"]} if c.get("by") else {}),
                 **({"box_mm": c["box"]} if c["box"] else {})}
                for c in answer["changes"]]
@@ -207,8 +226,6 @@ def tell_agent(store: Path, inp: dict[str, Any]) -> dict[str, Any]:
         "box_mm": "About where each change lies: its lowest and highest x, y, z, in the coordinates of the old file.",
         "compared": f"Shape only, down to {number(answer['tolerance_mm'])} mm. Names, colours, materials and drawing "
                     "tolerances were not compared.",
-        "comparison": _keep(store, answer),
-        "show": "Offer the coloured 3D view: aieng.open_workbench with this comparison id. It is kept for a day.",
     }
     if len(changes) > LISTED:
         said["changes_not_listed"] = len(changes) - LISTED
@@ -218,4 +235,80 @@ def tell_agent(store: Path, inp: dict[str, Any]) -> dict[str, Any]:
             "The new file has another orientation and was turned onto the old one" if answer["placed"]["turned"] else
             f"Everything in the new file lies {by} mm (x, y, z) from the old place and was moved back"
         ) + " before the comparison. The shifts of single changes are measured after that, not in the coordinates of the new file."}
-    return {**said, **_save(said, wanted)} if wanted else said
+    return said
+
+
+def _fit_section(said: dict[str, Any]) -> str:
+    rows, findings = [], []
+    for side in ("old", "new"):
+        fit = said["fit"][side]
+        label = side.title() + ": " + html.escape(said[side]["name"])
+        rows.append(f"<tr><td>{label}</td><td>{fit['pairs']}</td><td>{fit['clear']}</td>"
+                    f"<td>{len(fit['overlaps'])}</td><td>{fit['unknown']}</td></tr>")
+        for item in fit["overlaps"]:
+            findings.append(f"<li>{label} · solids {html.escape(item['pair'])}: "
+                            f"{number(item['volume_mm3'], 8)} mm³ overlap</li>")
+        findings.extend(f"<li>{label} · {html.escape(note)}</li>" for note in fit["notes"])
+    return (
+        f'<section class="section summary"><p class="answer">{html.escape(said["recommendation"])}</p>'
+        "<h2>Static interference</h2><table><tr><th>File</th><th>Pairs</th><th>No overlap</th>"
+        f"<th>Overlap</th><th>Unknown</th></tr>{''.join(rows)}</table><ul>{''.join(findings)}</ul>"
+        '<p class="muted">Solid numbers start at 1 in each STEP file. No overlap includes contact and common volume '
+        'up to 0.000001 mm³. Check motion, tolerances and intended press fits separately.</p></section>'
+    )
+
+
+def _revision_pictures(step: Path, count: int, overlaps: list[dict]) -> str:
+    """Reuse the report illustrator for the new revision. Numbers remain authoritative."""
+    from .drawings import DrawingError, _drawn
+    from .engineering_report import MAX_OVERLAPS, _overlaps_html
+
+    if not overlaps or len(overlaps) > MAX_OVERLAPS:
+        return ""
+    info, result = step.with_suffix(".json"), step.with_suffix(".pictures")
+    indices = [list(map(int, item["pair"].split("/"))) for item in overlaps]
+    try:
+        info.write_text(json.dumps({"count": count, "indices": indices}), "utf-8")
+        _drawn("model_pictures.py", [step, info, result], timeout=60)
+        pictures = json.loads(result.read_text("utf-8"))
+    except (DrawingError, OSError, ValueError):
+        return ""
+    labels = [{"parts": "New: solids " + item["pair"], "volume": None} for item in overlaps]
+    return _overlaps_html(labels, pictures)
+
+
+def review_step(old: str, new: str, output: str) -> dict[str, Any]:
+    """Check two STEP snapshots locally and write one self-contained handoff."""
+    from .step_fit import check_step_fit
+
+    paths = [Path(old), Path(new)]
+    try:
+        if any(p.as_posix().startswith("//") for p in [*paths, Path(output)]):
+            raise ValueError("Use local files, not network paths.")
+        wanted = wanted_file(Path(output).absolute(), (".html",))
+        if any(p.suffix.lower() not in (".step", ".stp") or not p.is_file() for p in paths):
+            raise ValueError("Provide two existing STEP files (.step or .stp).")
+        with tempfile.TemporaryDirectory(prefix="step-review-") as folder:
+            copies = [Path(folder) / name for name in ("old.step", "new.step")]
+            for source, copy in zip(paths, copies):
+                shutil.copyfile(source, copy)
+            answer = compare_files(*copies)
+            if answer["status"] != "completed":
+                return answer
+            said = _summary(answer, paths)
+            fit = {side: check_step_fit(copy, said[side]["solids"])
+                   for side, copy in zip(("old", "new"), copies)}
+            pictures = _revision_pictures(copies[1], said["new"]["solids"], fit["new"]["overlaps"])
+        if fit["new"]["overlaps"]:
+            action = "Hold the revision. Resolve or confirm the reported overlaps before acceptance."
+        elif any(r["unknown"] or not r["pairs"] for r in fit.values()):
+            action = "Fit not fully verified. Check unresolved pairs or supply the mating parts."
+        else:
+            action = "No overlap detected in the revision. Review the changes before acceptance."
+        said.update(fit=fit, recommendation=action)
+        written = place(_document(said, pictures).encode("utf-8"), wanted)
+        if not written.get("user_files"):
+            raise ValueError(written.get("user_files_not_written") or "Report was not written.")
+        return {**said, **written}
+    except (OSError, ValueError) as exc:
+        return {"status": "error", "message": str(exc)}

@@ -228,3 +228,33 @@ def test_the_list_is_saved_as_a_page_and_never_over_a_file(step, tmp_path):
 
     for path in ("changes.html", str(tmp_path / "changes.docx"), "\\\\server\\share\\changes.pdf"):
         assert file_compare.tell_agent(tmp_path / "store", {**ask, "output_path": path})["code"] == "invalid_output_path"
+
+
+def test_local_step_handoff(step, tmp_path, capsys, monkeypatch):
+    import json
+    from app.mcp_server import main
+
+    monkeypatch.delenv("AIENG_MCP_BLOCK_APPROVAL_TOOLS", raising=False)
+    new = step("new & revised", lambda: _plate(diameter=7))
+    output = tmp_path / "review.html"
+    output.write_text("existing", encoding="utf-8")
+    args = ["--review-step", step("old", _plate), new, str(output)]
+    assert main(args) == 0
+    answer = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert output.read_text(encoding="utf-8") == "existing"
+    page = Path(answer["user_files"][0]).read_text(encoding="utf-8")
+    assert "new &amp; revised" in page and "6.6" in page and "7 mm" in page
+    assert "Fit not fully verified" in page and "Static interference" in page
+    assert str(tmp_path) not in page
+    with pytest.raises(SystemExit):
+        main(["--approval-mode", "block", *args])
+    assert main(["--review-step", args[1], args[2], str(tmp_path / "wrong.step")]) == 1
+    assert not (tmp_path / "wrong.step").exists()
+
+
+def test_handoff_does_not_clear_unresolved_pairs():
+    uncertain = dict(pairs=1, clear=0, overlaps=[], unknown=1, notes=["1 / 2 unresolved"])
+    blocked = dict(pairs=1, clear=0, overlaps=[dict(pair="1 / 2", volume_mm3=0.25)], unknown=0, notes=[])
+    page = file_compare._fit_section(dict(old={"name": "a"}, new={"name": "b"},
+                                         fit={"old": uncertain, "new": blocked}, recommendation="Hold"))
+    assert "1 / 2 unresolved" in page and "0.25 mm³ overlap" in page
