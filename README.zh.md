@@ -2,7 +2,7 @@
 
 # CAD/CAE Copilot
 
-### 说出你要什么，AI 助手替你完成建模和仿真。
+### 把 STEP 文件交给 AI 助手，改零件、做仿真、出图交付。
 
 <a href="https://armpro24-blip.github.io/cad-cae-copilot/">
   <img src="docs/assets/images/crank.zh.webp" width="100%" alt="从 STEP 文件打开一根自行车曲柄，重 219 克。开槽后 170 克，人踩上去 1500 N 时应力达到 667 MPa，超过材料的屈服强度 276 MPa，会永久变形。要求“撑住，但要轻”后给出两种做法：用铣床把两面各铣低 2 mm，185 克，应力 218 MPa；用金属 3D 打印做成空心，166 克，应力 185 MPa，这种材料的屈服强度是 228 MPa。两种都撑住了。"/>
@@ -13,6 +13,8 @@
 </div>
 
 用平常的话说出零件、载荷或要改的地方。Claude Code、Codex、Cursor、Copilot 等支持 MCP 的 AI 助手会用 [build123d](https://github.com/gumyr/build123d) 建模，用 [CalculiX](http://www.calculix.de/) 仿真。你得到的是真实的 STEP 文件和求解结果。建模和仿真在本机运行。云端助手可能会把工具返回的结果传给服务商。
+
+**收到供应商的新版本？** 让助手对比两版 STEP，标出哪些孔改了、哪些零件只是移动了。也可以把装配体拆成单件 STEP、数量表和装配位置清单。[交付示例](docs/prompt-guide.md#work-with-supplier-files)使用[完整安装](INSTALL.md)，下方快速开始只需 CAD。
 
 <sub>上图的几何和数字来自[有记录的运行](scripts/bench/demo/README.md)，句子是为演示写的，铣削件用 Al 6061-T6，打印件用 AlSi10Mg，变形放大了 6 倍。这里只算了踩踏一次的受力，没有算疲劳。</sub>
 

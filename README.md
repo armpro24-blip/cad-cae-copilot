@@ -2,7 +2,7 @@
 
 # CAD/CAE Copilot
 
-### Say what you need. Your agent does the CAD and the simulation.
+### Give your agent a STEP file. Edit the part, simulate it and send out the drawings.
 
 <a href="https://armpro24-blip.github.io/cad-cae-copilot/">
   <img src="docs/assets/images/crank.webp" width="100%" alt="A bicycle crank arm opened from a STEP file, 219 g. A slot makes it 170 g. Under a 1,500 N rider it reaches 667 MPa and would stay bent, because the metal yields at 276 MPa. Asked to make it hold but keep it light, the agent gives two answers. Milled 2 mm lower on both faces, it weighs 185 g and reaches 218 MPa. Printed hollow in metal, it weighs 166 g and reaches 185 MPa, and that metal yields at 228 MPa. Both hold."/>
@@ -13,6 +13,8 @@
 </div>
 
 You describe the part, the load or the change in plain words. Claude Code, Codex, Cursor, Copilot or another MCP agent does the modeling with [build123d](https://github.com/gumyr/build123d) and the simulation with [CalculiX](http://www.calculix.de/). You get real STEP files and solver results. CAD and simulation run locally. A cloud agent may send tool results to its provider.
+
+**Got a revised STEP from a supplier?** Ask which holes changed and which parts just moved. Or split an assembly into individual STEP files with quantities and placements. [Try these handoff prompts](docs/prompt-guide.md#work-with-supplier-files) with the [full setup](INSTALL.md). The quick start below needs only CAD.
 
 <sub>The geometry and numbers above come from [recorded runs](scripts/bench/demo/README.md). The sentences were written for the demo. The milled arm is Al 6061-T6 and the printed one is AlSi10Mg. Movement is drawn 6 times larger. The check covers one push on the pedal and leaves out fatigue.</sub>
 

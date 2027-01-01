@@ -21,7 +21,9 @@ Ask: **Give me a STEP for each part, the quantities and positions, and third-ang
 
 Inside `parts.zip`, match each local STEP to its quantity in `parts.csv`. The identifiers apply to this export only. Repeated references share one file. Separate definitions stay separate even if their names match. Each path in `placements.json` has a 3 × 4 matrix. Multiply it by local [x, y, z, 1] to get assembly coordinates in mm.
 
-Use a self-contained STEP with one assembly root, explicit rigid placements and one solid per leaf definition. Limits: 16 MiB input, 64 definitions, 512 occurrences, drawings for up to eight definitions. Check materials, tolerances and supplier numbers separately. The package omits mates and feature history.
+Use a self-contained STEP with one assembly root and explicit rigid placements. A part can contain several solids. Count instances from the manifest, not from solid bodies. For example, the [SatNOGS bearing assembly](https://github.com/Kqzz/satnogs-rotator-step/blob/b70bf14a127c930b6f97c42259fee99871e829a7/subassemblies/A1031-1_bearing_side.step) split into 8 part definitions, 27 placements and 29 solids after reassembly. Keep the CSV identifiers because individual STEP files can have generic root names.
+
+Limits: 16 MiB input, 64 definitions, 512 occurrences, drawings for up to eight definitions. Check materials, tolerances and supplier numbers separately. The package omits mates and feature history.
 
 The crank and vice below yielded 6 definitions in 29 positions and 10 in 16. The [FreeCAD nested assembly](https://github.com/FreeCAD/FreeCAD/blob/1a873a40628015bbe432133480b8b63f060e6f46/data/tests/Step/as1-ac-214.stp) yielded one plate, two brackets, six bolts, eight nuts and one rod. The first bolt in the second bracket mapped to (25, 75, 31.5) mm. We checked these exports with OpenCASCADE. Commercial CAD import remains untested.
 

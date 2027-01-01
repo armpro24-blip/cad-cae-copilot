@@ -13,6 +13,15 @@ Chinese works as well as English — say it however you normally would.
 
 ---
 
+## Work with supplier files
+
+Use the [full MCP setup](../INSTALL.md) for comparison and conversion. Give the agent the file paths.
+
+- **Review a revision:** “Compare A.step with B.step. List hole changes and shifts in millimetres. Save a PDF for the supplier.” Check the indicated locations against your mating parts before deciding whether the new version fits.
+- **Split an assembly:** “Pack one STEP per part definition, quantities and assembly positions into a ZIP.” Keep the manifest with the parts. Repeated instances share a file. [Assembly requirements and limits](software_handoff_research.md#split-a-step-assembly-for-supplier-review).
+- **Issue a drawing:** “Make a third-angle PDF and DXF for this bracket, revision B. Flag missing dimensions.” These are [drawing views](three-view.md), not laser cutting paths.
+- **Transfer a simulation:** “Convert this input to Nastran. List the loads and supports and stop if anything would be lost.” The reader handles [common linear cases from Abaqus, Nastran and Ansys](software_handoff_research.md#convert-a-file). Check the transfer notes before solving.
+
 ## 1. Make something
 
 > 做一个 CNC 铝合金支架，底板 120×80×8 mm，四个 M6 安装孔，加一条加强筋。
