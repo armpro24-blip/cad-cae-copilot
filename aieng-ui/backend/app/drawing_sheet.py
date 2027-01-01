@@ -380,7 +380,7 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
 
     ``from_low`` tells for each axis whether its view looks from the low side; ``keyways`` is what ``_keyway``
     gave for a bore, by the bore's id."""
-    from build123d import Edge, Face, GeomType, Plane, section
+    from build123d import Compound, Edge, Face, GeomType, Plane, section
 
     # A planar inner rim is an opening; a whole disk is a blind floor.
     rims = []
@@ -414,6 +414,15 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
         nested += [(key, chain, i > 0) for i, chain in enumerate(chains)]
     holes, unclear = [], 0
     bounds = shape.bounding_box()
+    walls = [(f, tuple(b.min), tuple(b.max)) for f in shape.faces() for b in (f.bounding_box(),)]
+    cuts: dict[tuple[int, float], list] = {}  # the gaps in a cut across the part, which the holes of a plate share
+
+    def in_air(ends: list[tuple]) -> bool:
+        """No material on a line along an axis whose one end is outside the material."""
+        near = [f for f, lo, hi in walls if all(
+            lo[i] - TOL <= max(a, b) and hi[i] + TOL >= min(a, b) for i, (a, b) in enumerate(zip(*ends)))]
+        return not near or Compound(near).distance_to(Edge.make_line(*ends)) > TOL
+
     for (axis, centre), members, round_hub in nested:
         if not any(r.turn > math.pi * 1.01 for r in members if not r.is_cone or r.turn >= math.tau * 0.99):
             continue  # ordinary arcs, not bores
@@ -423,14 +432,14 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                 return False
             point = list(centre)
             point[axis] = z
-            plane = Plane(origin=tuple(point), z_dir=tuple(int(j == axis) for j in range(3)))
-            gap = section(shape, plane, clean=False)
-            return any(Face(w).is_inside(tuple(point)) for f in gap.faces() for w in f.inner_wires())
+            if (axis, round(z, 6)) not in cuts:
+                plane = Plane(origin=tuple(point), z_dir=tuple(int(j == axis) for j in range(3)))
+                cuts[axis, round(z, 6)] = [Face(w) for f in section(shape, plane, clean=False).faces() for w in f.inner_wires()]
+            return any(gap.is_inside(tuple(point)) for gap in cuts[axis, round(z, 6)])
 
         def clear(a: float, b: float) -> bool:
             """No material on the axis between two places."""
-            ends = [tuple(z if i == axis else c for i, c in enumerate(centre)) for z in (a, b)]
-            return shape.distance_to(Edge.make_line(*ends)) > TOL
+            return in_air([tuple(z if i == axis else c for i, c in enumerate(centre)) for z in (a, b)])
 
         outside = tuple(bounds.min)[axis] - 1, tuple(bounds.max)[axis] + 1
 
@@ -442,7 +451,7 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
             for way, mouth, end in ((-1, one.lo, outside[0]), (1, one.hi, outside[1])):
                 beside = [c + (one.r - 10 * TOL if i == (axis + 1) % 3 else 0) for i, c in enumerate(centre)]
                 ends = [tuple(z if i == axis else c for i, c in enumerate(beside)) for z in (mouth + way * 10 * TOL, end)]
-                if shape.distance_to(Edge.make_line(*ends)) > TOL:
+                if in_air(ends):
                     return f"{_diameter(2 * one.r, True, fits)} x {_num(one.hi - one.lo)} DEEP", way
             return None
 
@@ -544,11 +553,14 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                 unclear += 1
                 continue
             bores = [r for r in stack if not r.is_cone]
-            look_through = len(stacks) == 1 and bool(bores) and clear(*outside)
+
+            def look_through() -> bool:
+                return len(stacks) == 1 and bool(bores) and clear(*outside)
+
             if not all(r.complete for r in stack):
                 # Cut by a keyway, a slit or a cross hole, or ending on a round face.
                 open_ends = [clear(lo - 0.05, outside[1]), clear(outside[0], hi + 0.05)]
-                if look_through:
+                if look_through():
                     holes.append((stack, through(stack), 0))
                 elif len(stacks) == len(stack) == len(bores) == 1 and any(open_ends):
                     one = bores[0]
@@ -596,7 +608,7 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                 return outer > drill.r + TOL if opened else outer < TOL
 
             if not all(map(supported, stack)) or (open_lo and open_hi and len(stack) > 2):
-                if look_through:
+                if look_through():
                     holes.append((stack, through(stack), 0))
                 elif open_lo != open_hi:
                     side = "THIS" if open_lo == from_low[axis] else "FAR"

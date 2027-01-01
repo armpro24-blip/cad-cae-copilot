@@ -99,9 +99,21 @@ def _thickness(faces: list[_Face], root: _Face) -> float:
 
 def _crossing(lines: list[np.ndarray]) -> np.ndarray | None:
     """Where the outline crosses itself. Lines that only touch do not count."""
-    a, b = np.vstack([p[:-1] for p in lines]), np.vstack([p[1:] for p in lines])
-    length = np.linalg.norm(b - a, axis=1)
-    a, b, length = a[length > 1e-6], b[length > 1e-6], length[length > 1e-6]
+    low, high = np.array([p.min(axis=0) for p in lines]), np.array([p.max(axis=0) for p in lines])
+    for i, line in enumerate(lines):  # a perforated sheet has hundreds of outlines, of which hardly two meet
+        near = np.flatnonzero(((low <= high[i]) & (high >= low[i])).all(axis=1))
+        if (spot := _first_crossing(line, [lines[j] for j in near if j >= i])) is not None:
+            return spot
+    return None
+
+
+def _first_crossing(line: np.ndarray, others: list[np.ndarray]) -> np.ndarray | None:
+    def pieces(polylines):
+        a, b = np.vstack([p[:-1] for p in polylines]), np.vstack([p[1:] for p in polylines])
+        length = np.linalg.norm(b - a, axis=1)
+        return a[length > 1e-6], b[length > 1e-6], length[length > 1e-6]
+
+    (c, d, long), (a, b, length) = pieces([line]), pieces(others)
 
     def side(p, q, size, r):
         return ((q[0] - p[0]) * (r[:, 1] - p[1]) - (q[1] - p[1]) * (r[:, 0] - p[0])) / size
@@ -109,8 +121,8 @@ def _crossing(lines: list[np.ndarray]) -> np.ndarray | None:
     def sides(p, r):
         return ((b[:, 0] - a[:, 0]) * (p[1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (p[0] - a[:, 0])) / length
 
-    for i in range(len(a)):
-        s, t, u, v = side(a[i], b[i], length[i], a), side(a[i], b[i], length[i], b), sides(a[i], b), sides(b[i], b)
+    for i in range(len(c)):
+        s, t, u, v = side(c[i], d[i], long[i], a), side(c[i], d[i], long[i], b), sides(c[i], b), sides(d[i], b)
         # PIRA: overlaps below 0.02 mm are ignored; a finer check needs exact curves.
         if (hit := (np.minimum(abs(s), abs(t)) > 0.02) & (np.minimum(abs(u), abs(v)) > 0.02) & (s * t < 0) & (u * v < 0)).any():
             j = int(np.argmax(hit))
@@ -120,13 +132,14 @@ def _crossing(lines: list[np.ndarray]) -> np.ndarray | None:
 
 def _pierces(lines: list[np.ndarray]) -> int:
     """How often the beam starts: the closed outlines that these pieces form."""
-    ends = [(p[0], p[-1]) for p in lines]
+    ends = [(p[0], p[-1]) for p in lines if np.linalg.norm(p[0] - p[-1]) >= 0.05]
+    closed = len(lines) - len(ends)
     group = list(range(len(ends)))
     for i, mine in enumerate(ends):
         for j in range(i):
             if group[i] != group[j] and any(np.linalg.norm(p - q) < 0.05 for p in mine for q in ends[j]):
                 group = [group[i] if g == group[j] else g for g in group]
-    return len(set(group))
+    return closed + len(set(group))
 
 
 def unfold(path: str, target: str, k_factor: float) -> dict:
@@ -206,15 +219,17 @@ def unfold(path: str, target: str, k_factor: float) -> dict:
     space, lines, bends = doc.modelspace(), [], []
     circles = [(_xyz(curve.Circle().Location()), curve.Circle().Radius()) for e in range(1, owners.Extent() + 1)
                if (curve := BRepAdaptor_Curve(TopoDS.Edge_s(owners.FindKey(e)))).GetType() == GeomAbs_Circle]
+    centres, sizes = np.array([c for c, _ in circles]).reshape(-1, 3), np.array([size for _, size in circles])
     uneven = 0
 
     def hole(face: _Face, centre: np.ndarray, radius: float) -> tuple[float, bool]:
         """The smallest diameter on the way through the sheet, and whether the hole is countersunk, stepped or blind."""
         through = {0.0: radius}
-        for other, size in circles:
-            depth = (centre - other) @ face.n
-            if -0.01 < depth < thick + 0.01 and np.linalg.norm(other - centre + depth * face.n) < 0.02:
-                through[round(depth, 2)] = min(size, through.get(round(depth, 2), size))
+        depths = (centre - centres) @ face.n
+        beside = np.linalg.norm(centres - centre + depths[:, None] * face.n, axis=1)
+        for at in np.flatnonzero((depths > -0.01) & (depths < thick + 0.01) & (beside < 0.02)):
+            depth, size = float(depths[at]), float(sizes[at])
+            through[round(depth, 2)] = min(size, through.get(round(depth, 2), size))
         return min(through.values()), max(through.values()) - min(through.values()) > 0.01 or max(through) < thick - 0.02
 
     for i, (turn, shift) in placed.items():

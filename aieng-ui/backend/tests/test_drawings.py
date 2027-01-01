@@ -823,6 +823,20 @@ result = Box(80, 60, 50) - Pos(0, 0, 17) * Cylinder(7.5, 16) - Pos(0, 0, 5) * Cy
     assert "%%c8 x 30 DEEP, G3/8, DRILL %%c15 x 16 DEEP" in texts
 
 
+def test_a_perforated_guard_is_drawn_in_time(workbench) -> None:
+    """A bent guard with 312 vent holes ran into the limit of 180 s; time grew with the square of the holes."""
+    from time import monotonic
+
+    project_id = _project("""
+from build123d import *
+result = Box(400, 200, 1.5) + Pos(-199.25, 0, 25) * Box(1.5, 200, 50)
+result -= GridLocations(14, 14, 26, 12) * Cylinder(3, 10)
+""", "Guard")
+    begun = monotonic()
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id})["drawing"]
+    assert "312x Ø6 THRU" in drawn["callouts"] and monotonic() - begun < 60, drawn["callouts"]
+
+
 def test_a_shaft_is_drawn_lying(workbench) -> None:
     project_id = _project("""
 from build123d import *
