@@ -784,6 +784,43 @@ result = Compound(children=parts)
     assert {100.0, 850.0, 1600.0, 1700.0} <= set(drawn["dimensions_mm"]["front"]), drawn["dimensions_mm"]
 
 
+def test_a_ladder_gives_the_step_of_its_rungs_and_the_heights_of_its_brackets(workbench) -> None:
+    """Ten rungs are more than one side of a view takes; their spacing was only reported as missing."""
+    project_id = _project("""
+from build123d import *
+parts = []
+for side, x in (("left", -240), ("right", 240)):
+    bar = Pos(x, 0, 2050) * Box(10, 60, 4100)
+    for i in range(10):
+        bar -= Pos(x, 0, 300 * (i + 1)) * Rot(0, 90, 0) * Cylinder(12.5, 20)
+    bar.label = f"stringer_{side}"; parts.append(bar)
+    for i, z in enumerate((450, 1650, 2850, 3850)):
+        arm = Pos(x * 1.05, 100, z) * Box(10, 200, 50); arm.label = f"bracket_{side}_{i}"; parts.append(arm)
+for i in range(10):
+    rung = Pos(0, 0, 300 * (i + 1)) * Rot(0, 90, 0) * Cylinder(12.5, 480); rung.label = f"rung_{i}"; parts.append(rung)
+result = Compound(children=parts)
+""", "Ladder")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "parts_list": True})["drawing"]
+    assert {450.0, 1650.0, 2850.0, 3850.0, 4100.0} <= set(drawn["dimensions_mm"]["front"]), drawn["dimensions_mm"]
+    assert {300.0, 2700.0} <= set(drawn["dimensions_mm"]["side"]), drawn["dimensions_mm"]
+    _, texts = _sheet(drawn["dxf_path"])
+    assert "Sizes along Z in the front view go to the middle of the parts." in texts
+    import ezdxf
+
+    assert "9x 300 (= <>)" in {d.dxf.text for d in ezdxf.readfile(drawn["dxf_path"]).modelspace().query("DIMENSION")}
+
+
+def test_a_threaded_port_with_a_narrower_passage(workbench) -> None:
+    """A valve block: the thread is in the wide part of the hole, and the right thread was refused."""
+    project_id = _project("""
+from build123d import *
+result = Box(80, 60, 50) - Pos(0, 0, 17) * Cylinder(7.5, 16) - Pos(0, 0, 5) * Cylinder(4, 20)
+""", "Block")
+    asked = {"project_id": project_id, "threads": [{"hole_diameter_mm": 15, "thread": "G3/8"}]}
+    _, texts = _sheet(runtime.invoke_tool("cad.generate_drawing", asked)["drawing"]["dxf_path"])
+    assert "%%c8 x 30 DEEP, G3/8, DRILL %%c15 x 16 DEEP" in texts
+
+
 def test_a_shaft_is_drawn_lying(workbench) -> None:
     project_id = _project("""
 from build123d import *
