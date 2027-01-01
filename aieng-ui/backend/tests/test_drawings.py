@@ -656,6 +656,25 @@ def test_one_part_of_an_assembly_is_exported_alone(workbench, tmp_path) -> None:
     assert missing["code"] == "unknown_part" and "Trägerplatte 板" in missing["message"] and not (tmp_path / "lid.step").exists()
 
 
+def test_one_of_several_equal_parts_is_exported_from_its_own_place(workbench, tmp_path) -> None:
+    """Every copy came out at the place of the first, 28 mm off for two bolts of a real bracket."""
+    from build123d import import_step
+
+    project_id = _project("""
+from build123d import *
+plate = Box(100, 40, 10); plate.label = "plate"
+pins = [Pos(x, 0, 10) * Cylinder(4, 10) for x in (-30, 0, 40)]
+for i, pin in enumerate(pins, 1):
+    pin.label = f"pin_{i}"
+result = Compound(children=[plate, *pins])
+""", "Pins")
+    for part, x in (("pin_2", 0), ("pin_3", 40), ("body_003", 0), ("body_004", 40)):
+        wanted = tmp_path / f"{part}.step"
+        made = runtime.invoke_tool("cad.export_step", {"project_id": project_id, "part": part, "output_path": str(wanted)})
+        assert made.get("user_files") == [str(wanted)], made
+        assert import_step(wanted).bounding_box().center().X == pytest.approx(x, abs=1e-3), part
+
+
 def test_assembly_instructions_show_each_step(workbench, tmp_path) -> None:
     """A worker was to get a manual with a picture per step, and the agent had no way to make one."""
     project_id = _project("""

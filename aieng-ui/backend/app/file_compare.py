@@ -162,7 +162,7 @@ def _document(said: dict[str, Any]) -> str:
     if said.get("changes_not_listed"):
         lines.append(f"{said['changes_not_listed']} more changes are not listed.")
     if said.get("placed_first"):
-        lines.append("The new part lies elsewhere in its file. It was moved onto the old one before the comparison.")
+        lines.append(said["placed_first"]["meaning"])
     return (
         '<!doctype html><html lang="en"><meta charset="utf-8"><title>Changes</title><style>'
         "@page{size:A4;margin:18mm}body{font:11pt sans-serif;max-width:60em;margin:auto}"
@@ -213,5 +213,9 @@ def tell_agent(store: Path, inp: dict[str, Any]) -> dict[str, Any]:
     if len(changes) > LISTED:
         said["changes_not_listed"] = len(changes) - LISTED
     if answer["placed"]:
-        said["placed_first"] = answer["placed"]
+        by = ", ".join(number(round(v, 3)) for v in answer["placed"]["shift_mm"])
+        said["placed_first"] = {**answer["placed"], "meaning": (
+            "The new file has another orientation and was turned onto the old one" if answer["placed"]["turned"] else
+            f"Everything in the new file lies {by} mm (x, y, z) from the old place and was moved back"
+        ) + " before the comparison. The shifts of single changes are measured after that, not in the coordinates of the new file."}
     return {**said, **_save(said, wanted)} if wanted else said

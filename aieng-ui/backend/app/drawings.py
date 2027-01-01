@@ -97,12 +97,13 @@ def _parts(settings: Any, project_id: str, material: str | None, topology: dict[
         rf"(?<!\w){re.escape(item['part_name'])}(?!\w)", material, re.IGNORECASE)}
     for item in listed.get("items") or []:
         bodies = item.get("bodies") or [item["part_name"]]
-        boxes = [e["bounding_box"] for e in solids if e.get("id") in bodies or e.get("name") in bodies]
+        own = [e for e in solids if e.get("id") in bodies or e.get("name") in bodies]
         parts.append({"quantity": item["quantity"], "name": item["part_name"], "size_mm": item.get("size_mm") or [],
                       "saw": saw_line(item["saw"]) if item.get("saw") else None,
                       "material": item.get("material") or (None if (item["part_name"] not in meant if meant else item["part_type"] == "standard_part")
                                                            else material), "weight_kg": item.get("unit_weight_kg"),
-                      "boxes": boxes, "bodies": bodies, "bought": item["part_type"] == "standard_part"})
+                      "boxes": [e["bounding_box"] for e in own], "body_ids": [[e.get("id"), e.get("name")] for e in own],
+                      "bodies": bodies, "bought": item["part_type"] == "standard_part"})
     if not any(part["boxes"] for part in parts):
         raise DrawingError("The model names no separate parts. Leave parts_list and part out.")
     return parts
@@ -111,15 +112,18 @@ def _parts(settings: Any, project_id: str, material: str | None, topology: dict[
 def _one_part(parts: list[dict[str, Any]], wanted: str, options: dict[str, Any]) -> dict[str, Any]:
     """What the sheet of one part shows; any name from the parts list or of one of its bodies finds it."""
     def names(part: dict[str, Any]) -> set[str]:
-        return {n.strip().casefold() for n in (part["name"], *part["bodies"], *part["name"].split(", "))}
+        return {n.strip().casefold() for n in (
+            part["name"], *part["bodies"], *part["name"].split(", "), *(str(i) for ids in part["body_ids"] for i in ids if i))}
 
     found = [part for part in parts if part["boxes"] and wanted.strip().casefold() in names(part)]
     if len(found) != 1:
         listed = ", ".join(part["name"] for part in parts if part["boxes"])
         raise DrawingError(f"{'More than one part is' if found else 'No part is'} called {wanted}. Parts here: {listed}.")
     part = found[0]
+    # body_003 or bolt_2 may be one of several equal parts. It is taken from its own place.
+    same = [box for ids, box in zip(part["body_ids"], part["boxes"]) if wanted.strip().casefold() in [str(i).casefold() for i in ids]]
     return {"title": options.get("title") or wanted, "material": part["material"],
-            "part": {"name": part["name"], "quantity": part["quantity"], "box": part["boxes"][0]}}
+            "part": {"name": part["name"], "quantity": part["quantity"], "box": (same or part["boxes"])[0]}}
 
 
 def part_step(settings: Any, project_id: str, wanted: str) -> bytes:

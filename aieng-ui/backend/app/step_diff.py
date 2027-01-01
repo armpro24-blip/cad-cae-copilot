@@ -634,7 +634,10 @@ def compare(before: str, after: str) -> dict:
     tol = max(1e-3, 2e-6 * diagonal)
     same_old, same_new = _pair(old, new, tol)
     placed = None
-    if len(same_old) < 0.5 * min(len(old.faces), len(new.faces)) and (found := _placement(old, new, tol)):
+    # When one solid of an assembly lies where it was, the others moved and not the whole file.
+    stayed = len(old.solids) > 1 and {f.solid for i, f in enumerate(old.faces) if i in same_old} - {
+        f.solid for i, f in enumerate(old.faces) if i not in same_old}
+    if not stayed and len(same_old) < 0.5 * min(len(old.faces), len(new.faces)) and (found := _placement(old, new, tol)):
         turn, shift = found
         move = gp_Trsf()
         move.SetValues(*(float(v) for v in np.column_stack([turn, shift]).ravel()))
