@@ -268,6 +268,49 @@ def test_curved_step_pair(project):
     assert result["removed"] == dict(volume_mm3=0, bounds_xyz_mm=None)
 
 
+@pytest.mark.parametrize("spans, removed", [(10, 25.10648535647), (40, 100.8446334891)])
+def test_translated_spline_pocket(project, spans, removed):
+    pytest.importorskip("build123d")
+    from build123d import Box, Face, Line, Pos, Spline, Wire, extrude
+
+    # Independent reference: one mm depth times integral of -(y+3) dx along
+    # the reversed cubic spline. Five-point Boole quadrature on each knot
+    # span is exact for the degree-five integrand -(y(t)+3) x'(t).
+    pts = [(i / 2 - 10, 2 + 0.6 * math.sin(i * 0.7), 0) for i in range(spans + 1)]
+    b, c = (-10, -3, 0), (pts[-1][0], -3, 0)
+    profile = Face(Wire([Line(b, c), Line(c, pts[-1]), Spline(*pts[::-1]), Line(pts[0], b)]))
+    stock = Box(24, 12, 2)
+    package, inspect = project
+    _step(package, "source", Pos(0, 0, 500) * stock)
+    _step(package, "generated", Pos(0, 0, 500) * (stock - extrude(profile, 2)))
+    result = inspect(compare_step_pair=True)
+    assert result["source"]["volume_mm3"] == pytest.approx(576, abs=1e-6)
+    assert result["generated"]["volume_mm3"] == pytest.approx(576 - removed, abs=1e-6)
+    assert result["removed"]["volume_mm3"] == pytest.approx(removed, abs=1e-6)
+    assert result["added"] == dict(volume_mm3=0, bounds_xyz_mm=None)
+
+
+@pytest.mark.parametrize("error", [-1, math.nan, math.inf, 1e-7])
+def test_unreliable_volume_integration(project, monkeypatch, error):
+    pytest.importorskip("build123d")
+    from build123d import Box
+    from app.runtime_registry import step_pair
+
+    package, inspect = project
+    _step(package, "source", Box(6, 4, 2))
+    _step(package, "generated", Box(3, 4, 2))
+    integrate = step_pair.BRepGProp.VolumePropertiesGK_s
+
+    def unreliable(*args, **kwargs):
+        integrate(*args, **kwargs)
+        return error
+
+    monkeypatch.setattr(step_pair.BRepGProp, "VolumePropertiesGK_s", unreliable)
+    result = inspect(compare_step_pair=True)
+    assert result["status"] == "error"
+    assert "Unreliable closed solid volume integration" in result["message"]
+
+
 @pytest.mark.parametrize("cuts", [(8, 24), (25, 49), None], ids=["unbalanced", "oversized", "invalid"])
 def test_unreliable_cuts_report_only_net_change(project, monkeypatch, cuts):
     pytest.importorskip("build123d")

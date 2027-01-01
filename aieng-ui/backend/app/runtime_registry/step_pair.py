@@ -53,7 +53,11 @@ def _solids(shape: TopoDS_Shape, *, inspection: dict | None = None):
 
 def _volume(solid: TopoDS_Shape) -> float:
     props = GProp_GProps()
-    BRepGProp.VolumeProperties_s(solid, props, _VOLUME_EPS, True)
+    # Integrate across B-spline spans so oscillating faces aren't undersampled.
+    # Leave headroom for cancellation between outer and inner shells.
+    error = BRepGProp.VolumePropertiesGK_s(solid, props, _VOLUME_EPS / 100, OnlyClosed=True, IsUseSpan=True)
+    if not 0 <= error <= _VOLUME_EPS:
+        raise ValueError("Unreliable closed solid volume integration")
     volume = props.Mass()
     if not math.isfinite(volume) or volume <= 0:
         raise ValueError("Invalid closed solid volume")

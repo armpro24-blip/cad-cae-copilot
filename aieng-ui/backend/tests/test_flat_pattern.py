@@ -111,6 +111,25 @@ def test_a_disc_keeps_its_size_around_a_hole(tmp_path):
     assert said["warnings"] == []
 
 
+@pytest.mark.parametrize("split", [False, True])
+def test_washer_size_includes_the_full_diameter(tmp_path, split):
+    if split:
+        outer = b.Wire([b.CenterArc((0, 0), 75, angle, 180) for angle in (90, 270)])
+        washer = b.extrude(b.Face(outer, [b.Wire.make_circle(20)]), T, clean=False)
+    else:
+        washer = b.Cylinder(75, T) - b.Cylinder(20, 10)
+    said = _flat(tmp_path, washer)
+    assert said["sheet"]["size_mm"] == [150, 150]
+    assert said["sheet"]["cut_length_mm"] == 596.9
+    assert len(_drawing(said).query("ARC")) == (2 if split else 0)
+
+
+def test_slot_size_includes_both_arc_extrema(tmp_path):
+    said = _flat(tmp_path, b.extrude(b.SlotOverall(270, 150), T))
+    assert said["sheet"]["size_mm"] == [270, 150]
+    assert said["sheet"]["cut_length_mm"] == 711.2
+
+
 def test_what_is_not_one_sheet_is_refused_without_a_file(tmp_path):
     block = b.Box(60, 40, 20) - b.Pos(0, 0, 8) * b.Box(40, 20, 10)
     sharp = b.Box(50, 40, 2) + b.Pos(24, 0, 14) * b.Box(2, 40, 30)
