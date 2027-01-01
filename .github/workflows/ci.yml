@@ -37,6 +37,34 @@ jobs:
       - name: Typecheck + build
         run: npm run build
 
+  windows:
+    name: Windows install and archived results
+    runs-on: windows-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            aieng/pyproject.toml
+            aieng-ui/backend/pyproject.toml
+      - name: Install both local packages without CAD or a solver
+        run: python -m pip install ./aieng ./aieng-ui/backend pytest
+      - name: Check the bundled workbench
+        run: python -c "from importlib.resources import files; files('app').joinpath('data/workbench/index.html').read_bytes()"
+      - name: Exercise the installed MCP entry point
+        run: aieng-workbench-mcp-smoke
+      - uses: ./.github/actions/stage-solver-archives
+      - name: Read archived results without solving
+        run: python -m pytest -q aieng/tests/test_load_envelope.py aieng/tests/test_load_redistribution.py
+      - name: Check startup diagnostics and project paths
+        working-directory: aieng-ui/backend
+        run: python -m pytest -q tests/test_mcp_doctor.py tests/test_short_name_launcher.py
+
   backend:
     name: Backend (focused tests)
     runs-on: ubuntu-latest

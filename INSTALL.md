@@ -162,6 +162,7 @@ starts. Tell the user:
 | Symptom | Fix |
 |---|---|
 | The client shows no `aieng` tools | The client was not restarted, the project-scope server was not approved, or the first start timed out: run the step 4 doctor, then restart. |
+| The doctor reports `Could not read as UTF-8` | If the listed file is your client config, open it in its original encoding, save it as UTF-8 and rerun the doctor. Leave unrelated configs alone. |
 | The doctor reports `[FAIL] solver` | The command lacks `--with cad-ccx==2.23.0`, or `AIENG_CCX_CMD` names a command the server cannot find: remove it or use an absolute path. |
 | Git reports `Filename too long` on Windows | Set `UV_CACHE_DIR` to a short, writable directory for both the installation shell and the agent client. Retry step 4. |
 | gmsh cannot load `libGLU.so.1` on Linux | Ask the administrator to install the GLU runtime (`libglu1-mesa` on Ubuntu or Debian). Rerun step 4. |
