@@ -141,7 +141,24 @@ def test_nested_repeated_group_and_distinct_identical_definitions(assembly):
     assert _split(out / "P001.step", empty)["problems"]
 
 
+def test_split_omitted_relationship_names(assembly):
+    source, out = assembly
+    baseline = source.parent / "baseline"
+    baseline.mkdir()
+    expected = _split(source, baseline)
+    data = source.read_bytes()
+    for record in (b"ITEM_DEFINED_TRANSFORMATION", b"REPRESENTATION_RELATIONSHIP"):
+        data = data.replace(record + b"('','',", record + b"($,$,")
+    data = data.replace(b"PRODUCT_DEFINITION_SHAPE('Placement','Placement of an item',",
+                        b"PRODUCT_DEFINITION_SHAPE($,$,")
+    source.write_bytes(data)
+    expected["warnings"] = ["Omitted STEP relationship names were treated as empty strings."]
+    assert _split(source, out) == expected
+
+
 @pytest.mark.parametrize(("pattern", "replacement", "message"), [
+    (rb"ITEM_DEFINED_TRANSFORMATION\('','',#\d+", b"ITEM_DEFINED_TRANSFORMATION($,$,#99999", "Invalid STEP assembly"),
+    (rb"ITEM_DEFINED_TRANSFORMATION\('','',", b"ITEM_DEFINED_TRANSFORMATION(42,$,", "Unresolved"),
     (rb"DATA;", b"DATA;\n#99999=DOCUMENT_FILE('1','external.step','',#1,$);", "External"),
     (rb"#\d+\s*=\s*CONTEXT_DEPENDENT_SHAPE_REPRESENTATION[^;]*;", b"", "placement"),
     (rb"DIRECTION\('[^']*',\([^;]*?\)\)", b"DIRECTION('',(0.,0.,0.))", "Degenerate"),
