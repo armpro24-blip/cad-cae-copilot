@@ -857,4 +857,65 @@ result.label = "plate"
 """)
     small = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "sheet": "A4", "hole_table": "lower_left"})
     assert small["status"] == "error" and "larger sheet" in small["message"]
+    assert _sheet_of(project_id, hole_table="lower_left")["sheet"] == "A3"
     assert _sheet_of(project_id, sheet="A3", hole_table="lower_left")["scale"] in ("2:1", "1:1", "1:2")
+
+
+def test_welds_are_measured_where_the_parts_touch(workbench) -> None:
+    """Lengths by hand: a 40 mm post on a plate has 4 x 40 mm; a plate edge flush with another is a butt weld."""
+    project_id = _project("""
+from build123d import *
+plate = Pos(0, 0, 5) * Box(200, 200, 10); plate.label = "plate"
+posts = []
+for i, x in enumerate((-60, 60)):
+    post = Pos(x, 0, 60) * (Box(40, 40, 100) - Box(34, 34, 100)); post.label = f"post_{i + 1}"; posts.append(post)
+strip = Pos(0, 125, 5) * Box(200, 50, 10); strip.label = "strip"
+pad = Pos(0, 0, -5) * Box(50, 50, 10); pad.label = "pad"
+result = Compound(children=[plate, *posts, strip, pad])
+""")
+    sheet = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "welds": [
+        {"throat_mm": 4, "parts": ["post_1"]}, {"throat_mm": 3}, {"throat_mm": 0, "parts": ["pad"]}]})["drawing"]
+    assert [(w["kind"], w.get("throat_mm"), w["places"], w["length_mm"]) for w in sheet["welds"]] == [
+        ("fillet", 4, 2, 160), ("butt", None, 1, 420)]
+    assert sheet["weld_length_mm"] == {"fillet": 320, "butt": 420}
+    _, texts = _sheet(sheet["dxf_path"])
+    assert "2x a4 ◺ 160" in texts and "‖ 420" in texts
+    refused = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "welds": [{"throat_mm": 3, "parts": ["beam"]}]})
+    assert refused["status"] == "error" and "No part is called beam" in refused["message"]
+
+
+def test_a_bent_sheet_shows_its_flat_pattern(workbench) -> None:
+    """An angle 2 mm thick, legs 50 and 40 outside, inner radius 2: 46 + 36 + pi/2 * (2 + K * 2)."""
+    project_id = _project("""
+from build123d import *
+outline = make_face(Polyline((0, 0), (50, 0), (50, 2), (2, 2), (2, 40), (0, 40), close=True))
+part = extrude(outline, 80)
+part = fillet(part.edges().filter_by(Axis.Z).filter_by(lambda e: (e.center() - Vector(2, 2, 40)).length < 0.1), 2)
+part = fillet(part.edges().filter_by(Axis.Z).filter_by(lambda e: (e.center() - Vector(0, 0, 40)).length < 0.1), 4)
+result = part - Pos(30, 0, 40) * Rot(90, 0, 0) * Cylinder(5, 20)
+result.label = "angle"
+""")
+    sheet = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "k_factor": 0.4})["drawing"]
+    flat = sheet["flat_pattern"]
+    assert sorted(flat["size_mm"]) == pytest.approx([80, 46 + 36 + 1.5708 * 2.8], abs=0.02)
+    sizes, texts = _sheet(sheet["dxf_path"])
+    assert 86.4 in sizes  # measured in the DXF although the pattern has its own scale
+    assert any(text.startswith("FLAT PATTERN") for text in texts) and any("90°" in text or "90%%d" in text for text in texts)
+    assert 2 not in sizes and 48 not in sizes and not any(text.startswith("R") for text in sheet["callouts"])
+
+
+def test_a_machine_shows_the_holes_of_its_far_side(workbench) -> None:
+    sheet = _sheet_of(_project("""
+from build123d import *
+base = Pos(0, 0, -25) * Box(120, 100, 10) - Pos(0, 0, -28) * Cylinder(15, 4)
+for spot in PolarLocations(40, 6).locations:
+    base -= spot * Pos(0, 0, -28) * Cylinder(3, 4)
+base.label = "base"
+inside = [Pos(x * 10 - 45, y * 10 - 25, 0) * (Cylinder(2 + (x + y) / 10, 30) - Cylinder(1 + (x + y) / 20, 30)) for x in range(10) for y in range(5)]
+cover = Pos(0, 0, 20) * Box(120, 100, 10); cover.label = "cover"
+for i, pin in enumerate(inside):
+    pin.label = f"pin_{i}"
+result = Compound(children=[base, cover, *inside])
+"""))
+    assert sheet["extra_view"] == "view from below"
+    assert sorted(sheet["callouts"]) == ["6x Ø6 x 4 DEEP ON Ø80 BOLT CIRCLE", "Ø30 x 4 DEEP"]

@@ -23,7 +23,7 @@ from .tolerances import iso286
 
 LOGGER = logging.getLogger(__name__)
 OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "threads",
-           "fits", "notes", "parts_list", "hole_table", "part", "inspection", "section")
+           "fits", "notes", "parts_list", "hole_table", "part", "inspection", "section", "k_factor", "welds")
 _TIMEOUT_S = 180
 
 
@@ -64,10 +64,10 @@ def _source(settings: Any, project_id: str, options: dict[str, Any]) -> tuple[Pa
     if options.get("inspection") and options.get("parts_list"):
         raise DrawingError("inspection is for one part. For a part of this assembly give part instead of parts_list.")
     if options.get("part"):
-        if options.get("parts_list"):
-            raise DrawingError("A drawing of one part has no parts list. Leave parts_list or part out.")
+        if options.get("parts_list") or options.get("welds"):
+            raise DrawingError("A drawing of one part has no parts list and no welds. Leave parts_list and welds, or part, out.")
         shown |= _one_part(_parts(settings, project_id, options.get("material"), topology), str(options["part"]), options)
-    elif options.get("parts_list"):
+    elif options.get("parts_list") or options.get("welds"):
         shown["parts"] = _parts(settings, project_id, options.get("material"), topology)
     return package, member, {"geometry": f"{member}:{crc:08x}", "revision": _package_geometry_revision(package), **shown}
 
@@ -89,7 +89,7 @@ def _parts(settings: Any, project_id: str, material: str | None, topology: dict[
         parts.append({"quantity": item["quantity"], "name": item["part_name"], "size_mm": item.get("size_mm") or [],
                       "saw": saw_line(item["saw"]) if item.get("saw") else None,
                       "material": item.get("material") or (None if item["part_type"] == "standard_part" else material), "weight_kg": item.get("unit_weight_kg"),
-                      "boxes": boxes, "bodies": bodies})
+                      "boxes": boxes, "bodies": bodies, "bought": item["part_type"] == "standard_part"})
     if not any(part["boxes"] for part in parts):
         raise DrawingError("The model names no separate parts. Leave parts_list and part out.")
     return parts

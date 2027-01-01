@@ -671,15 +671,63 @@ def _render_markdown_subset(markdown: str | None, line_break: str = " ") -> str:
     return "\n".join(blocks)
 
 
+_PICTURE = "[picture]"
+
+
 def _calculation_lines(markdown: str) -> str:
-    return "\n".join(re.sub(r"^#+ ", "## ", line) for line in markdown.splitlines() if not line.strip().startswith("```"))
+    return "\n".join(f"\n{_PICTURE}\n" if line.strip().lower() == _PICTURE else re.sub(r"^#+ ", "## ", line)
+                     for line in markdown.splitlines() if not line.strip().startswith("```"))
 
 
-def _calculation_html(markdown: str) -> str:
+def _with_picture(body: str, picture: str | None) -> str:
+    """The model over the full width where the text asks for it."""
+    image = f'<p class="wide"><img src="{html.escape(picture, quote=True)}" alt="Part" /></p>' if picture else ""
+    return body.replace(f"<p>{_PICTURE}</p>", image)
+
+
+def calculation_workbook(markdown: str) -> bytes:
+    """The text as an Excel sheet: a row per line, its tables with lines, and plain numbers as numbers."""
+    from .xlsx_file import Cents, Heading, workbook
+
+    def value(cell: str) -> Any:
+        cell = re.sub(r"\*\*([^*]+)\*\*|`([^`]+)`", lambda m: m[1] or m[2], html.unescape(cell)).strip()
+        # 007 is a part number, and 1,250 may be a thousand or one and a quarter.
+        if not re.fullmatch(r"[-−]?(0|[1-9]\d{0,14})([.]\d+|,\d{1,2})?", cell):
+            return cell
+        number = cell.replace("−", "-").replace(",", ".")
+        return Cents(number) if re.search(r"\.\d\d$", number) else float(number) if "." in number else int(number)
+
+    lines, rows, tables, index = markdown.strip().splitlines(), [], [], 0
+    widths: list[float] = []
+    while index < len(lines):
+        line = lines[index].strip()
+        if line.startswith("|") and index + 1 < len(lines) and _is_table_separator(lines[index + 1]):
+            first = len(rows) + 1
+            rows.append([str(value(cell)) for cell in _table_cells(line)])
+            index += 2
+            while index < len(lines) and lines[index].strip().startswith("|"):
+                cells = [value(cell) for cell in _table_cells(lines[index])]
+                rows.append(cells + [""] * (len(rows[first - 1]) - len(cells)))
+                index += 1
+            tables.append((first, len(rows)))
+            widths += [10.0] * (max(map(len, rows[first - 1:])) - len(widths))
+            for row in rows[first - 1:]:
+                for i, cell in enumerate(row):
+                    widths[i] = max(widths[i], min(len(str(cell)) * 1.1 + 2, 48.0))
+            continue
+        index += 1
+        if line.startswith("#"):
+            rows.append([Heading(value(line.lstrip("# ")))])
+        elif line.lower() != _PICTURE and not line.startswith("```") and (line or rows and rows[-1]):
+            rows.append([value(line)] if line else [])
+    return workbook(rows, "Sheet1", widths, *tables)
+
+
+def _calculation_html(markdown: str, picture: str | None = None) -> str:
     """The calculation the engineer or the agent did by hand, line by line as written."""
     return ('<section class="section" style="break-inside: auto"><h2>Hand calculation</h2>'
             '<p class="muted">Entered with the report. This program did not check it.</p>'
-            f'{_render_markdown_subset(_calculation_lines(markdown), "<br>")}</section>')
+            f'{_with_picture(_render_markdown_subset(_calculation_lines(markdown), "<br>"), picture)}</section>')
 
 
 def _model_pictures(pkg: Path, pairs: list[list[list[float]]]) -> dict[str, Any] | None:
@@ -1526,6 +1574,7 @@ _STYLE = """    :root { color-scheme: light; font-family: Inter, ui-sans-serif, 
     figure { margin: 12px 0 0; text-align: center; break-inside: avoid; }
     .titled { display: flex; justify-content: space-between; gap: 16px; }
     .titled img { max-height: 34mm; max-width: 34%; }
+    .wide img { display: block; max-width: 100%; max-height: 150mm; margin: auto; }
     figure img { max-width: 100%; max-height: 300px; }
     .overlaps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .overlaps img { max-height: 210px; }
@@ -1565,6 +1614,8 @@ def _calculation_page(name: str, generated_at: str, markdown: str, picture: str 
     first, _, rest = markdown.strip().partition("\n")
     title = first.lstrip("# ").replace("*", "").strip() if first.startswith("#") else name
     body = _render_markdown_subset(_calculation_lines(rest if first.startswith("#") else markdown), "<br>")
+    if f"<p>{_PICTURE}</p>" in body:
+        body, picture = _with_picture(body, picture), None
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -1640,7 +1691,7 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
     <p>{project_name}, {generated_at[:10]}</p>
   </header>
   {report_summary.summary_html({**payload, "analysis": analysis}, checks, (_stress_figure_html(figure) if figure else "") + heat)}
-  {_calculation_html(payload["calculation"]) if payload.get("calculation") else ""}
+  {_calculation_html(payload["calculation"], thumbnail_uri) if payload.get("calculation") else ""}
   {_load_envelope_html(payload["load_envelope"]) if "load_envelope" in payload else ""}
   {payload.get("overlaps_html") or ""}{_cad_review_html(cad_review) if cad_review is not None else ""}{_target_checks_html(credibility, analysis, with_cad=cad_review is not None) if checks["items"] or hold else ""}
   {_case_screen_html(payload["step_load_cases"]) if "step_load_cases" in payload else ""}
@@ -1754,8 +1805,9 @@ def generate_engineering_report(
     overlaps = _name_parts(cad_review, cad_targets, package_path) if cad_review is not None and cad_targets else []
     drawable = [one for one in overlaps if all(one["boxes"])][:MAX_OVERLAPS]
     # An imported STEP has no stored preview.
-    pictures = _model_pictures(package_path, [one["boxes"] for one in drawable]) if drawable or not thumbnail_uri else None
-    if pictures and pictures["whole"] and not thumbnail_uri:
+    large = _PICTURE in (calculation or "").lower()
+    pictures = _model_pictures(package_path, [one["boxes"] for one in drawable]) if drawable or large or not thumbnail_uri else None
+    if pictures and pictures["whole"] and (large or not thumbnail_uri):
         thumbnail_uri = f"data:image/png;base64,{pictures['whole']}"
     stress_figure = _stress_figure(package_path)
     temperature_unit = report_summary.temperature_unit(package_path)

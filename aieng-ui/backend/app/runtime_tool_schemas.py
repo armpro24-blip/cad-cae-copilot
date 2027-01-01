@@ -1119,6 +1119,11 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "section": {"type": "string", "description": "Hatched cut A-A: front, top or side, or at a place: front 12.5 (mm)."},
             "inspection": {"type": "boolean", "description": "Numbers the sizes; adds an Excel test sheet."},
+            "welds": {"type": "array", "description": "Weldment: symbols and lengths. [{throat_mm: 4}] = every joint.",
+                      "items": {"type": "object", "required": ["throat_mm"], "additionalProperties": False, "properties": {
+                          "throat_mm": {"type": "number", "minimum": 0, "description": "0 = not welded."},
+                          "parts": {"type": "array", "items": {"type": "string"}, "description": "Only joints of these."}}}},
+            "k_factor": {"type": "number", "description": "Bent sheet, default 0.5."},
             "output_path": {"type": "string", "description": "The user's full path, .pdf. The DXF goes beside it."},
             "fits": {
                 "type": "array",
@@ -1158,21 +1163,21 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "limit_mm": {"type": "number", "exclusiveMinimum": 0},
                 },
             },
-            "output_path": {"type": "string", "description": "The user's full path, .pdf or .html. Replaces format."},
-            "calculation": {"type": "string", "description": "Your hand calculation as Markdown: formulas, values, result. Needs no geometry."},
+            "output_path": {"type": "string", "description": "The user's full path. Replaces format. .pdf, .html or .xlsx (a worksheet of the calculation)."},
+            "calculation": {"type": "string", "description": "Hand calculation as Markdown: formulas, values, result; or any other table. A line [picture] shows the model large. Needs no geometry."},
             "format": {
                 "type": "string",
                 "enum": ["html", "pdf"],
-                "description": "Default html. pdf needs Chrome, Edge or Chromium.",
+                "description": "Default html. pdf needs Chrome or Edge.",
             },
             "include_html": {
                 "type": "boolean",
-                "description": "Also return the HTML (~60 KB).",
+                "description": "Also return the HTML.",
             },
         },
         "additionalProperties": True,
         "description": (
-            "Report. Pictures each overlap that cad_review finds."
+            "Pictures each overlap that cad_review finds."
         ),
     },
     "aieng.value_demo_check": {
@@ -2382,7 +2387,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 ),
                 "type": ["string", "array", "object"],
                 "properties": _SUPPORT_PROPERTIES,
-                "items": {"type": ["string", "object"], "properties": _SUPPORT_PROPERTIES},
+                "items": {"type": ["string", "object"], "description": "Words, or an object with the keys above."},
             },
             "load": {
                 # One force, or a list acting together in this one load case.

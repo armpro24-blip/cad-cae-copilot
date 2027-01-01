@@ -1300,6 +1300,27 @@ def test_a_calculation_needs_no_geometry(tmp_path: Path) -> None:
     assert rt.invoke_tool("report.generate", {"project_id": pid})["code"] == "missing_package"
 
 
+def test_a_table_goes_to_excel_with_its_numbers(tmp_path: Path) -> None:
+    import zipfile
+
+    from app import runtime as rt
+
+    create_app(_make_settings(tmp_path))
+    pid = rt.invoke_tool("aieng.create_project", {"name": "quotation"})["id"]
+    wanted = tmp_path / "offer.xlsx"
+    text = ("# Quotation\n\nValid for 30 days\n\n| Item | Part no. | Qty | Price |\n|---|---|---:|---:|\n| Base & rib | 007 | 4 | 12.50 |\n"
+            "| **Total** | | | 50,00 |\n\n| Bend | Angle |\n|---|---|\n| 1 | -90.5 |")
+    made = rt.invoke_tool("report.generate", {"project_id": pid, "calculation": text, "output_path": str(wanted)})
+    assert made["status"] == "completed" and made["user_files"] == [str(wanted)], made
+    sheet = zipfile.ZipFile(wanted).read("xl/worksheets/sheet1.xml").decode()
+    cells = dict(re.findall(r'<c r="(\w+)"[^>]*>(?:<is><t[^>]*>|<v>)([^<]*)<', sheet))
+    assert cells["A1"] == "Quotation" and cells["A3"] == "Valid for 30 days" and cells["A6"] == "Base &amp; rib"
+    assert '<c r="C6" s="1"><v>4</v>' in sheet and '<c r="D6" s="4"><v>12.5</v>' in sheet and '<c r="D7" s="4"><v>50.0</v>' in sheet
+    assert cells["B6"] == "007" and '<c r="B6" s="1" t="inlineStr">' in sheet and cells["A7"] == "Total" and '<v>-90.5</v>' in sheet
+    refused = rt.invoke_tool("report.generate", {"project_id": pid, "output_path": str(wanted)})
+    assert refused["status"] == "error" and "calculation" in refused["message"]
+
+
 def test_the_report_shows_each_overlap_with_its_parts(tmp_path: Path) -> None:
     pytest.importorskip("build123d")
     from app import runtime as rt
