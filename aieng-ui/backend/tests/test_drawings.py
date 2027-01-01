@@ -633,7 +633,7 @@ def test_an_inspection_sheet_has_the_numbers_of_the_drawing_and_their_limits(wor
     assert str(tmp_path / "plate-inspection.xlsx") in made["user_files"], made
     rows = _cells(tmp_path / "plate-inspection.xlsx")
     head = next(i for i, row in enumerate(rows) if row and row[0] == "No.")
-    sizes = [row for row in rows[head + 1:] if len(row) == len(rows[head])]
+    sizes = [row for row in rows[head + 1:] if len(row) == len(rows[head]) and row[0]]
     assert len(sizes) == made["drawing"]["inspection"]["rows"] and "without_limits" not in made["drawing"]["inspection"]
 
     # Every number on the sheet is in a circle on the drawing, and the other way round.
@@ -650,7 +650,15 @@ def test_an_inspection_sheet_has_the_numbers_of_the_drawing_and_their_limits(wor
     threads = [row for row in sizes if row[2].startswith("Thread")]
     assert [(row[2], row[3], row[10]) for row in threads] == [("Thread, 1 of 2", "M8", "Gauge"), ("Thread, 2 of 2", "M8", "Gauge")]
     first = rows.index(sizes[0]) + 1
-    assert sizes[0][9] == (f'=IF(OR(I{first}="",G{first}="",H{first}=""),"",IF(AND(I{first}>=G{first},I{first}<=H{first}),"OK","NOT OK"))')
+    assert sizes[0][9].startswith("=IF(") and f"I{first}:I{first}" in sizes[0][9]
+
+    # Five pieces of a delivery have a column each, and each its own verdict.
+    made = runtime.invoke_tool("cad.generate_drawing", {**asked, "inspection": 5})
+    assert made["drawing"]["inspection"]["pieces"] == 5
+    five = _cells(tmp_path / "plate-inspection.xlsx")
+    assert five[head][8:14] == ["Piece 1", "Piece 2", "Piece 3", "Piece 4", "Piece 5", "Result"]
+    whole = next(row for row in five if len(row) > 2 and row[2] == "Whole piece")
+    assert all(cell.startswith("=IF(SUMPRODUCT(") for cell in whole[8:13])
 
     # With a hole table the names of the holes are the numbers, and each hole has its place to check.
     made = runtime.invoke_tool("cad.generate_drawing", {**asked, "hole_table": "lower_left", "threads": [], "output_path": str(wanted)})
@@ -761,6 +769,76 @@ result = Compound(children=[one, two])
     for bad, says in (([{"parts": ["lid"], "text": ""}], "one"), ([steps[0], steps[0]], "already fitted")):
         made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "assembly_steps": bad})
         assert made["code"] == "drawing_failed" and says in made["message"]
+
+
+def test_an_exploded_view_takes_the_parts_off_in_order(workbench, tmp_path) -> None:
+    """A maintenance manual needed one picture of all parts with their numbers; the agent only had step pictures."""
+    from build123d import Box, Cylinder, GridLocations, Pos
+
+    from app import assembly_guide
+
+    holes = GridLocations(70, 30, 2, 2)
+    drilled = [at * Cylinder(4.5, 10) for at in holes]
+    parts = [Box(100, 60, 30) - [Pos(0, 0, 10) * d for d in drilled], Pos(0, 0, 16) * (Box(100, 60, 2) - Box(50, 20, 2) - drilled),
+             Pos(0, 0, 22) * (Box(100, 60, 10) - drilled)]
+    parts += [at * Pos(0, 0, 18) * (Cylinder(4, 22) + Pos(0, 0, 13) * Cylinder(6.5, 4)) for at in holes]
+    parts.append(Pos(60, 0, 0) * Box(20, 20, 10))
+    bodies = [assembly_guide.Body(part, i) for i, part in enumerate(parts)]
+    shifts, ways, stuck = assembly_guide._explode(bodies, 5)
+    assert not stuck and ways == ["", "+Z", "+Z", *["+Z"] * 4, "+X"]
+    assert shifts[0] == (0, 0, 0) and shifts[7] == pytest.approx((5, 0, 0))
+    # Each stops clear of the one below it: base, seal, cover, screws.
+    ends = [(b.low[2] + s[2], b.high[2] + s[2]) for b, s in zip(bodies, shifts)]
+    assert ends[1][0] == pytest.approx(20) and ends[2][0] == pytest.approx(ends[1][1] + 5) and ends[3][0] == pytest.approx(ends[2][1] + 5)
+
+    project_id = _project("""
+from build123d import *
+base = Box(100, 60, 10) - Cylinder(5, 10); base.label = "base"
+pin = Pos(0, 0, 10) * Cylinder(5, 30); pin.label = "pin"
+result = Compound(children=[base, pin])
+""", "Box")
+    made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "exploded": True, "output_path": str(tmp_path / "view.pdf")})
+    assert made["status"] == "completed" and made["user_files"] == [str(tmp_path / "view.pdf")], made
+    assert [(p["item"], p["name"], p["quantity"]) for p in made["exploded"]["parts"]] == [(1, "base", 1), (2, "pin", 1)]
+    assert made["exploded"]["warnings"] == []
+    alone = _project("from build123d import *\nresult = Box(10, 10, 10)\nresult.label = 'one'\n", "Box")
+    assert "two parts" in runtime.invoke_tool("cad.generate_drawing", {"project_id": alone, "exploded": True})["message"]
+
+
+def test_a_round_lid_names_its_bolt_circle_and_groove_beside_the_hole_table(workbench) -> None:
+    """The table gave eight odd coordinates and read the O-ring groove as a flat hole."""
+    import ezdxf
+
+    made = runtime.invoke_tool("cad.generate_drawing", {"hole_table": "lower_left", "project_id": _project("""
+from build123d import *
+lid = Cylinder(165, 20) - PolarLocations(152.5, 8) * Cylinder(4.5, 20) - Cylinder(20, 20)
+lid -= Pos(0, 0, -8.65) * (Cylinder(140, 2.7) - Cylinder(135, 2.7))
+result = lid
+result.label = "lid"
+""", "Cylinder")})["drawing"]
+    assert {h["hole"][0]: h["size"] for h in made["hole_table"]} == {
+        "A": "Ø9 THRU", "B": "Ø40 THRU", "C": "GROOVE Ø280 x 2.7 DEEP, FROM FAR SIDE"}
+    space = ezdxf.readfile(made["dxf_path"]).modelspace()
+    assert "A1 to A8: evenly spaced on a %%c305 bolt circle round X 165, Y 165." in [t.dxf.text for t in space.query("TEXT")]
+    assert 152.5 in [round(c.dxf.radius, 3) for c in space.query('CIRCLE[layer=="CENTRE"]')]
+
+
+def test_the_treads_of_steps_are_dimensioned_where_not_all_places_fit(workbench) -> None:
+    sheet = runtime.invoke_tool("cad.generate_drawing", {"parts_list": True, "material": "Q235B 方管40x40x3 / 花纹钢板4mm", "project_id": _project("""
+from build123d import *
+parts = []
+def add(label, size, at):
+    parts.append(Pos(*at) * Box(*size, align=(Align.MIN, Align.MIN, Align.MIN))); parts[-1].label = label
+for i, (y, top) in enumerate(((0, 200), (250, 400), (500, 600)), 1):
+    add(f"tread_{i}", (700, 250, 4), (0, y, top - 4))
+    for j, x in enumerate((0, 660)):
+        add(f"rail_{i}_{j}", (40, 250, 30 + i), (x, y, top - 34 - i))
+        add(f"post_{i}_{j}", (40, 40, top - 34 - i), (x, y, 0))
+        add(f"brace_{i}_{j}", (40, 210, 20), (x, y + 40, 40 * i + 11 * j))
+result = Compound(children=parts)
+""", "Compound")})["drawing"]
+    assert {200, 400, 600} <= set(sheet["dimensions_mm"]["front"]), sheet
+    assert "other places of parts along Z in the front view" in sheet["not_dimensioned"]
 
 
 def test_a_section_shows_the_inside(workbench) -> None:

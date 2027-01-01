@@ -60,6 +60,12 @@ _BOM_COLUMNS = (
     "size_mm", "volume_mm3", "unit_weight_kg",
     "profile", "cut_length_mm", "end_angles_off_square", "short_side_mm",
 )
+# The same in the workbook, which a person reads: a column that says nothing there is left out.
+_XLSX_COLUMNS = {
+    "line_no": "Item", "part_name": "Part", "quantity": "Qty", "designation": "Designation", "material": "Material",
+    "size_mm": "Size (mm)", "unit_weight_kg": "Weight each (kg)", "profile": "Profile", "cut_length_mm": "Cut length (mm)",
+    "end_angles_off_square": "End angles off square", "short_side_mm": "Short side (mm)",
+}
 
 
 def _density(material: str) -> float | None:
@@ -134,15 +140,18 @@ def _bom_xlsx_bytes(
     unique_parts: int,
     total_weight_kg: float | None = None,
 ) -> bytes:
+    columns = [column for column in _XLSX_COLUMNS
+               if column in ("line_no", "part_name", "quantity", "material") or any(row.get(column) not in ("", None) for row in rows)]
+    wide = {"line_no": 8, "quantity": 8, "part_name": 32, "material": 22, "size_mm": 22}
     return workbook([
-        list(_BOM_COLUMNS),
-        *([row.get(column, "") for column in _BOM_COLUMNS] for row in rows),
+        [_XLSX_COLUMNS[column] for column in columns],
+        *([row.get(column, "") for column in columns] for row in rows),
         [],
-        ["total_parts", total_parts],
-        ["unique_parts", unique_parts],
-        ["total_weight_kg", "not complete" if total_weight_kg is None else total_weight_kg],
-        ["limitations", "Best-effort semantic recognition; not a supplier BOM or validation claim."],
-    ], "BOM", [16 if column != "part_name" else 32 for column in _BOM_COLUMNS], (1, len(rows) + 1))
+        ["", "Parts in all", total_parts],
+        ["", "Different parts", unique_parts],
+        ["", "Weight in all (kg)", "not known: a part has no material" if total_weight_kg is None else total_weight_kg],
+        ["", "Made from the model. Check it before you order."],
+    ], "BOM", [wide.get(column, 16) for column in columns], (1, len(rows) + 1))
 
 
 # ── part type registry ────────────────────────────────────────────────────────
