@@ -481,6 +481,8 @@ def _notes(file: _File, model: dict[str, Any], kind: str, target: str) -> list[s
         notes.append("Bonded surfaces and coupled nodes are written as equations between nodes, which every solver here reads. "
                      "They act node by node, so a source program that spreads a bond over the surface can give slightly different results. "
                      "The stress right at a bond can be uneven.")
+    if not model["mesh_only"] and file.sets:
+        notes.append("Named sets omitted: " + ", ".join(f"{k} {label}" for k, label in sorted(file.sets)) + ".")
     notes += file.told
     if not model["held"] and not model["moving"] and not model["springs"]:
         notes.append("The source holds nothing. Add supports before you solve.")
