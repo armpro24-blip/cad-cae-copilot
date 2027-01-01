@@ -60,17 +60,32 @@ def sheet_dimensions(sheet, rows, expressions, values):
         ref = re.fullmatch(r"=\.?([A-Z]+[1-9][0-9]*)", content)
         source = ref[1] if ref else address
         raw = cells.get(source, (None, ""))[1]
-        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw):
+        literal = re.fullmatch(r"=([0-9]+(?:\.[0-9]+)?) mm", raw)
+        if literal:
+            quantity = sheet.get(source)
+            if (getattr(quantity, "Unit", None) != App.Units.Quantity("1 mm").Unit
+                    or quantity.Value != float(literal[1])):
+                continue
+            mm = quantity.Value
+        elif re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw):
+            mm = float(raw)
+        else:
             continue
-        mm = float(raw)
         if not math.isfinite(mm) or mm <= 0:
             continue
         # A plain number is not necessarily a length. Require a direct
         # dimensional consumer, never infer units from a heading or alias.
         names = {sheet.Name + "." + alias, "<<" + sheet.Label + ">>." + alias}
+        # Typed lengths can feed arithmetic (e.g. pitch / 2). Report
+        # matching references as hints, never evaluate or invert the formula.
+        token = re.compile(r"(?<![\w.])(?:" + "|".join(map(re.escape, names)) + r")(?!\w)") if literal else None
         uses = []
         for obj in sheet.InList:
             for path, expr in obj.ExpressionEngine:
+                if token:
+                    if token.search(expr):
+                        uses.append(obj.Name + "." + path.lstrip("."))
+                    continue
                 if expr not in names:
                     continue
                 path = path.lstrip(".")
@@ -222,7 +237,8 @@ def edit():
         obj = doc.getObject(name)
         if prop.startswith("cells."):
             address = prop.removeprefix("cells.")
-            obj.set(address, str(mm))
+            unit = " mm" if baseline[2][name, prop].endswith(" mm") else ""
+            obj.set(address, str(mm) + unit)
             expected[1][name, prop] = obj.getContents(address)
         elif prop.startswith("Constraints["):
             obj.setDatum(int(prop[12:-1]), mm)

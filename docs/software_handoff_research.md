@@ -33,7 +33,9 @@ Use a local MCP client that asks for approval. Before starting the server, set `
 
 Call `cad_document_dimension` with `{}` to open a temporary copy in a new FreeCAD window. Pick positive lengths from `dimensions`. A sketch row identifies a driving distance, radius or diameter by `kind` and the exact `property` to send. Leave linked values to FreeCAD. If two rows could describe the requested hole, ask which one to change.
 
-For a spreadsheet-driven model, look for `kind: Spreadsheet`. The tool lists a positive numeric cell only when an alias points to it directly or through one same-sheet reference and drives a matching length. `name` gives the alias, `via` its cell and `drives` the direct length targets. Submit the returned `property` (for example, `cells.J15`), never a formula or a guessed address. Check the active configuration first. The tool does not invert arithmetic formulas.
+For a spreadsheet-driven model, look for `kind: Spreadsheet`. The alias (`name`) can point directly to the source or through one same-sheet reference (`via`). Plain numbers require a matching length target. A positive millimetre literal such as `31 mm` can also feed an expression such as half the mounting pitch. `drives` lists matching expression references, not a complete dependency graph. Submit the returned `property` (for example, `cells.J15`), never a formula or a guessed address.
+
+Check the active configuration and the saved geometry. The tool preserves units and leaves formulas intact. It does not invert equations or update drawing notes, motor labels or unreferenced specification cells.
 
 If recomputing the original spreadsheet model changes its solid volume, the tool stops before editing. Check the original in its authoring version. A matching volume alone does not establish that the geometry is unchanged.
 

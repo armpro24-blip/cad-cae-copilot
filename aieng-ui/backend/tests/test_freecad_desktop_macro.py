@@ -135,3 +135,33 @@ def test_sheet_source(fixture, monkeypatch):
     finally:
         if session.process and session.process.poll() is None:
             (session.folder / "stop.json").touch()
+
+
+@pytest.mark.skipif(not (os.getenv("TEST_FREECAD_GUI") and os.getenv("TEST_FREECAD_MOTOR_MOUNT")),
+                    reason="requires isolated FreeCAD and the upstream NEMA17 mounting bracket")
+def test_motor_pitch_and_clearance(monkeypatch):
+    """Use the unmodified blacfangs/NEMA17_Mounting_Bracket fixture."""
+    exe = Path(os.environ["TEST_FREECAD_GUI"]).resolve(strict=True)
+    monkeypatch.setenv("FREECAD_CMD", str(exe.with_name("FreeCADCmd" + exe.suffix)))
+    session = Desktop(os.environ["TEST_FREECAD_MOTOR_MOUNT"])
+    try:
+        ready = session({})
+        rows = {r["name"]: r for r in ready["dimensions"] if r.get("kind") == "Spreadsheet"}
+        assert rows["hole_pitch"]["mm"] == 31
+        assert len(rows["hole_pitch"]["drives"]) == 8
+        assert len(rows["hole_d"]["drives"]) == 4
+        changes = [dict(object=rows[name]["object"], property=rows[name]["property"], mm=value)
+                   for name, value in (("hole_pitch", 23), ("hole_d", 3))]
+        result = session(dict(session=ready["session"], changes=changes))
+        assert result["status"] == "completed" and result["original_unchanged"], result
+        from build123d import Compound, GeomType
+
+        (_, body), = _read_freecad(Path(result["path"]), [], strict=True)
+        holes = [f for f in Compound(body).solids()[0].faces()
+                 if f.geom_type == GeomType.CYLINDER and abs(f.radius - 1.5) < 1e-6]
+        centers = [f.bounding_box().center() for f in holes]
+        assert sorted((round(v.X, 5), round(v.Z, 5)) for v in centers) == [
+            (-11.5, 18.5), (-11.5, 41.5), (11.5, 18.5), (11.5, 41.5)]
+    finally:
+        if session.process and session.process.poll() is None:
+            (session.folder / "stop.json").touch()
