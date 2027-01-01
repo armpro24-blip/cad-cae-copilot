@@ -1158,8 +1158,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "limit_mm": {"type": "number", "exclusiveMinimum": 0},
                 },
             },
-            "output_path": {"type": "string", "description": "Save it: the user's full path, .pdf or .html. Replaces format."},
-            "calculation": {"type": "string", "description": "Your hand calculation as Markdown: formulas, values, result."},
+            "output_path": {"type": "string", "description": "The user's full path, .pdf or .html. Replaces format."},
+            "calculation": {"type": "string", "description": "Your hand calculation as Markdown: formulas, values, result. Needs no geometry."},
             "format": {
                 "type": "string",
                 "enum": ["html", "pdf"],
@@ -1167,12 +1167,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "include_html": {
                 "type": "boolean",
-                "description": "Also return the HTML inline (~60 KB).",
+                "description": "Also return the HTML (~60 KB).",
             },
         },
         "additionalProperties": True,
         "description": (
-            "Export existing evidence without modifying package."
+            "Report. Pictures each overlap that cad_review finds."
         ),
     },
     "aieng.value_demo_check": {
@@ -2960,7 +2960,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "description": "Always items, plus table, ERP csv/json or base64 workbook "
                                "(xlsx_base64).",
             },
-            "material": {"type": "string", "description": "For parts without one, e.g. S235. Gives the weights."},
+            "material": {"type": "string", "description": "For parts without one, e.g. S235 or NBR 1300 kg/m3. Gives the weights."},
             "output_path": {"type": "string",
                             "description": "Save it: filename or the user's full path, .xlsx or .csv. Replaces format."},
             "extra_items": {

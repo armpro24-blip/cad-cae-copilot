@@ -84,9 +84,10 @@ def _place(made: list[str], original: Path, prefix: bool, ours: frozenset[str] =
 def _place_documents(made: list[str], original: Path, prefix: bool, project: Path) -> dict[str, Any]:
     """``_place`` for what a project writes again after a correction: the new version takes the place of the old.
 
-    Only of a file that this project wrote and nobody changed since; ``user_files.json`` keeps what it wrote.
+    Only of a file that the workbench wrote and nobody changed since; ``user_files.json`` keeps what it wrote.
+    Under a name that the user did not choose (``prefix``) it must also be the same project.
     """
-    ledger = project / "user_files.json"
+    ledger = project.parent / "user_files.json"
     try:
         known = json.loads(ledger.read_text("utf-8"))
     except (OSError, ValueError):
@@ -94,8 +95,8 @@ def _place_documents(made: list[str], original: Path, prefix: bool, project: Pat
     placed: dict[str, Any] = {"user_files": []}
     for path in made:
         target = original.parent / (f"{original.stem}-{Path(path).name}" if prefix else Path(path).name)
-        mine = known.get(str(target).casefold())
-        if mine and target.is_file() and mine == hashlib.sha256(target.read_bytes()).hexdigest() and not _same(Path(path), target):
+        mine, by = known.get(str(target).casefold()) or (None, None)
+        if mine and target.is_file() and (not prefix or by == project.name) and mine == hashlib.sha256(target.read_bytes()).hexdigest() and not _same(Path(path), target):
             staged = target.with_name(f".{target.name}.new")
             try:
                 shutil.copyfile(path, staged)
@@ -112,7 +113,7 @@ def _place_documents(made: list[str], original: Path, prefix: bool, project: Pat
             if "user_files" not in one:
                 return one
             placed["user_files"] += one["user_files"]
-    known |= {path.casefold(): hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in placed["user_files"] if Path(path).is_file()}
+    known |= {path.casefold(): (hashlib.sha256(Path(path).read_bytes()).hexdigest(), project.name) for path in placed["user_files"] if Path(path).is_file()}
     ledger.write_text(json.dumps(known, ensure_ascii=False, indent=1), "utf-8")
     return placed
 
@@ -140,7 +141,7 @@ def wanted_file(output_path: Any, suffixes: tuple[str, ...]) -> Path:
 def place(content: bytes, wanted: Path, project: Path | None = None) -> dict[str, Any]:
     """Write a finished document where the user wants it. A file that is already there stays: the next free name is used.
 
-    With ``project`` (its folder) the project's own earlier version is replaced."""
+    With ``project`` (its folder) an earlier version that the workbench wrote is replaced."""
     with tempfile.TemporaryDirectory(prefix="aieng-document-") as folder:
         made = Path(folder) / wanted.name
         made.write_bytes(content)

@@ -14,6 +14,7 @@ import math
 import re
 import zipfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from .bar_cuts import end_angles
@@ -58,6 +59,46 @@ _BOM_COLUMNS = (
     "size_mm", "volume_mm3", "unit_weight_kg",
     "profile", "cut_length_mm", "end_angles_off_square", "short_side_mm",
 )
+
+
+def _density(material: str) -> float | None:
+    """kg/m3 of a library material, or of any other whose name carries it: ``NBR 1300 kg/m3``."""
+    if given := re.search(r"(\d+(?:\.\d+)?) ?(kg/m|g/cm)", material):
+        return float(given[1]) * (1000 if given[2] == "g/cm" else 1)
+    return (get_material_details(library_name(material) or material).get("properties") or {}).get("density_kg_m3")
+
+
+def _centre_of_mass(step: bytes, topology: dict[str, Any], items: list[dict[str, Any]]) -> list[float] | None:
+    """Of the modelled parts, in model coordinates. None if a part has no weight, unless none has: then all count alike.
+
+    Measured in the STEP. In the topology it would make every stored package differ from a fresh extraction."""
+    from build123d import CenterOf, import_step
+
+    named = [e for e in topology.get("entities") or []
+             if isinstance(e, dict) and e.get("type") == "solid" and not e.get("assembly") and e.get("bounding_box")]
+    made_of = {name: item["material"] for item in items for name in (item["part_name"], *(item.get("bodies") or []))}
+    density = [_density(name) if (name := made_of.get(s["id"]) or made_of.get(s.get("name"))) else None for s in named]
+    if not any(density):
+        density = [1.0] * len(named)
+    if not named or not all(density):
+        return None
+    moments, total = [0.0, 0.0, 0.0], 0.0
+    with TemporaryDirectory() as folder:
+        file = Path(folder) / "model.step"
+        file.write_bytes(step)
+        solids = import_step(file).solids()
+    for solid in solids:
+        volume, at, box = solid.volume, tuple(solid.center(CenterOf.MASS)), solid.bounding_box()
+        # A part can hold several solids, so its box can be larger than the box of this one.
+        inside = [(abs((e.get("volume") or 0) - volume), d) for e, d in zip(named, density)
+                  if all(e["bounding_box"][i] - 0.1 <= tuple(box.min)[i] and tuple(box.max)[i] <= e["bounding_box"][i + 3] + 0.1
+                         for i in range(3))]
+        if not inside:
+            return None
+        weight = volume * min(inside)[1]
+        total += weight
+        moments = [m + weight * v for m, v in zip(moments, at)]
+    return [round(m / total, 2) for m in moments] if total else None
 
 
 def _bom_line_items(bom: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -704,8 +745,11 @@ def generate_bom(
     extra_items: list[dict[str, Any]] | None = None,
     output_path: str | None = None,
     material: str | None = None,
+    centre_of_mass: bool = False,
 ) -> dict[str, Any]:
     """Generate a Bill of Materials from the current project parts, and save it when ``output_path`` is given."""
+    from .simulation_runner import GEOMETRY_STEP_MEMBERS
+
     if output_path is not None:
         fmt = Path(output_path).suffix.lower().lstrip(".")
         if fmt not in ("xlsx", "csv") or not project_id:
@@ -728,6 +772,7 @@ def generate_bom(
             setup_materials = _setup_material_names(zf, names)
             topology = json.loads(zf.read("geometry/topology_map.json")) if "geometry/topology_map.json" in names else {}
             solids = part_rows(topology)
+            step = next((zf.read(m) for m in GEOMETRY_STEP_MEMBERS if m in names and zf.getinfo(m).file_size), None) if centre_of_mass else None
     except Exception as exc:
         return {
             "status": "error",
@@ -808,16 +853,16 @@ def generate_bom(
         if material and not item["material"] and item["part_type"] != "standard_part":
             item["material"] = material
         if item["material"] and "volume_mm3" in item:
-            details = get_material_details(library_name(item["material"]) or item["material"])
-            density = (details.get("properties") or {}).get("density_kg_m3")
-            if density:
+            if density := _density(item["material"]):
                 item["unit_weight_kg"] = round(item["volume_mm3"] * density * 1e-9, 4)
             else:
                 unknown.add(item["material"])
                 if item["material"] == material:
-                    return details
+                    details = get_material_details(library_name(material) or material)
+                    return {**details, "message": f"{details.get('message', '')} Or give its density with the name: {material} 7850 kg/m3."}
     for name in sorted(unknown):
         warnings.append({"kind": "no_weight", "message": f"No density for {name}, so no weight."})
+    centre = _centre_of_mass(step, topology, items) if step else None
 
     # Deduplicate by (name, type, material)
     deduped: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -868,6 +913,9 @@ def generate_bom(
 
     if bom and all("unit_weight_kg" in item for item in bom):
         result["total_weight_kg"] = round(sum(item["unit_weight_kg"] * item["quantity"] for item in bom), 4)
+
+    if centre:
+        result["centre_of_mass_mm"] = centre
 
     # Flat, ERP-style line items with a stable column schema, shared by the CSV,
     # JSON, and XLSX exports (#280). 1-based contiguous line numbers; standard-

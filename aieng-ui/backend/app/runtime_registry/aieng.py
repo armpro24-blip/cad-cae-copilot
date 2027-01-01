@@ -1360,7 +1360,8 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 if fingerprint() != before:
                     raise HTTPException(409, "Project package changed during CAD review.")
             result = engineering_report.generate_engineering_report(
-                active_settings, project_id, cad_review=validated, load_envelope=envelope, calculation=calculation
+                active_settings, project_id, cad_review=validated, load_envelope=envelope, calculation=calculation,
+                cad_targets=(inp.get("cad_review") or {}).get("targets"),
             )
             if validated is not None and fingerprint() != before:
                 raise HTTPException(409, "Project package changed during report generation.")

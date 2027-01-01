@@ -821,3 +821,16 @@ def test_a_corrected_document_takes_the_place_of_the_old_one(workbench, tmp_path
     wanted.write_bytes(b"signed by the user")
     third = runtime.invoke_tool("cad.generate_drawing", {**ask, "title": "Bracket 3"})
     assert wanted.read_bytes() == b"signed by the user" and str(wanted.with_name("sheet-2.pdf")) in third["user_files"]
+
+
+def test_a_sheet_full_of_text_with_a_tiny_part_is_refused(workbench) -> None:
+    project_id = _project("""
+from build123d import *
+result = Box(90, 60, 8)
+for i, place in enumerate(GridLocations(14, 14, 6, 4)):
+    result -= place * Cylinder(1 + i / 12, 8)
+result.label = "plate"
+""")
+    small = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "sheet": "A4", "hole_table": "lower_left"})
+    assert small["status"] == "error" and "larger sheet" in small["message"]
+    assert _sheet_of(project_id, sheet="A3", hole_table="lower_left")["scale"] in ("2:1", "1:1", "1:2")
