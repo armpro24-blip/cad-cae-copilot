@@ -227,9 +227,18 @@ def assembly_guide(settings: Any, project_id: str, options: dict[str, Any]) -> d
 
 def _fit_limits(shown: dict[str, Any]) -> list[str]:
     """The limits of each ISO 286 class in mm, as workshops look them up for the turner."""
-    found = ((f, iso286(f["diameter_mm"], f["tolerance"])) for f in shown.get("fits") or [])
+    found = ((f, iso286(f["diameter_mm"], f.get("tolerance") or "")) for f in shown.get("fits") or [])
     texts = [f"{f['diameter_mm']:g} {f['tolerance']} = {at[1]:+.3f} / {at[0]:+.3f}" for f, at in found if at]
     return [f"Fits in mm: {'; '.join(texts)}"] if texts else []
+
+
+def _only_in_notes(shown: dict[str, Any]) -> list[str]:
+    """A length that a note gives with its tolerance, and the sheet without."""
+    given = {round(f["diameter_mm"], 3) for f in shown.get("fits") or []}
+    found = re.findall(r"(?<![\d.,+-])(\d+(?:[.,]\d+)?) ?(?:mm )?(± ?\d+(?:[.,]\d+)?)(?! ?[°%])", " ".join(shown.get("notes") or []))
+    return [f"The notes give {size} {tolerance} as text. If it is a size or hole distance of this part, give it in fits "
+            f"(diameter_mm {size}, tolerance {tolerance}); it then stands on the dimension."
+            for size, tolerance in dict.fromkeys(found) if round(float(size.replace(",", ".")), 3) not in given]
 
 
 def _stem(options: dict[str, Any]) -> str:
@@ -271,6 +280,7 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
                 table = csv.DictWriter(out, fieldnames=list(rows[0]))
                 table.writeheader()
                 table.writerows(rows)
+        record["warnings"] += _only_in_notes(shown)
         if options.get("inspection"):
             sizes = inspection_sheet.rows(record, shown.get("general_tolerance"))
             test_sheet.write_bytes(inspection_sheet.write(record, shown, sizes))

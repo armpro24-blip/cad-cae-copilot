@@ -360,7 +360,7 @@ def test_a_few_lines_do_not_get_a_page_of_their_own(workbench, tmp_path) -> None
     if not html_pdf.find_browser():
         pytest.skip("needs a browser")
     page = "<html><head><style>@page {{ size: A4; margin: 13mm; }} p {{ margin: 0; height: 24px; }}</style></head><body>{}</body></html>"
-    pages = [html_pdf._pages(html_pdf.html_to_pdf(page.format("<p>line</p>" * n))) for n in (20, 44, 60)]
+    pages = [html_pdf.pages(html_pdf.html_to_pdf(page.format("<p>line</p>" * n))) for n in (20, 44, 60)]
     assert pages == [1, 1, 2]
 
 
@@ -533,6 +533,42 @@ def test_one_part_of_an_assembly_gets_its_own_drawing(workbench, tmp_path) -> No
     assert "drawing" not in runtime.invoke_tool("cad.execute_build123d", {"project_id": project_id, "code": JIG})  # the same parts
     edited = runtime.invoke_tool("cad.execute_build123d", {"project_id": project_id, "code": JIG.replace("90, 16", "95, 16")})
     assert edited["drawing"]["status"] == "check_part_drawings" and "part-Jig_Plate" in edited["drawing"]["message"]
+
+
+def test_the_distance_between_two_holes_stands_where_the_holes_are_seen(workbench) -> None:
+    """A connecting rod got 12 and 152 from its edge, and its 140 ±0.05 only as a note."""
+    project_id = _project("""
+from build123d import *
+result = Box(164, 24, 10) - [Pos(x, 0, 0) * Cylinder(6, 10) for x in (-70, 70)]
+""", "Rod")
+    asked = {"project_id": project_id, "notes": ["Centre distance 140 ±0.05"]}
+    first = runtime.invoke_tool("cad.generate_drawing", asked)["drawing"]
+    assert "diameter_mm 140, tolerance ±0.05" in first["warnings"][0]
+    drawn = runtime.invoke_tool("cad.generate_drawing", {**asked, "fits": [{"diameter_mm": 140, "tolerance": "±0.05"}]})["drawing"]
+    assert drawn["toleranced_lengths"][0]["view"] == "top" and not drawn["warnings"]
+    assert sorted(drawn["dimensions_mm"]["top"]) == [12.0, 12.0, 140.0]  # 152 would close the chain
+    # Without a tolerance it is an ordinary dimension.
+    plain = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "fits": [{"diameter_mm": 140}]})["drawing"]
+    assert sorted(plain["dimensions_mm"]["top"]) == [12.0, 12.0, 140.0] and "toleranced_lengths" not in plain
+
+
+def test_the_diameters_of_a_shaft_stand_on_its_long_view(workbench) -> None:
+    """Nine leaders met in the small end view, and keyways next to a step fell apart into two radii."""
+    project_id = _project("""
+from build123d import *
+def step(x, long, r):
+    return Pos(x + long / 2, 0, 0) * Rotation(0, 90, 0) * Cylinder(r, long)
+result = step(0, 58, 19) + step(58, 18, 20) + step(76, 2, 19.8) + step(78, 10, 26) + step(88, 50, 22.5) + step(138, 34, 20)
+result -= Pos(29, 0, 14) * extrude(SlotOverall(50, 10), 12)
+result -= Pos(4, 0, 19) * Box(8, 40, 1)
+""", "Shaft")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "fits": [{"diameter_mm": 40, "tolerance": "k5"}]})["drawing"]
+    from ezdxf import readfile
+
+    sheet = readfile(drawn["dxf_path"]).modelspace()
+    at = {t.dxf.text: t.dxf.insert.x for t in sheet.query("TEXT")}
+    assert at["%%c52"] > max(at[t] for t in ("%%c38", "2x %%c40 k5", "%%c39.6", "%%c45"))
+    assert "SLOT 10 x 50" in at and not [t for t in at if t.startswith("2x R")]
 
 
 def test_a_keyway_is_one_callout_with_its_width_class(workbench) -> None:

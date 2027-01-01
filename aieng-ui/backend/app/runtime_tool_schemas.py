@@ -1130,15 +1130,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "output_path": {"type": "string", "description": "The user's full path, .pdf. The DXF goes beside it."},
             "fits": {
                 "type": "array",
-                "description": "Tolerance of a diameter, width or length (as diameter_mm).",
+                "description": "Tolerance of a diameter, width, length or hole distance (as diameter_mm).",
                 "items": {
                     "type": "object",
-                    "required": ["diameter_mm", "tolerance"],
+                    "required": ["diameter_mm"],
                     "properties": {
                         "diameter_mm": {"type": "number"},
                         "tolerance": {"type": "string",
                                       "pattern": "^([A-Za-z]{1,2}[0-9]{1,2}|[±+-][0-9.±+/ -]{1,19})$",
-                                      "description": "Shaft k5, hole H7, ±0.02, +0.14/0"},
+                                      "description": "k5, H7, ±0.02, +0.14/0. None: a length only."},
                         "axis": {"type": "string", "enum": ["X", "Y", "Z"], "description": "Of a length."},
                     },
                     "additionalProperties": False,
