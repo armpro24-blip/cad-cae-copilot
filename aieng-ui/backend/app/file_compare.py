@@ -169,7 +169,8 @@ def _document(said: dict[str, Any], pictures: str = "") -> str:
     from .engineering_report import _STYLE
 
     title = f"Changes from {esc(said['old']['name'])} to {esc(said['new']['name'])}"
-    fit = _fit_section(said) if "fit" in said else ""
+    if "fit" in said:
+        return _inspection_sheet(said, title, pictures, table, lines)
     return (
         '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
         f'<title>{title}</title><style>{_STYLE}'
@@ -178,11 +179,11 @@ def _document(said: dict[str, Any], pictures: str = "") -> str:
         '@media(max-width:540px){h1{font-size:21px}.section{padding:12px}th,td{padding:6px 3px}'
         'table{font-size:12px}.overlaps{grid-template-columns:1fr}th:first-child{min-width:2em}}'
         '@media print{figure img{max-height:174px}.overlaps img{max-height:128px}figure{margin-top:5px}}'
-        f'</style><main><header><h1>{title}</h1></header>{fit}'
+        f'</style><main><header><h1>{title}</h1></header>'
         f'<section class="section"><h2>Geometry changes</h2>{table}'
         f"<ul>{''.join(f'<li>{esc(line)}</li>' for line in lines)}</ul>"
         f'<p class="muted">Positions use the coordinates of {esc(said["old"]["name"])}. {esc(said["compared"])}</p>'
-        f'</section>{pictures}</main></html>')
+        f'</section></main></html>')
 
 
 def _save(said: dict[str, Any], wanted: Path) -> dict[str, Any]:
@@ -238,19 +239,95 @@ def _summary(answer: dict[str, Any], paths: list[Path]) -> dict[str, Any]:
     return said
 
 
+_SHEET_STYLE = """
+@page{size:A4;margin:10mm}
+body{margin:0;color:#17191c;background:white;font:15px/1.35 Arial,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:980px;margin:24px auto;border:1.5px solid;overflow-wrap:anywhere}
+header{display:grid;grid-template-columns:2fr 1fr 1fr auto}
+header>*{padding:.6em .8em;border-left:1px solid}
+h1,h2,th,header b,figcaption strong{font-family:"Arial Narrow",Arial,sans-serif;text-transform:uppercase;letter-spacing:.06em}
+h1{font-size:1.45em;margin:0;border:0;align-self:center}
+header b{display:block}
+main>section:last-child th{text-transform:none}
+p,h2,ul,figure{margin:0}
+p,h2,li{padding:.45em .8em}
+h2,.action{font-size:1.08em;border-top:1.5px solid #17191c}
+.action{font-weight:bold}
+.hold,.overlap{color:#aa2019;font-weight:bold}
+.views section{display:grid;grid-template-columns:44% 56%}
+.views h2{grid-column:1/-1;border-bottom:1px solid}
+.overlaps{display:grid;grid-template-columns:1fr 1fr}
+.overlaps figure{border-left:1px solid #74777a}
+figure{min-width:0;display:flex;flex-direction:column;justify-content:center;text-align:center;padding:.7em;break-inside:avoid}
+img{width:100%;height:385px;object-fit:contain}
+section>figure img{height:490px}
+figcaption{margin-top:.7em}
+figcaption,p:not(.action){font-size:.92em}
+table{width:100%;border-collapse:collapse;text-align:left}
+th,td{border:1px solid #74777a;padding:.35em .8em}
+tr>*:first-child{border-left:none;min-width:2em}
+tr>*:last-child{border-right:none}
+tr{break-inside:avoid}
+.fit :is(th,td):not(:first-child){text-align:right}
+ul{list-style:none;padding:0;display:flex;flex-wrap:wrap}
+@media screen and (max-width:760px){
+main{margin:6px}
+header{grid-template-columns:1fr 1fr auto}
+h1{grid-column:1/-1;border-bottom:1px solid}
+header>*:nth-child(2){border:0}
+.views section{display:block}
+.overlaps{border-top:1px solid}
+.overlaps figure:nth-child(odd){border:0}
+th,td{padding:.35em;font-size:13px}
+}
+@media screen and (max-width:480px){
+.overlaps{display:block;border:0}
+.overlaps figure:nth-child(n){border:0;border-top:1px solid}
+section>figure img{height:410px}
+img{height:320px}
+header>*,th,td{padding:.4em .25em}
+}
+@media print{
+main{margin:0}
+body{font-size:10pt}
+section>figure img{height:126mm}
+img{height:92mm}
+}
+"""
+
+
+def _inspection_sheet(said: dict[str, Any], title: str, pictures: str, table: str, lines: list[str]) -> str:
+    old, new = (html.escape(said[side]["name"]) for side in ("old", "new"))
+    action = "action hold" if said["fit"]["new"]["overlaps"] else "action"
+    return (
+        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'<title>{title}</title><style>{_SHEET_STYLE}</style><main>'
+        '<header><h1>STEP revision review</h1>'
+        f'<div><b>Original</b>{old}</div><div><b>Revision</b>{new}</div><div><b>Units</b>mm</div></header>'
+        f'<p class="{action}">{html.escape(said["recommendation"])}</p>'
+        f'<div class="views">{pictures}</div>{_fit_section(said)}'
+        f'<section><h2>Geometry changes</h2>{table}'
+        f"<ul>{''.join(f'<li>{html.escape(line)}</li>' for line in lines)}</ul>"
+        f'<p>Positions use the coordinates of {old}. {html.escape(said["compared"])}</p></section></main></html>'
+    )
+
+
 def _fit_section(said: dict[str, Any]) -> str:
     rows, findings = [], []
     for side in ("old", "new"):
         fit = said["fit"][side]
         label = side.title() + ": " + html.escape(said[side]["name"])
+        count = len(fit["overlaps"])
+        overlaps = f'<strong class="overlap">{count}</strong>' if count else "0"
         rows.append(f"<tr><td>{label}</td><td>{fit['pairs']}</td><td>{fit['clear']}</td>"
-                    f"<td>{len(fit['overlaps'])}</td><td>{fit['unknown']}</td></tr>")
-        for item in fit["overlaps"]:
-            findings.append(f"<li>{label} · solids {html.escape(item['pair'])}: "
+                    f"<td>{overlaps}</td><td>{fit['unknown']}</td></tr>")
+        for index, item in enumerate(fit["overlaps"], 1):
+            ref = f'<strong class="overlap">{index}.</strong> ' if side == "new" else ""
+            findings.append(f'<li>{ref}{label} · solids {html.escape(item["pair"])}: '
                             f"{number(item['volume_mm3'], 8)} mm³ overlap</li>")
         findings.extend(f"<li>{label} · {html.escape(note)}</li>" for note in fit["notes"])
     return (
-        f'<section class="section summary"><p class="answer">{html.escape(said["recommendation"])}</p>'
+        '<section class="fit">'
         "<h2>Static interference</h2><table><tr><th>File</th><th>Pairs</th><th>No overlap</th>"
         f"<th>Overlap</th><th>Unknown</th></tr>{''.join(rows)}</table><ul>{''.join(findings)}</ul>"
         '<p class="muted">Solid numbers start at 1 in each STEP file. No overlap includes contact and common volume '
@@ -273,7 +350,7 @@ def _revision_pictures(step: Path, count: int, overlaps: list[dict]) -> str:
         pictures = json.loads(result.read_text("utf-8"))
     except (DrawingError, OSError, ValueError):
         return ""
-    labels = [{"parts": "New: solids " + item["pair"], "volume": None} for item in overlaps]
+    labels = [{"parts": "Revision · solids " + item["pair"], "volume": None} for item in overlaps]
     return _overlaps_html(labels, pictures)
 
 
