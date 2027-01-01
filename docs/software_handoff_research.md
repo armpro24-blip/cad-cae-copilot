@@ -204,6 +204,10 @@ Use `cae.extract_solver_results` with `point_query` alone. An empty object lists
 
 Both files must be explicit local files, each at most 64 MiB. The optional `provider` restricts the reader. The query requires a unique node at the requested coordinates and returns a signed component in the declared file unit (mm, m or in). It records both file hashes but cannot prove they came from the same run. It neither rescales values nor reruns a solver.
 
+For an INP or BDF handoff, the converter preserves explicit comments such as `** mm N MPa` or `$ m N Pa` as unverified unit information. It also recognizes `in lbf psi`. It does not scale the numbers. Conflicting recognized declarations stop conversion. A point query rejects a length unit that conflicts with a recognized declaration.
+
+After a design change, check the held and loaded regions in `surface_checks`, force totals and connectivity against the intended revision. A valid conversion can still describe a different load case. Match physical locations across meshes, then check reactions and displacement separately.
+
 ## Reading files from other programs
 
 Geometry: use the [conversion table](#convert-a-file) for checked STEP delivery. The earlier geometry-only import path, `aieng.convert`, reads IGES, BREP and FreeCAD. Use `aieng.convert_file` with cadmpeg for the proprietary part formats tested above.

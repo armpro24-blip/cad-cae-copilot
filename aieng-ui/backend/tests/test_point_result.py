@@ -33,10 +33,30 @@ def test_point_is_spatial_not_a_node_number(tmp_path):
     for change in (dict(provider="MYSTRAN"), dict(case=2), dict(unit=""), dict(axis="y"),
                    dict(xyz=[0.99, 2, 0]), dict(overwrite=True), dict(result_path="//host/share/file.dat")):
         assert query(q | change)["status"] == "error"
+    deck.write_text("** Units: mm, N, MPa\n" + deck.read_text())
+    out = query(q)
+    assert out["value"] == -2 and out["source"]["unit_comment"] == "mm N MPa"
     deck.write_text(deck.read_text().replace("8,1", "8,3"))
     assert query(q)["status"] == "error"
     deck.write_text(deck.read_text().replace("8,3", "8,0"))
     assert query(q | dict(xyz=[0, 2, 0]))["status"] == "error"
+
+
+@pytest.mark.parametrize("reader,comments", [
+    (READERS[0], "** m N Pa"),
+    (READERS[1], "$ Units: in, lbf, psi"),
+    (READERS[0], "** mm N MPa\n** m N Pa"),
+    (READERS[1], "$ m N Pa\n$ mm N MPa"),
+])
+def test_unit_conflicts_precede_result_reader(tmp_path, monkeypatch, reader, comments):
+    result, deck = (tmp_path / ("case" + ext) for ext in reader.inputs)
+    result.write_bytes(b"invalid")
+    deck.write_text(comments)
+    monkeypatch.setattr("app.point_result.import_module", lambda *_: pytest.fail("reader invoked"))
+    out = query(dict(model="fixture", revision="B", result_path=str(result), deck_path=str(deck),
+                     xyz=[1, 2, 0], case=1, axis="Y", unit="mm"))
+    assert out["code"] == "bad_input" and "unit" in out["message"].lower()
+
 
 @pytest.mark.parametrize("failure", ["lost", "denied", "offline", "local_point"])
 def test_backend_boundary(monkeypatch, failure):

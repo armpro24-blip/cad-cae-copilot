@@ -45,6 +45,27 @@ class AnalysisImportError(ValueError):
         self.cases = cases or []
 
 
+def unit_comment(text: str, kind: str) -> str | None:
+    """Recognize only complete length/force/stress comments, not solver metadata."""
+    supported = {" ".join(name.split(", ")[:3]) for name, *_ in _UNITS}
+    found = None
+    for line in text.removeprefix("\ufeff").splitlines():
+        if kind == "nastran":
+            comment = line.partition("$")[2]
+        elif kind == "abaqus" and line.lstrip().startswith("**"):
+            comment = line.lstrip()[2:]
+        else:
+            continue
+        if comment:
+            value = re.sub(r"^units?(?:\s+system)?\s*[:=]\s*", "", comment.strip(), flags=re.I)
+            triplet = " ".join(re.split(r"\s*,\s*|\s+", value))
+            if triplet in supported:
+                if found and found != triplet:
+                    raise AnalysisImportError("Conflicting unit comments in the deck.")
+                found = triplet
+    return found
+
+
 class _File:
     """What a file states, in its own units."""
 
@@ -72,6 +93,7 @@ class _File:
         self.told: list[str] = []
         self.modes = 0
         self.unit: str | None = None  # the units, where the file names them
+        self.unit_comment: str | None = None  # never used for scaling
         self.unread: list[str] = []
 
     def skip(self, what: str) -> None:
@@ -1154,7 +1176,9 @@ def read_file(source: Path, case: int | None = None) -> tuple[_File, str]:
             from .ansys_import import read_ansys
 
             return read_ansys(text, case), kind
-        return (_read_abaqus if kind == "abaqus" else _read_nastran)(text, case), kind
+        file = (_read_abaqus if kind == "abaqus" else _read_nastran)(text, case)
+        file.unit_comment = unit_comment(text, kind)
+        return file, kind
     except AnalysisImportError:
         raise
     except (ValueError, KeyError, IndexError, TypeError) as exc:
