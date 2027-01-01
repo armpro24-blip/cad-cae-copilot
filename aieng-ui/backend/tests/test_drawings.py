@@ -807,6 +807,8 @@ result = Compound(children=parts)
     assert "Sizes along Z in the front view go to the middle of the parts." in texts
     import ezdxf
 
+    assert drawn["sheet"] == "A2", "the ladder is 11 mm wide on A3"
+    assert runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "parts_list": True, "sheet": "A3"})["drawing"]["sheet"] == "A3"
     assert "9x 300 (= <>)" in {d.dxf.text for d in ezdxf.readfile(drawn["dxf_path"]).modelspace().query("DIMENSION")}
 
 
@@ -819,6 +821,20 @@ result = Box(80, 60, 50) - Pos(0, 0, 17) * Cylinder(7.5, 16) - Pos(0, 0, 5) * Cy
     asked = {"project_id": project_id, "threads": [{"hole_diameter_mm": 15, "thread": "G3/8"}]}
     _, texts = _sheet(runtime.invoke_tool("cad.generate_drawing", asked)["drawing"]["dxf_path"])
     assert "%%c8 x 30 DEEP, G3/8, DRILL %%c15 x 16 DEEP" in texts
+
+
+def test_a_perforated_guard_is_drawn_in_time(workbench) -> None:
+    """A bent guard with 312 vent holes ran into the limit of 180 s; time grew with the square of the holes."""
+    from time import monotonic
+
+    project_id = _project("""
+from build123d import *
+result = Box(400, 200, 1.5) + Pos(-199.25, 0, 25) * Box(1.5, 200, 50)
+result -= GridLocations(14, 14, 26, 12) * Cylinder(3, 10)
+""", "Guard")
+    begun = monotonic()
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id})["drawing"]
+    assert "312x Ø6 THRU" in drawn["callouts"] and monotonic() - begun < 60, drawn["callouts"]
 
 
 def test_a_shaft_is_drawn_lying(workbench) -> None:
