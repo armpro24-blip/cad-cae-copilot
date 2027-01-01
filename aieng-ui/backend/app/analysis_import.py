@@ -204,7 +204,8 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
     parts: dict[str, dict] = {}
 
     def scope() -> dict:
-        return {"nodes": {}, "elements": {}, "nset": defaultdict(set), "elset": defaultdict(set), "sections": [], "kinds": {}}
+        return {"nodes": {}, "elements": {}, "nset": defaultdict(set), "elset": defaultdict(set),
+                "skipped_elsets": {}, "sections": [], "kinds": {}}
 
     root = scope()  # a flat file, or the assembly
     has_assembly = False
@@ -231,6 +232,9 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
         for kind in ("nset", "elset"):
             for label, ids in part[kind].items():
                 root[kind][f"{name}.{label}" if name else label] |= {(name, i) for i in ids}
+        if name:
+            for label, kind in part["skipped_elsets"].items():
+                root["skipped_elsets"][f"{name}.{label}"] = kind
         file.kinds.update({(name, e): kind for e, kind in part["kinds"].items()})
         assign(name, part, part["sections"])
 
@@ -255,6 +259,9 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
         if label.isdigit() or (has_assembly and name and number.isdigit()):
             entity = "node" if kind == "nset" else "element"
             raise AnalysisImportError(f"Cannot resolve {entity} ID {label}." + details)
+        if kind == "elset" and label in root["skipped_elsets"]:
+            skipped = root["skipped_elsets"][label]
+            raise AnalysisImportError(f"Cannot resolve ELSET {label}: unsupported element type {skipped}.")
         raise AnalysisImportError(f"The file uses the set {label} but does not define it.")
 
     instance: tuple[str, str, list] | None = None
@@ -298,6 +305,8 @@ def _read_abaqus(text: str, case: int | None = None) -> _File:
                 continue
             count = re.fullmatch(r"D?C3D(\d+)[A-Z]*", kind)
             if not count or int(count[1]) not in _CORNERS:
+                if kind and "ELSET" in options:
+                    here["skipped_elsets"].setdefault(options["ELSET"], kind)
                 file.skip(f"{kind} elements (only solid elements are read)")
                 continue
             values = [int(v) for row in rows for v in row if v]
