@@ -520,3 +520,30 @@ def test_the_bodies_of_an_imported_assembly_are_its_parts(tmp_path: Path) -> Non
     assert [(i["part_name"], i["material"], i["unit_weight_kg"]) for i in mixed["items"]] == [
         ("housing", "Al6061-T6", 0.27), ("lid", "S235", 0.3925)]
     assert mixed["total_weight_kg"] == 0.6625 and "total_weight_kg" not in listed()
+
+
+def test_equal_numbered_parts_are_one_line_of_the_cut_list(tmp_path: Path) -> None:
+    """A table frame's cut list had four lines for its four legs, and one for the frame itself."""
+    from app.standards_bridge import generate_bom
+
+    def body(number: int, name: str, size: tuple, volume: float, **more: object) -> dict:
+        return {"id": f"body_{number:03d}", "type": "solid", "name": name, "volume": volume, "area": volume / 2,
+                "bounding_box": [0, 0, 0, *size], **more}
+
+    bodies = [
+        body(1, "frame", (1200, 600, 750), 1e6, assembly=True),
+        body(2, "leg_1", (40, 40, 750), 333000.0), body(3, "leg_2", (40, 40, 750), 333000.0),
+        body(4, "rail_1", (1120, 40, 40), 497280.0), body(5, "rail_2", (40, 1120, 40), 497280.0),
+        body(6, "rail_3", (520, 40, 40), 230880.0), body(7, "plate", (90, 90, 5), 40500.0),
+    ]
+    pkg_path = tmp_path / "frame.aieng"
+    _make_bom_package(pkg_path, [
+        {"id": f"f{b['id']}", "type": "named_part", "name": b["name"], "parameters": {}} for b in bodies])
+    with zipfile.ZipFile(pkg_path, "a") as zf:
+        zf.writestr("geometry/topology_map.json", json.dumps({"entities": bodies}))
+    result = generate_bom(_make_patch_settings(tmp_path), project_id=None, package_path=str(pkg_path), material="S235")
+    assert [(i["part_name"], i["quantity"]) for i in result["items"]] == [
+        ("leg", 2), ("rail_1, rail_2", 2), ("rail_3", 1), ("plate", 1)]
+    assert result["items"][0]["bodies"] == ["leg_1", "leg_2"] and result["total_parts"] == 6
+    assert result["total_weight_kg"] == round(7850e-9 * (2 * 333000 + 2 * 497280 + 230880 + 40500), 4)
+    assert [w["kind"] for w in result["warnings"]] == ["equal_parts"]
