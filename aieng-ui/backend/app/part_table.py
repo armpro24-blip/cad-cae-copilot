@@ -5,6 +5,8 @@ import json
 from collections import Counter
 from typing import Any
 
+from .bar_cuts import bar_cuts
+
 
 def _same(a: float, b: float) -> bool:
     return abs(a - b) <= 1e-4 * max(abs(a), abs(b))
@@ -13,6 +15,7 @@ def _same(a: float, b: float) -> bool:
 def part_rows(topology: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Group bodies that share name, volume and area. A mirrored part has both in common too."""
     rows: list[dict[str, Any]] = []
+    cuts = bar_cuts(topology)
     for body in (topology or {}).get("entities") or []:
         if not isinstance(body, dict) or body.get("type") != "solid" or body.get("assembly") or not body.get("id"):
             continue
@@ -30,6 +33,8 @@ def part_rows(topology: dict[str, Any] | None) -> list[dict[str, Any]]:
             row["size_mm"] = [round(box[i + 3] - box[i], 2) for i in range(3)]
         if sized:
             row["volume_mm3"] = round(volume, 1)
+        if body["id"] in cuts:
+            row["saw"] = cuts[body["id"]]
         rows.append(row)
     return [{key: value for key, value in row.items() if key != "_key"} for row in rows]
 

@@ -1324,6 +1324,9 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
             envelope = inp.get("load_envelope")
             if "load_envelope" in inp and not isinstance(envelope, dict):
                 raise HTTPException(422, "load_envelope must be an object.")
+            calculation = inp.get("calculation")
+            if calculation is not None and not (isinstance(calculation, str) and 0 < len(calculation.strip()) <= 50_000):
+                raise HTTPException(422, "calculation must be Markdown text of up to 50000 characters.")
             if "cad_review" in inp:
                 from .. import cad_acceptance, cad_generation
                 from ..edit_review import package_sha256
@@ -1357,7 +1360,7 @@ def register_aieng_tools(rt: Any, active_settings: Any, app_context: Any, _schem
                 if fingerprint() != before:
                     raise HTTPException(409, "Project package changed during CAD review.")
             result = engineering_report.generate_engineering_report(
-                active_settings, project_id, cad_review=validated, load_envelope=envelope
+                active_settings, project_id, cad_review=validated, load_envelope=envelope, calculation=calculation
             )
             if validated is not None and fingerprint() != before:
                 raise HTTPException(409, "Project package changed during report generation.")

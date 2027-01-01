@@ -597,7 +597,7 @@ def _render_table(lines: list[str], start: int) -> tuple[str, int]:
     )
 
 
-def _render_markdown_subset(markdown: str | None) -> str:
+def _render_markdown_subset(markdown: str | None, line_break: str = " ") -> str:
     if not markdown:
         return "<p class=\"muted\">No data available.</p>"
     lines = markdown.strip().splitlines()
@@ -609,7 +609,9 @@ def _render_markdown_subset(markdown: str | None) -> str:
     def flush_paragraph() -> None:
         nonlocal paragraph
         if paragraph:
-            blocks.append(f"<p>{_inline_markdown(' '.join(part.strip() for part in paragraph))}</p>")
+            # Joined first, so that bold text may run over a line end.
+            text = _inline_markdown("\n".join(part.strip() for part in paragraph))
+            blocks.append(f"<p>{text.replace(chr(10), line_break)}</p>")
             paragraph = []
 
     def flush_bullets() -> None:
@@ -661,6 +663,14 @@ def _render_markdown_subset(markdown: str | None) -> str:
     flush_paragraph()
     flush_bullets()
     return "\n".join(blocks)
+
+
+def _calculation_html(markdown: str) -> str:
+    """The calculation the engineer or the agent did by hand, line by line as written."""
+    lines = [re.sub(r"^#+ ", "## ", line) for line in markdown.splitlines() if not line.strip().startswith("```")]
+    return ('<section class="section" style="break-inside: auto"><h2>Hand calculation</h2>'
+            '<p class="muted">Entered with the report. This program did not check it.</p>'
+            f'{_render_markdown_subset(chr(10).join(lines), "<br>")}</section>')
 
 
 def _section_status_class(status: str) -> str:
@@ -1493,6 +1503,7 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
     <p>{project_name}, {generated_at[:10]}</p>
   </header>
   {report_summary.summary_html({**payload, "analysis": analysis}, checks, _stress_figure_html(figure) if figure else "")}
+  {_calculation_html(payload["calculation"]) if payload.get("calculation") else ""}
   {_load_envelope_html(payload["load_envelope"]) if "load_envelope" in payload else ""}
   {_cad_review_html(cad_review) if cad_review is not None else ""}{_target_checks_html(credibility, analysis, with_cad=cad_review is not None) if checks["items"] or hold else ""}
   {_case_screen_html(payload["step_load_cases"]) if "step_load_cases" in payload else ""}
@@ -1580,7 +1591,7 @@ def _html_report(payload: dict[str, Any], cad_review: dict[str, Any] | None = No
 
 def generate_engineering_report(
     settings: Settings, project_id: str, *, cad_review: dict[str, Any] | None = None,
-    load_envelope: dict[str, Any] | None = None,
+    load_envelope: dict[str, Any] | None = None, calculation: str | None = None,
 ) -> dict[str, Any]:
     """Render existing evidence, optionally reviewing archived loads or including validated CAD targets."""
     project = get_project(settings, project_id)
@@ -1636,6 +1647,8 @@ def generate_engineering_report(
     }
     if envelope is not None:
         payload["load_envelope"] = envelope
+    if calculation:
+        payload["calculation"] = calculation
     screen = read_case_summary(package_path)
     if screen is not None:
         payload["step_load_cases"] = screen

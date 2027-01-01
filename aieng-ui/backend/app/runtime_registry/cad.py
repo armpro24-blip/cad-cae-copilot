@@ -401,6 +401,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         except drawings.DrawingError as exc:
             return {"status": "error", "code": "drawing_failed", "message": str(exc)}
         drawing = {k: v for k, v in made.items() if k not in ("options", "shown")}
+        if len(names := [part["name"] for part in made["shown"].get("parts") or []]) > 1:
+            drawing["message"] = ("This sheet shows how the parts go together. For each part that is to be made, "
+                                  f"call again with part: {', '.join(names)}.")
         if wanted:
             placed = [place(Path(made[key]).read_bytes(), wanted.with_suffix(suffix))
                       for key, suffix in (("pdf_path", ".pdf"), ("dxf_path", ".dxf"), ("csv_path", ".csv")) if key in made]

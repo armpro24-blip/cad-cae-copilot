@@ -1096,12 +1096,13 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "notes": {"type": "array", "items": {"type": "string"}, "description": "Sheet text, e.g. Raised face Ra 3.2"},
             "parts_list": {"type": "boolean", "description": "Assembly: parts table with item numbers on the picture."},
+            "part": {"type": "string", "description": "Assembly: draw this part alone, by its name."},
             "hole_table": {"type": "string", "enum": ["lower_left", "lower_right", "upper_left", "upper_right"],
                            "description": "X/Y of every hole from this corner, on the sheet and as CSV."},
             "output_path": {"type": "string", "description": "The user's full path, .pdf. The DXF goes beside it."},
             "fits": {
                 "type": "array",
-                "description": "Tolerance of a diameter. Roughness goes in notes.",
+                "description": "Tolerance of a diameter or keyway width. Roughness goes in notes.",
                 "items": {
                     "type": "object",
                     "required": ["diameter_mm", "tolerance"],
@@ -1137,6 +1138,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
             },
             "output_path": {"type": "string", "description": "Save it: the user's full path, .pdf or .html. Replaces format."},
+            "calculation": {"type": "string", "description": "Your hand calculation as Markdown: formulas, values, result."},
             "format": {
                 "type": "string",
                 "enum": ["html", "pdf"],

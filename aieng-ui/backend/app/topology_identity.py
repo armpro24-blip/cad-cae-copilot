@@ -372,9 +372,8 @@ def stabilize_topology_face_ids(
         if e.get("type") == "face" and str(e.get("id")) in remap:
             e["id"] = remap[str(e["id"])]
         if e.get("type") == "edge":
-            faces_list = e.get("faces")
-            if isinstance(faces_list, list):
-                e["faces"] = [remap.get(str(fid), fid) for fid in faces_list]
+            if isinstance(e.get("adjacent_faces"), list):
+                e["adjacent_faces"] = [remap.get(str(fid), fid) for fid in e["adjacent_faces"]]
     if isinstance(feature_graph, dict):
         for feat in feature_graph.get("features") or []:
             if not isinstance(feat, dict):

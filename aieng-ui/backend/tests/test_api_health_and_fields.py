@@ -186,6 +186,7 @@ def test_bom_endpoint_returns_frontend_payload(tmp_path: Path) -> None:
         "line_no", "part_name", "part_type", "material", "quantity",
         "standard_part", "canonical_type", "designation", "source_library",
         "size_mm", "volume_mm3", "unit_weight_kg",
+        "profile", "cut_length_mm", "end_angles_off_square", "short_side_mm",
     }
     bolt_row = next(r for r in rows if r["part_name"] == "bolt_M6")
     assert bolt_row["standard_part"] == "true"

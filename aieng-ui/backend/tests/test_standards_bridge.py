@@ -137,6 +137,7 @@ def test_generate_bom_csv_export_matches_schema(tmp_path: Path) -> None:
         "line_no", "part_name", "part_type", "material", "quantity",
         "standard_part", "canonical_type", "designation", "source_library",
         "size_mm", "volume_mm3", "unit_weight_kg",
+        "profile", "cut_length_mm", "end_angles_off_square", "short_side_mm",
     ] == list(rows[0].keys())
     bolt = next(r for r in rows if r["part_name"] == "mounting_bolt_M6")
     assert bolt["quantity"] == "2"

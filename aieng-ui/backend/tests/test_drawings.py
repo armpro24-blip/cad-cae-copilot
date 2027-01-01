@@ -238,6 +238,40 @@ def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
     assert any("irregular hole" in line for line in missing)
 
 
+def test_bores_of_hubs_and_housings_are_called_out() -> None:
+    """A hub drawing gave its keyed bore as R15 and refused H7; a bore chamfered at both ends had no size at all."""
+    from build123d import Axis, Box, Cylinder, GeomType, Pos, Rotation, chamfer
+
+    from app.drawing_sheet import FRONT, FROM_LEFT, TOP, View, _fill_views
+
+    def sheet(part, *fits):
+        views = [View("front", *FRONT), View("top", *TOP), View("side", *FROM_LEFT)]
+        for view in views:
+            view.origin = (0, 0, 0)
+        bounds = part.bounding_box()
+        missing = _fill_views(part, views, (tuple(bounds.min), tuple(bounds.max)),
+                              fits=[{"diameter_mm": d, "tolerance": t} for d, t in fits])
+        assert not missing
+        return {c.text for v in views for c in v.callouts}, {d for v in views for d in v.x_dims + v.y_dims}
+
+    hub = Cylinder(27.5, 40) - Cylinder(15, 40)
+    hub = chamfer([e for e in hub.edges().filter_by(GeomType.CIRCLE) if abs(e.radius - 15) < 1e-6], 1)
+    assert "%%c30 THRU, 1 x 45%%d BOTH ENDS" in sheet(hub)[0]
+    keyed = hub - Pos(0, 16.3, 0) * Box(8, 4, 40)
+    for part in (keyed, keyed.rotate(Axis.Z, 45).rotate(Axis.Y, 90)):  # a keyway may lie at any angle
+        texts, sizes = sheet(part, (30, "H7"), (8, "JS9"))
+        assert "%%c30 H7 THRU, 1 x 45%%d BOTH ENDS, KEYWAY 8 JS9, 33.3 OVER BORE" in texts
+        assert sizes == {40}
+    # A set screw over the key neither hides the bore nor counts as an irregular hole.
+    texts, _ = sheet(keyed - Pos(0, 20, 0) * Rotation(90, 0, 0) * Cylinder(2.1, 20), (30, "H7"))
+    assert "%%c4.2 THRU ONE WALL, FROM FAR SIDE" in texts and any(t.startswith("%%c30 H7 THRU") for t in texts)
+
+    housing = Box(100, 100, 60) - Cylinder(20, 60) - Pos(0, 0, 22.5) * Cylinder(26, 15) - Pos(0, 0, -25) * Cylinder(31, 10)
+    assert sheet(housing, (52, "H7"))[0] == {"FROM THIS SIDE: %%c52 H7 x 15, %%c40 x 35, %%c62 x 10"}
+    blind = Cylinder(40, 50) - Pos(0, 0, -20) * Cylinder(20, 10) - Pos(0, 0, -10) * Cylinder(15, 10) - Cylinder(10, 10)
+    assert "FROM FAR SIDE: %%c40 x 10, %%c30 x 10, %%c20 x 10" in sheet(blind)[0]
+
+
 def test_trimmed_bore_is_not_a_through_hole_or_a_shorter_blind_hole() -> None:
     from build123d import Box, Cone, Cylinder, Pos
 
@@ -338,6 +372,17 @@ def test_report_pdf(workbench, monkeypatch, tmp_path) -> None:
     assert workbench.get(f"/api/projects/{project_id}/report.pdf").status_code == 503
 
 
+def test_a_hand_calculation_stands_in_the_report(workbench) -> None:
+    project_id = _project("from build123d import *\nresult = Box(10, 20, 30)")
+    sent = runtime.invoke_tool("report.generate", {"project_id": project_id, "include_html": True, "calculation":
+        "# Fillet weld\n```\nA = 2 * 4 * 60 = 480 mm2\ntau = 9000 / 480 = 18.8 MPa < 208\n```\n| a | 4 mm |\n|---|---|\n| <b>x | y |"})
+    page = sent["html"]
+    assert "No simulation was run. The result is in the hand calculation below." in page
+    assert "A = 2 * 4 * 60 = 480 mm2<br>tau = 9000 / 480 = 18.8 MPa &lt; 208" in page
+    assert "did not check it" in page and "&lt;b&gt;x" in page and "```" not in page
+    assert runtime.invoke_tool("report.generate", {"project_id": project_id, "calculation": 5})["ok"] is False
+
+
 FRAME = """
 from build123d import *
 def tube(x, y, z):
@@ -365,7 +410,7 @@ def test_an_assembly_sheet_lists_its_parts_with_item_numbers(workbench, tmp_path
     assert [(p["item"], p["name"], p["quantity"]) for p in drawing["parts_list"]] == [
         (1, "leg", 2), (2, "rail", 1), (3, "pin", 1)]
     sizes, texts = _sheet(str(wanted.with_suffix(".dxf")))
-    assert {"leg", "40 x 40 x 200", "rail", "220 x 40 x 40", "S235"} <= set(texts)
+    assert {"leg", "40 x 40 x 3, L=200", "rail", "40 x 40 x 3, L=220", "S235"} <= set(texts)
     # Where parts start and end, not the 3 mm walls. The pin inside the rail is not seen, and the sheet's maker is told.
     assert {300.0, 260.0, 40.0, 200.0, 160.0} <= set(sizes) and not {3.0, 37.0, 197.0} & set(sizes)
     assert [w for w in drawing["warnings"] if w.endswith(": 3.")]
@@ -415,3 +460,68 @@ def test_a_hole_table_counts_from_the_corner_the_workshop_uses(workbench, tmp_pa
     assert sizes == [12, 80, 120] and {"A4", "110", "Ø9 THRU".replace("Ø", "%%c")} <= set(texts)
 
     assert listed("upper_right")[1]["C1"] == ("top", -40, -30, "Ø10 x 6 DEEP")
+
+
+JIG = """
+from build123d import *
+plate = Box(130, 90, 16)
+for x in (-50, 50):
+    plate -= Pos(x, 20, 0) * Cylinder(7.5, 16)
+plate.label = "jig_plate"
+bush = Cylinder(7.5, 16) - Cylinder(4.5, 16)
+bushes = [Pos(x, 20, 0) * bush for x in (-50, 50)]
+for i, b in enumerate(bushes):
+    b.label = f"bush_{i + 1}"
+brace = Box(200, 30, 10) - Pos(-80, 0, 0) * Cylinder(4, 10) - Pos(60, 0, 0) * extrude(SlotOverall(50, 12), 5, both=True)
+brace = Pos(0, 200, 60) * Rotation(0, 0, 37) * Rotation(20, 0, 0) * brace
+brace.label = "brace"
+result = Compound(children=[plate, *bushes, brace])
+"""
+
+
+def test_one_part_of_an_assembly_gets_its_own_drawing(workbench, tmp_path) -> None:
+    """A drill jig left as one assembly sheet, and its plate could not be made from that."""
+    project_id = _project(JIG, "Jig")
+
+    def drawn(**asked):
+        return runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, **asked})
+
+    wanted = tmp_path / "plate.pdf"
+    plate = drawn(part="Jig_Plate", hole_table="lower_left", output_path=str(wanted))
+    assert [(h["x_mm"], h["y_mm"], h["size"]) for h in plate["drawing"]["hole_table"]] == [
+        (15, 65, "Ø15 THRU"), (115, 65, "Ø15 THRU")]
+    sizes, texts = _sheet(str(wanted.with_suffix(".dxf")))
+    assert sizes == [16, 90, 130] and {"Jig_Plate", "Quantity: 1"} <= set(texts)
+
+    # The parts list calls both bushes one part, and either name finds it.
+    _, texts = _sheet(drawn(part="bush_2")["drawing"]["dxf_path"])
+    assert {"Quantity: 2", "%%c9 THRU", "%%c15"} <= set(texts)
+
+    # A brace that lies askew is drawn square, its slot with width, tolerance and length.
+    brace = drawn(part="brace", fits=[{"diameter_mm": 12, "tolerance": "H9"}])["drawing"]
+    sizes, texts = _sheet(brace["dxf_path"])
+    assert {10, 30, 200} <= set(sizes) and brace["overall_size_mm"] in ([200, 30, 10], [30, 200, 10]), sizes
+    assert {"SLOT 12 H9 x 50", "%%c8 THRU"} <= set(texts) and not brace["not_dimensioned"]
+
+    missing = drawn(part="lid")
+    assert missing["code"] == "drawing_failed" and "jig_plate, bush, brace" in missing["message"]
+    assert drawn(part="brace", parts_list=True)["code"] == "drawing_failed"
+
+    # The drawings of parts do not follow an edit, and the edit says so.
+    edited = runtime.invoke_tool("cad.execute_build123d", {"project_id": project_id, "code": JIG.replace("90, 16", "95, 16")})
+    assert edited["drawing"]["status"] == "check_part_drawings" and "part-Jig_Plate" in edited["drawing"]["message"]
+
+
+def test_a_keyway_is_one_callout_with_its_width_class(workbench) -> None:
+    """A shaft drawing gave a keyway as 2x R6 and left width and N9 to a note."""
+    project_id = _project("""
+from build123d import *
+shaft = Rotation(0, 90, 0) * Cylinder(20, 120) - Pos(0, 0, 15) * extrude(SlotOverall(45, 12), 7)
+result = shaft
+""", "Shaft")
+    made = runtime.invoke_tool("cad.generate_drawing", {
+        "project_id": project_id, "fits": [{"diameter_mm": 40, "tolerance": "k6"}, {"diameter_mm": 12, "tolerance": "N9"}]})
+    sizes, texts = _sheet(made["drawing"]["dxf_path"])
+    assert {"SLOT 12 N9 x 45", "%%c40 k6"} <= set(texts) and not [t for t in texts if "R6" in t]
+    # Keyway floor from the far side of the shaft, and the centre of the keyway's first end.
+    assert {35, 43.5, 120} <= set(sizes) and 76.5 not in sizes

@@ -188,6 +188,26 @@ def _rounds(shape) -> tuple[list[Round], int]:
     return found, skipped
 
 
+def _slots(rounds: list[Round]) -> list[tuple[Round, Round]]:
+    """The two half-round ends of each slot, such as a keyway."""
+    ends = [r for r in rounds if r.concave and not r.is_cone and math.pi * 0.99 <= r.turn <= math.pi * 1.01]
+    found = []
+    while ends:
+        one = ends.pop(0)
+
+        def faces(other: Round) -> bool:
+            way = [b - a for a, b in zip(one.centre, other.centre)]
+            return (other.axis == one.axis and sum(abs(d) > TOL for d in way) == 1
+                    and all(abs(a - b) < TOL for a, b in ((one.r, other.r), (one.lo, other.lo), (one.hi, other.hi)))
+                    and all(_dot(way, [0.0 if i == one.axis else (m - c) * sign for i, (m, c) in enumerate(zip(r.mark, r.centre))]) < 0
+                            for r, sign in ((one, 1), (other, -1))))
+
+        if other := min(filter(faces, ends), key=lambda r: math.dist(r.centre, one.centre), default=None):
+            ends.remove(other)
+            found.append((min(one, other, key=lambda r: r.centre), max(one, other, key=lambda r: r.centre)))
+    return found
+
+
 def _shoulder_radii(shape) -> list[tuple[int, tuple, float, float, float, int]]:
     """Fillets running round the outside of a turned part.
 
@@ -256,9 +276,39 @@ def _diameter(diameter: float, concave: bool, fits: list[dict]) -> str:
     return text
 
 
-def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict] = ()) -> tuple[list[tuple[list[Round], str, int]], int]:
-    """Coaxial, touching concave rounds as one hole with its callout text."""
+def _keyway(shape, bore: Round) -> tuple[float, float, list[tuple[int, float]]] | None:
+    """Width of the one keyway along a bore, its floor to the far wall of the bore, and where its flat faces lie."""
     from build123d import Face, GeomType, Plane, section
+
+    for share in (0.5, 0.2, 0.8):  # a set screw may cut one of these
+        at = list(bore.centre)
+        at[bore.axis] = bore.lo + share * (bore.hi - bore.lo)
+        cut = section(shape, Plane(origin=tuple(at), z_dir=tuple(int(i == bore.axis) for i in range(3))), clean=False)
+        for wire in (w for f in cut.faces() for w in f.inner_wires() if Face(w).is_inside(tuple(at))):
+            lines = []
+            for edge in wire.edges().filter_by(GeomType.LINE):
+                a, b = tuple(edge @ 0), tuple(edge @ 1)
+                along = [(q - p) / edge.length for p, q in zip(a, b)]
+                away = [p - c for p, c in zip(a, at)]
+                out = [d - _dot(away, along) * t for d, t in zip(away, along)]
+                lines.append((along, out, [(i, a[i]) for i in range(3) if i != bore.axis and abs(a[i] - b[i]) < TOL]))
+            if len(lines) != 3:
+                continue
+            floor, one, other = sorted(lines, key=lambda line: -math.hypot(*line[1]))
+            width = math.dist(one[1], other[1])
+            centred = abs(math.hypot(*one[1]) - width / 2) < TOL and abs(math.hypot(*other[1]) - width / 2) < TOL
+            if centred and abs(_dot(floor[0], one[0])) < 1e-6 and abs(_dot(one[0], other[0])) > 1 - 1e-6:
+                return width, bore.r + math.hypot(*floor[1]), [place for line in lines for place in line[2]]
+    return None
+
+
+def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict] = (), from_low: tuple = (True,) * 3,
+           keyways: dict[int, tuple] = {}) -> tuple[list[tuple[list[Round], str, int]], int]:
+    """Coaxial, touching concave rounds as one hole with its callout text.
+
+    ``from_low`` tells for each axis whether its view looks from the low side; ``keyways`` is what ``_keyway``
+    gave for a bore, by the bore's id."""
+    from build123d import Edge, Face, GeomType, Plane, section
 
     # A planar inner rim is an opening; a whole disk is a blind floor.
     rims = []
@@ -283,7 +333,7 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
     holes, unclear = [], 0
     bounds = shape.bounding_box()
     for (axis, centre), members in lines.items():
-        if not any(r.turn >= math.tau * 0.99 for r in members):
+        if not any(r.turn > math.pi * 1.01 for r in members if not r.is_cone or r.turn >= math.tau * 0.99):
             continue  # ordinary arcs, not bores
 
         def enclosed(z: float) -> bool:
@@ -294,6 +344,42 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
             plane = Plane(origin=tuple(point), z_dir=tuple(int(j == axis) for j in range(3)))
             gap = section(shape, plane, clean=False)
             return any(Face(w).is_inside(tuple(point)) for f in gap.faces() for w in f.inner_wires())
+
+        def clear(a: float, b: float) -> bool:
+            """No material on the axis between two places."""
+            ends = [tuple(z if i == axis else c for i, c in enumerate(centre)) for z in (a, b)]
+            return shape.distance_to(Edge.make_line(*ends)) > TOL
+
+        outside = tuple(bounds.min)[axis] - 1, tuple(bounds.max)[axis] + 1
+
+        def in_order(stack: list[Round], from_lo: bool) -> str:
+            """Every diameter and cone of a stepped bore, from one side to the other."""
+            steps = []
+            for r in stack if from_lo else stack[::-1]:
+                long, near, last = r.hi - r.lo, *((r.r_lo, r.r_hi) if from_lo else (r.r_hi, r.r_lo))
+                if not r.is_cone:
+                    steps.append(f"{_diameter(2 * r.r, True, fits)} x {_num(long)}")
+                elif last < TOL:
+                    steps.append("DRILL TIP")
+                elif max(long, abs(near - last)) <= r.r / 4:
+                    steps.append(f"{_num(long)} x {_num(math.degrees(math.atan2(abs(near - last), long)))}%%d")
+                else:
+                    steps.append(f"CONE %%c{_num(2 * near)} TO %%c{_num(2 * last)} x {_num(long)}")
+            return ", ".join(steps)
+
+        def through(stack: list[Round]) -> str:
+            """A bore one can look through."""
+            bores = [r for r in stack if not r.is_cone]
+            key = next((keyways[id(r)] for r in bores if id(r) in keyways), None)
+            keyed = (f", KEYWAY {_diameter(key[0], True, fits).removeprefix('%%c')}, {_num(key[1])} OVER BORE") if key else ""
+            ends = [r for r in stack if r.is_cone]
+            same = len(ends) == 2 and ends[0] is stack[0] and ends[1] is stack[-1] and all(
+                abs(a - b) < TOL for a, b in ((ends[0].hi - ends[0].lo, ends[1].hi - ends[1].lo),
+                                              (ends[0].r_lo, ends[1].r_hi), (ends[0].r_hi, ends[1].r_lo)))
+            if len(bores) == 1 and (same and ends[0].r_lo > bores[0].r or not ends):
+                chamfers = f", {in_order(ends[:1], True)} BOTH ENDS" if ends else ""
+                return f"{_thread(2 * bores[0].r, threads)}{_diameter(2 * bores[0].r, True, fits)} THRU{chamfers}{keyed}"
+            return f"FROM THIS SIDE: {in_order(stack, from_low[axis])}{keyed}"
 
         stacks: list[list[Round]] = []
         for r in sorted(members, key=lambda r: r.lo):
@@ -322,10 +408,22 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                 return next((opened for c, rad, opened in rims
                              if abs(rad - radius) < TOL and math.dist(c, p) < TOL), None)
 
-            if not all(r.complete for r in stack) or any(
-                abs(a.hi - b.lo) > TOL for a, b in zip(stack, stack[1:])
-            ):
+            if any(abs(a.hi - b.lo) > TOL for a, b in zip(stack, stack[1:])):
                 unclear += 1
+                continue
+            bores = [r for r in stack if not r.is_cone]
+            look_through = len(stacks) == 1 and bool(bores) and clear(*outside)
+            if not all(r.complete for r in stack):
+                # Cut by a keyway, a slit or a cross hole, or ending on a round face.
+                open_ends = [clear(lo - 0.05, outside[1]), clear(outside[0], hi + 0.05)]
+                if look_through:
+                    holes.append((stack, through(stack), 0))
+                elif len(stacks) == len(stack) == len(bores) == 1 and any(open_ends):
+                    one = bores[0]
+                    holes.append((stack, f"{_thread(2 * one.r, threads)}{_diameter(2 * one.r, True, fits)} THRU ONE WALL",
+                                  1 if open_ends[0] else -1))
+                else:
+                    unclear += 1
                 continue
             open_lo, open_hi = opening(lo, stack[0].r_lo), opening(hi, stack[-1].r_hi)
             cylinders = sorted((r for r in stack if not r.is_cone), key=lambda r: r.r)
@@ -354,7 +452,13 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                 return outer > drill.r + TOL if opened else outer < TOL
 
             if not all(map(supported, stack)) or (open_lo and open_hi and len(stack) > 2):
-                unclear += 1
+                if look_through:
+                    holes.append((stack, through(stack), 0))
+                elif open_lo != open_hi:
+                    side = "THIS" if open_lo == from_low[axis] else "FAR"
+                    holes.append((stack, f"FROM {side} SIDE: {in_order(stack, open_lo)}", 0))
+                else:
+                    unclear += 1
                 continue
 
             def depth(r: Round) -> float:
@@ -444,16 +548,23 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     bare = len(rounds) > MAX_ROUNDS and bool(outlines) and not threads and not fits
     if bare:
         rounds = []
-    holes, unclear = _holes(shape, rounds, threads, fits)
+    keyways = {id(r): key for r in rounds if r.concave and not r.is_cone and math.pi * 1.01 < r.turn < math.tau * 0.99
+               and (key := _keyway(shape, r))}
+    from_low = tuple(next(v.direction[v.axis] > 0 for v in views if v.axis == i) for i in range(3))
+    holes, unclear = _holes(shape, rounds, threads, fits, from_low, keyways)
     drilled = [min(r.r for r in stack if not r.is_cone) for stack, *_ in holes]
     for wanted in threads:
         if not _thread_fits(wanted, drilled):
             sizes = ", ".join(sorted({_num(2 * r) for r in drilled})) or "none"
             raise ValueError(f"No hole fits {wanted['thread']} at {_num(wanted['hole_diameter_mm'])} mm. Hole diameters here: {sizes}. "
                              "Give the drilled diameter, which is smaller than the thread.")
+    slanted_keys = 3 * sum(not flats for *_, flats in keyways.values())  # said in the callout instead
     in_hole = {id(r) for stack, *_ in holes for r in stack}
     sized = [(2 * r.r, r.concave) for r in rounds if not r.is_cone
-             and (id(r) in in_hole if r.concave else r.turn >= 2 * math.pi * 0.99)]
+             and (id(r) in in_hole if r.concave else r.turn > math.pi * 1.01)]
+    sized += [(width, True) for width, *_ in keyways.values()]
+    slots = _slots(rounds)
+    sized += [(2 * one.r, True) for one, _ in slots]
     for fit in fits:
         if "ra_um" in fit:
             raise ValueError("fits takes diameter_mm and tolerance only. Write a roughness in notes, naming its surface.")
@@ -464,6 +575,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
                              f"Shaft diameters here: {listed['Shaft']}. Hole diameters here: {listed['Hole']}. "
                              "Hole classes are written in capitals (H7), shaft classes in small letters (k5).")
     levels, slanted = _levels(shape, rounds, box)
+    slanted = max(0, slanted - slanted_keys)
     if outlines:
         levels = [{o: a for o, a in level.items() if any(
             abs(o - (b[i + side] - box[0][i])) < 0.01 for b in outlines for side in (0, 3))} for i, level in enumerate(levels)]
@@ -473,6 +585,9 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
             for i in (i for i in range(3) if i != r.axis):
                 for edge in (r.centre[i] - r.r, r.centre[i] + r.r):
                     levels[i].pop(round(edge - box[0][i], 3), None)
+    for *_, flats in keyways.values():
+        for i, place in flats:
+            levels[i].pop(round(place - box[0][i], 3), None)
     size = [b - a for a, b in zip(*box)]
     by_axis = {v.axis: v for v in views}
     front, top, side = views
@@ -490,15 +605,19 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     for axis, centre, along, away, radius, faces in [] if bare else _shoulder_radii(shape):
         breaks[axis, centre, f"R{_num(radius)}"].append((along, away))
         freeform -= faces
+    for one, other in slots:
+        width = _diameter(2 * one.r, True, fits).removeprefix("%%c")
+        specs[one.axis, f"SLOT {width} x {_num(math.dist(one.centre, other.centre) + 2 * one.r)}"].append((one, ""))
+    in_slot = {id(r) for pair in slots for r in pair}
     for r in rounds:
-        if id(r) in in_hole:
+        if id(r) in in_hole | in_slot:
             continue
         if r.is_cone:
             if text := _chamfer(r, rounds):
                 breaks[r.axis, r.centre, text].append(((r.lo + r.hi) / 2, (r.r_lo + r.r_hi) / 2))
             else:
                 cones += 1
-        elif r.turn >= 2 * math.pi * 0.99:
+        elif r.turn > math.pi * 1.01:
             if not r.concave:
                 specs[r.axis, _diameter(2 * r.r, False, fits)].append((r, ""))
         else:
@@ -515,7 +634,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         view = by_axis[axis]
         points = sorted({r.centre for r, _ in group})
         count = f"{len(group)}x " if len(group) > 1 else ""
-        mark = max((r.mark for r, _ in group), key=lambda m: view.flat(m)[1]) if text.startswith("R") else None
+        mark = max((r.mark for r, _ in group), key=lambda m: view.flat(m)[1]) if text.startswith(("R", "SLOT")) else None
         round_things = {r.centre for (a, _), g in specs.items() if a == axis for r, _ in g if r.turn >= math.tau * 0.99}
         on = _bolt_circle(points, round_things - set(points), view, {c for a, c in round_centres if a == axis}
                           ) if group[0][0].concave and group[0][0].turn >= math.tau * 0.99 and len(points) == len(group) else None
@@ -524,7 +643,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         view.callouts.append(Callout(count + text, points, group[0][0].r, mark, on and on[:2]))
         if on:
             continue  # the circle locates them
-        # The two half-round ends of a slot are located like holes.
+        # One end of a slot is located like a hole; its length gives the other.
         located = {r.centre for r, _ in group if r.turn >= math.pi * 0.99 and (r.concave or r.turn > math.pi * 1.98)}
         centres[axis] |= {p for p in located if (axis, p) not in round_centres}
 
@@ -678,12 +797,14 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     shape = import_step(step)
     if not shape.solids():
         raise ValueError("The geometry has no solid to draw.")
+    if info.get("part"):
+        shape = _squared(_the_part(shape, info["part"]["box"]))
     bounds = shape.bounding_box()
     box = (tuple(bounds.min), tuple(bounds.max))
     centre = tuple((a + b) / 2 for a, b in zip(*box))
     parts = info.get("parts") or []
     if parts and info.get("hole_table"):
-        raise ValueError("Use parts_list for an assembly or hole_table for one part, not both.")
+        raise ValueError("hole_table is for one part. For a part of this assembly give part instead of parts_list.")
     third_angle = info.get("projection") == "third_angle"
     views = [View("front", *FRONT), View("top", *TOP), View("side", *(FROM_RIGHT if third_angle else FROM_LEFT))]
     reach = 10 * max(b - a for a, b in zip(*box))
@@ -703,7 +824,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     if info.get("hole_table") and not holes:
         raise ValueError("The part has no hole along X, Y or Z to list. Leave hole_table out.")
     columns, rows = PART_COLUMNS, [
-        (i, p["quantity"], p["name"], " x ".join(f"{s:g}" for s in p["size_mm"]), p["material"],
+        (i, p["quantity"], p["name"], p.get("saw") or " x ".join(f"{s:g}" for s in p["size_mm"]), p["material"],
          "" if p["weight_kg"] is None else f"{p['weight_kg']:.3g}") for i, p in enumerate(parts, 1)]
     if holes:
         columns, rows = HOLE_COLUMNS, [
@@ -713,6 +834,10 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     lines = [line for note in info.get("notes") or [] for line in textwrap.wrap(note, 80)]
     if holes:
         lines.append(f"Holes: X to the right and Y up from the {info['hole_table'].replace('_', ' ')} corner of each view.")
+    if any("°" in (p.get("saw") or "") for p in parts):
+        lines.append("Saw angles are measured off a square cut, lengths from tip to tip.")
+    if info.get("part"):
+        lines.append(f"Quantity: {info['part']['quantity']}")
     lines += ["Without a dimension on this sheet:", *missing] if missing else []
     scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + table)
     k = 1 / scale
@@ -888,6 +1013,37 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
                             "size": h["size"].replace("%%c", "Ø").replace("%%d", "°")} for h in holes]} if holes else {}),
         "warnings": warnings,
     }
+
+
+def _the_part(shape, box: list[float]):
+    def off(solid) -> float:
+        own = solid.bounding_box()
+        return max(abs(a - b) for a, b in zip((*own.min, *own.max), box))
+
+    solid = min(shape.solids(), key=off)
+    if off(solid) > 0.05:
+        raise ValueError("The part was not found in the geometry. Rebuild the model and draw it again.")
+    return solid
+
+
+def _squared(solid):
+    """Turn a part that lies askew in its assembly, such as a brace, square to the views."""
+    from build123d import GeomType, Plane, Vector
+
+    areas: list[list] = []
+    for face in solid.faces().filter_by(GeomType.PLANE):
+        normal = tuple(face.normal_at())
+        same = next((item for item in areas if abs(_dot(item[1], normal)) > 1 - 1e-9), None)
+        if same:
+            same[0] += face.area
+        else:
+            areas.append([face.area, normal])
+    areas.sort(key=lambda item: -item[0])
+    first = areas[0][1] if areas else None
+    second = next((n for _, n in areas if abs(_dot(n, first)) < 1e-6), None)
+    if second is None or all(max(map(abs, n)) > 1 - 1e-9 for n in (first, second)):
+        return solid
+    return Plane((0, 0, 0), x_dir=Vector(*_cross(first, second)), z_dir=Vector(*first)).to_local_coords(solid)
 
 
 def _place(value: float) -> str:

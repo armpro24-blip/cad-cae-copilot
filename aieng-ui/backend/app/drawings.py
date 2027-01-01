@@ -5,6 +5,7 @@ import csv
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ from .project_io import get_project, project_dir, resolve_project_path
 
 LOGGER = logging.getLogger(__name__)
 OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "threads",
-           "fits", "notes", "parts_list", "hole_table")
+           "fits", "notes", "parts_list", "hole_table", "part")
 _TIMEOUT_S = 180
 
 
@@ -58,13 +59,18 @@ def _source(settings: Any, project_id: str, options: dict[str, Any]) -> tuple[Pa
         "material": ", ".join(sorted(materials)) or None,
         **{k: v for k, v in options.items() if k in OPTIONS and v},
     }
-    if options.get("parts_list"):
+    if options.get("part"):
+        if options.get("parts_list"):
+            raise DrawingError("A drawing of one part has no parts list. Leave parts_list or part out.")
+        shown |= _one_part(_parts(settings, project_id, options.get("material"), topology), str(options["part"]), options)
+    elif options.get("parts_list"):
         shown["parts"] = _parts(settings, project_id, options.get("material"), topology)
     return package, member, {"geometry": f"{member}:{crc:08x}", "revision": _package_geometry_revision(package), **shown}
 
 
 def _parts(settings: Any, project_id: str, material: str | None, topology: dict[str, Any]) -> list[dict[str, Any]]:
     """The rows of ``generate_bom`` in its order, each with the boxes that tell its solids apart."""
+    from .bar_cuts import saw_line
     from .standards_bridge import generate_bom
 
     listed = generate_bom(settings, project_id, None, material=material)
@@ -77,11 +83,32 @@ def _parts(settings: Any, project_id: str, material: str | None, topology: dict[
         bodies = item.get("bodies") or [item["part_name"]]
         boxes = [e["bounding_box"] for e in solids if e.get("id") in bodies or e.get("name") in bodies]
         parts.append({"quantity": item["quantity"], "name": item["part_name"], "size_mm": item.get("size_mm") or [],
+                      "saw": saw_line(item["saw"]) if item.get("saw") else None,
                       "material": item.get("material") or material, "weight_kg": item.get("unit_weight_kg"),
-                      "boxes": boxes})
+                      "boxes": boxes, "bodies": bodies})
     if not any(part["boxes"] for part in parts):
-        raise DrawingError("The model names no separate parts to list. Leave parts_list out.")
+        raise DrawingError("The model names no separate parts. Leave parts_list and part out.")
     return parts
+
+
+def _one_part(parts: list[dict[str, Any]], wanted: str, options: dict[str, Any]) -> dict[str, Any]:
+    """What the sheet of one part shows; any name from the parts list or of one of its bodies finds it."""
+    def names(part: dict[str, Any]) -> set[str]:
+        return {n.strip().casefold() for n in (part["name"], *part["bodies"], *part["name"].split(", "))}
+
+    found = [part for part in parts if part["boxes"] and wanted.strip().casefold() in names(part)]
+    if len(found) != 1:
+        listed = ", ".join(part["name"] for part in parts if part["boxes"])
+        raise DrawingError(f"{'More than one part is' if found else 'No part is'} called {wanted}. Parts here: {listed}.")
+    part = found[0]
+    return {"title": options.get("title") or wanted, "material": part["material"],
+            "part": {"name": part["name"], "quantity": part["quantity"], "box": part["boxes"][0]}}
+
+
+def _stem(options: dict[str, Any]) -> str:
+    """A part's drawing lies beside the drawing of the whole model."""
+    part = re.sub(r"[^\w.-]+", "_", str(options.get("part") or "")).strip("._")
+    return f"part-{part}" if part else "drawing"
 
 
 def _folder(settings: Any, project_id: str) -> Path:
@@ -103,6 +130,8 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
     package, member, shown = _source(settings, project_id, options)
     folder = _folder(settings, project_id)
     folder.mkdir(parents=True, exist_ok=True)
+    stem = _stem(options)
+    holes = folder / ("holes.csv" if stem == "drawing" else f"{stem}-holes.csv")
     with tempfile.TemporaryDirectory(prefix="aieng_drawing_") as tmp:
         work = Path(tmp)
         with zipfile.ZipFile(package) as zf:
@@ -123,22 +152,23 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
         record = {"options": options, "shown": shown, **json.loads((work / "result.json").read_text("utf-8"))}
         if rows := record.get("hole_table"):
             # Excel reads a CSV as UTF-8 only with the leading mark.
-            with (folder / "holes.csv").open("w", encoding="utf-8-sig", newline="") as out:
+            with holes.open("w", encoding="utf-8-sig", newline="") as out:
                 table = csv.DictWriter(out, fieldnames=list(rows[0]))
                 table.writeheader()
                 table.writerows(rows)
         (work / "drawing.json").write_text(json.dumps(record, indent=2), "utf-8")
         # The record goes last: until it is there, the old one still marks the files as out of date.
-        for name in ("drawing.dxf", "drawing.pdf", "drawing.json"):
+        for suffix in ("dxf", "pdf", "json"):
+            name = f"{stem}.{suffix}"
             staged = folder / f".{name}.new"
-            staged.write_bytes((work / name).read_bytes())
+            staged.write_bytes((work / f"drawing.{suffix}").read_bytes())
             try:
                 os.replace(staged, folder / name)
             except PermissionError as exc:
                 staged.unlink(missing_ok=True)
                 raise DrawingError(f"{name} is open in another program; close it and try again.") from exc
-    return {**record, "pdf_path": str(folder / "drawing.pdf"), "dxf_path": str(folder / "drawing.dxf"),
-            **({"csv_path": str(folder / "holes.csv")} if record.get("hole_table") else {})}
+    return {**record, "pdf_path": str(folder / f"{stem}.pdf"), "dxf_path": str(folder / f"{stem}.dxf"),
+            **({"csv_path": str(holes)} if record.get("hole_table") else {})}
 
 
 def current(settings: Any, project_id: str) -> dict[str, Any]:
@@ -156,10 +186,12 @@ def follow_model(settings: Any, project_id: str) -> dict[str, Any] | None:
     """After a tool changed a project: bring its drawing along. None when nothing had to change."""
     try:
         saved = _saved(settings, project_id)
+        of_parts = sorted(path.stem for path in _folder(settings, project_id).glob("part-*.json"))
     except HTTPException:  # not a project id; the tool itself has already said so
         return None
     if not saved:
-        return None
+        return {"status": "check_part_drawings", "message": "These drawings show the parts before this change. "
+                f"Make those again whose part changed: {', '.join(of_parts)}."} if of_parts else None
     try:
         if saved["shown"] == _source(settings, project_id, saved["options"])[2]:
             return None
