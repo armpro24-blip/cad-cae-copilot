@@ -1105,7 +1105,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "hole_table": {"type": "string", "enum": ["lower_left", "lower_right", "upper_left", "upper_right"],
                            "description": "X/Y of holes from here, also CSV."},
             "size_table": {"type": "array", "minItems": 2, "items": {"type": "array", "items": {"type": "string"}},
-                           "description": "Rows, heads first: sizes of a part family."},
+                           "description": "Family sizes, header first."},
             "assembly_steps": {
                 "type": "array",
                 "description": "Instead: assembly instructions.",
@@ -1120,9 +1120,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                     },
                 },
             },
-            "exploded": {"type": "boolean", "description": "Instead: one page, all parts pulled apart and numbered."},
-            "section": {"type": "string", "description": "Cut A-A: front, top, side, or at a place: front 12.5 (mm)."},
-            "inspection": {"type": ["boolean", "integer"], "minimum": 0, "maximum": 30, "description": "Numbers sizes; adds Excel test sheet, for N pieces."},
+            "exploded": {"type": "boolean", "description": "One exploded page, numbered."},
+            "section": {"type": "string", "description": "A-A: front, top, side or front 12.5 (mm)."},
+            "inspection": {"type": ["boolean", "integer"], "minimum": 0, "maximum": 30, "description": "Numbered sizes + Excel checks for N parts."},
             "centre_of_gravity": {"type": "boolean", "description": "Marks it, for lifting."},
             "welds": {"type": "array", "description": "Weld symbols, lengths. [{throat_mm: 4}] = every joint.",
                       "items": {"type": "object", "required": ["throat_mm"], "additionalProperties": False, "properties": {
