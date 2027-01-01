@@ -56,6 +56,22 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 
 [工作台练习](docs/exercises.md#中文) · [仿真安装](INSTALL.md) · [完整文档](docs/README.md) · [参与贡献](CONTRIBUTING.md)
 
+## 工程演示 · 点击播放（每段 14 秒）
+
+| [三视图改孔距](docs/assets/images/drawing-demo.zh.webp) | [装配体拆件](docs/assets/images/parts-demo.zh.webp) | [跨求解器复算](docs/assets/images/transfer-demo.zh.webp) |
+| :---: | :---: | :---: |
+| [![三视图改孔距](docs/assets/images/drawing-demo.png)](docs/assets/images/drawing-demo.zh.webp) | [![装配体拆件](docs/assets/images/parts-demo.png)](docs/assets/images/parts-demo.zh.webp) | [![跨求解器复算](docs/assets/images/transfer-demo.png)](docs/assets/images/transfer-demo.zh.webp) |
+| 40 → 50 mm | 10 件 → 4 份 STEP | CalculiX → MYSTRAN |
+
+<details>
+<summary>案例条件与实测结果</summary>
+
+- [三视图](docs/three-view.md)：从工作台标注完整的 DXF 重建 100 × 50 × 12 mm 安装板。两个直径 10 mm 的通孔各外移 5 mm。用新图再重建，孔距为 50 mm。这里只核对安装板，不代表已验证整台电机。
+- [拆件](docs/software_handoff_research.md)：一块底板、一块盖板、四个套筒、四根销。重新打开全部四份 STEP，各自体积与原件一致。爆炸图用于说明装配关系。
+- [求解器交接](docs/software_handoff_research.md#convert-a-file)：40 × 10 × 10 mm 钢杆，四个六面体单元。固定左端，右端四个节点各受 250 N 轴向拉力。转为 Nastran 后，节点 17 的轴向位移从 1.952827 变为 1.962887 µm。0.52% 是这次粗网格算例的差异。
+
+</details>
+
 ## 不是只看截图
 
 [跨软件转换与核对清单](docs/software_handoff_research.md#convert-a-file) · [三视图重建：可编辑参数与 STEP](docs/three-view.md)

@@ -69,6 +69,22 @@ Try a 30 × 32 mm pattern without specifying orientation. Both orientations fit,
 
 </details>
 
+## Engineering demos · click to play (14 s each)
+
+| [Redraw a plate](docs/assets/images/drawing-demo.webp) | [Split a fixture](docs/assets/images/parts-demo.webp) | [Switch solvers](docs/assets/images/transfer-demo.webp) |
+| :---: | :---: | :---: |
+| [![Redraw a plate](docs/assets/images/drawing-demo.png)](docs/assets/images/drawing-demo.webp) | [![Split a fixture](docs/assets/images/parts-demo.png)](docs/assets/images/parts-demo.webp) | [![Switch solvers](docs/assets/images/transfer-demo.png)](docs/assets/images/transfer-demo.webp) |
+| 40 → 50 mm | 10 pieces → 4 STEP files | CalculiX → MYSTRAN |
+
+<details>
+<summary>What we checked</summary>
+
+- [Drawing](docs/three-view.md): We rebuilt a 100 × 50 × 12 mm plate from a dimensioned workbench DXF and moved each 10 mm through hole out by 5 mm. Rebuilding from the new drawing gave 50 mm between centres. This checks the plate, not a complete motor assembly.
+- [Fixture](docs/software_handoff_research.md): One base, one cover, four sleeves and four pins. We reopened all four STEP files and matched each volume to its source. The exploded view illustrates how the pieces fit together.
+- [Solver handoff](docs/software_handoff_research.md#convert-a-file): A 40 × 10 × 10 mm steel bar with four brick elements, fixed at the left. Each of four nodes on the right carries 250 N in tension. After conversion to Nastran, axial displacement at node 17 went from 1.952827 to 1.962887 µm. The 0.52% difference applies to this coarse mesh.
+
+</details>
+
 ## Proof, not just screenshots
 
 [Convert a CAD or CAE file and check what survived](docs/software_handoff_research.md#convert-a-file) · [Three views to STEP and editable Python](docs/three-view.md)
