@@ -193,6 +193,14 @@ def test_a_parts_list_with_bought_screws_is_saved_for_excel(desk) -> None:
     assert [(row["part_name"], row["quantity"]) for row in rows] == [("base", "1"), ("top lid", "1"), ("Schraube für Deckel", "4")]
     assert rows[2]["designation"] == "ISO 4762 M3x10"
 
+    # A screw that is in the model gets its designation and is not counted twice.
+    lid = {"part_name": "top lid", "quantity": 2, "designation": "DIN 470 30"}
+    named = runtime.invoke_tool("generate_bom", {**asked, "material": "S235", "extra_items": [lid]})
+    assert [(i["part_name"], i["quantity"], i.get("designation")) for i in named["items"]] == [
+        ("base", 1, None), ("top lid", 1, "DIN 470 30")]
+    assert named["total_parts"] == 2 and named["total_weight_kg"] > 0
+    assert "quantity_from_model" in [w["kind"] for w in named["warnings"]]
+
     book = runtime.invoke_tool("generate_bom", {**asked, "output_path": str(folder / "parts.xlsx")})
     assert "xlsx_base64" not in book
     with zipfile.ZipFile(book["user_files"][0]) as archive:

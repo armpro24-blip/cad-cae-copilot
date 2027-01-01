@@ -217,7 +217,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "additionalProperties": False,
-        "description": "No parameters required. Returns compact onboarding; detail=full returns canonical AGENTS.md.",
     },
     "aieng.guide": {
         "type": "object",
@@ -244,7 +243,6 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string", "description": "Project id to permanently delete."},
         },
         "additionalProperties": True,
-        "description": "Permanently delete a project (its directory + chat sessions). Approval required.",
     },
     "aieng.apply_shape_ir_patch": {
         "type": "object",
@@ -1103,6 +1101,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "part": {"type": "string", "description": "Assembly: this part alone."},
             "hole_table": {"type": "string", "enum": ["lower_left", "lower_right", "upper_left", "upper_right"],
                            "description": "X/Y of every hole from this corner, also as CSV."},
+            "size_table": {"type": "array", "minItems": 2, "items": {"type": "array", "items": {"type": "string"}},
+                           "description": "Rows, heads first: the sizes of a part family."},
             "assembly_steps": {
                 "type": "array", "minItems": 1,
                 "description": "Instead: assembly instructions, a picture per step.",
@@ -2969,7 +2969,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                             "description": "Save it: filename or the user's full path, .xlsx or .csv. Replaces format."},
             "extra_items": {
                 "type": "array",
-                "description": "Bought parts that are not modelled, e.g. screws.",
+                "description": "Bought parts: not modelled ones, or the designation of a listed part_name.",
                 "items": {
                     "type": "object",
                     "required": ["part_name", "quantity"],

@@ -994,6 +994,36 @@ def test_a_corrected_document_takes_the_place_of_the_old_one(workbench, tmp_path
     assert wanted.read_bytes() == b"signed by the user" and str(wanted.with_name("sheet-2.pdf")) in third["user_files"]
 
 
+def test_rows_of_equal_holes_share_a_line_of_the_hole_table(workbench) -> None:
+    """A switch-cabinet plate with 46 holes: 46 lines ran off the top of the sheet and the plate was drawn at 1:10."""
+    project_id = _project("""
+from build123d import *
+result = Box(400, 600, 3, align=Align.MIN)
+for x in (20, 380):
+    for y in (20, 580):
+        result -= Pos(x, y, 1.5) * Cylinder(4.5, 3)
+for i in range(12):
+    result -= Pos(35 + 30 * i, 100, 1.5) * Cylinder(2.7, 3)
+for i in range(15):
+    for y in (270, 430):
+        result -= Pos(25 + 25 * i, y, 1.5) * Cylinder(2.75, 3)
+result.label = "plate"
+""")
+    heads = ["Type", "Length", "Holes"]
+    made = runtime.invoke_tool("cad.generate_drawing", {
+        "project_id": project_id, "hole_table": "lower_left", "size_table": [heads, ["S", "600", "46"], ["L", "900", "76"]]})
+    drawing = made["drawing"]
+    assert (drawing["sheet"], drawing["scale"]) == ("A3", "1:4")
+    places = {h["hole"]: (h["x_mm"], h["y_mm"]) for h in drawing["hole_table"]}  # the CSV still lists every hole
+    assert len(places) == 46 and places["A4"] == (380, 580) and places["C15"] == (375, 270) and places["C16"] == (25, 430)
+    _, texts = _sheet(drawing["dxf_path"])
+    for line in (["B1-B12", "35 to 365", "100", "12x %%c5.4 THRU, PITCH 30"], ["C16-C30", "25 to 375", "430", "15x %%c5.5 THRU, PITCH 25"],
+                 heads, ["L", "900", "76"]):
+        assert set(line) <= set(texts)
+    assert "B2" not in texts and {"B1", "B12"} <= set(texts)
+    assert not [t for t in texts if t.startswith("[")]
+
+
 def test_a_sheet_full_of_text_with_a_tiny_part_is_refused(workbench) -> None:
     project_id = _project("""
 from build123d import *

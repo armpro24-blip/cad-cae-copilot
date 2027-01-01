@@ -9,6 +9,7 @@ subprocess cannot take the server with it.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import re
@@ -990,6 +991,28 @@ def _far(view: View, mouth: int) -> str:
     return ", FROM FAR SIDE" if mouth * view.direction[view.axis] > 0 else ""
 
 
+def _lines_of_holes(at: list[tuple]) -> list[list[tuple]]:
+    """Four or more holes of one size at equal steps along X or Y stay together, every other hole is alone."""
+    found = []
+    for way in (0, 1):
+        lines, groups = defaultdict(list), []
+        for hole in at:
+            lines[round(hole[0][1 - way], 2)].append(hole)
+        for line in lines.values():
+            line.sort(key=lambda h: h[0][way])
+            gaps = [b[0][way] - a[0][way] for a, b in zip(line, line[1:])]
+            i = 0
+            while i < len(line):
+                j = i
+                while j < len(gaps) and gaps[i] > TOL and abs(gaps[j] - gaps[i]) < 0.01:
+                    j += 1
+                end = j + 1 if j - i >= 3 else i + 1
+                groups.append(line[i:end])
+                i = end
+        found.append(groups)
+    return min(found, key=len)
+
+
 def _number_holes(holes: list[tuple], views: list[View], corner: str) -> None:
     """Letter for each size, number for each hole, and its place from the corner as that view shows it."""
     letters = iter("ABCDEFGHJKLMNPQRSTUVWXYZ")
@@ -1006,12 +1029,40 @@ def _number_holes(holes: list[tuple], views: list[View], corner: str) -> None:
             if letter is None:
                 raise ValueError("The part has more than 24 kinds of holes. Draw it without hole_table.")
             at = [(view.flat(stack[0].centre), stack, far) for stack, far in group]
-            at.sort(key=lambda h: (round(h[0][0] - view.corner[0], 3), round(h[0][1] - view.corner[1], 3)))
-            for i, ((u, v), stack, far) in enumerate(at, 1):
+            lines = _lines_of_holes(at)
+            lines.sort(key=lambda line: (round(line[0][0][0] - view.corner[0], 3), round(line[0][0][1] - view.corner[1], 3)))
+            row = [(n, len(line)) for n, line in enumerate(lines) for _ in line]
+            for i, ((u, v), stack, far) in enumerate([hole for line in lines for hole in line], 1):
                 view.holes.append({
                     "hole": f"{letter}{i}", "view": view.name, "x_mm": round(u - view.corner[0], 3) + 0.0,
                     "y_mm": round(v - view.corner[1], 3) + 0.0, "size": size, "from_far_side": far,
-                    "point": (u, v), "r": max(r.r for r in stack)})
+                    "point": (u, v), "r": max(r.r for r in stack), "row": (letter, *row[i - 1])})
+
+
+def _hole_rows(holes: list[dict]) -> list[tuple]:
+    """Rows of the hole table; equally spaced holes in a line share one."""
+    rows = []
+    for _, line in itertools.groupby(holes, key=lambda h: h["row"]):
+        line = list(line)
+        first, last = line[0], line[-1]
+        name, size, places = first["hole"], first["size"], [_place(first["x_mm"]), _place(first["y_mm"])]
+        if len(line) > 1:
+            name = f"{name}-{last['hole']}"
+            for i, key in enumerate(("x_mm", "y_mm")):
+                if abs(last[key] - first[key]) > 0.01:
+                    places[i] += f" to {_place(last[key])}"
+                    step = abs(last[key] - first[key]) / (len(line) - 1)
+            size = f"{len(line)}x {size}, PITCH {_num(step)}"
+        rows.append((name, first["view"], *places, size))
+    return rows
+
+
+def _size_table(wanted: list[list]) -> tuple[tuple, list[tuple]]:
+    """A table that the caller gives, heads first, as columns and rows for ``_table``."""
+    wide = max(len(row) for row in wanted)
+    cells = [tuple(str(cell) for cell in [*row, *[""] * (wide - len(row))]) for row in wanted]
+    need = [max(_text_width(row[i]) for row in cells) + 5 for i in range(wide)]
+    return tuple((head, TITLE_W * n / sum(need)) for head, n in zip(cells[0], need)), cells[:0:-1]
 
 
 def _text_width(text: str) -> float:
@@ -1218,6 +1269,9 @@ def _layout(views: list[View], sheet: str, third_angle: bool, notes: float, cut:
     ``least`` is the paper mm that the longest and the second longest side need before a larger sheet is better."""
     front, top, side = views
     width, height = SHEETS[sheet]
+    if TITLE_H + notes > height - 2 * FRAME:
+        raise ValueError(f"The tables and notes are taller than an {sheet} sheet; use a larger sheet"
+                         + (", or leave out hole_table." if sheet == "A1" else "."))
     for scale in SCALES:
         k = 1 / scale  # model mm per paper mm
 
@@ -1476,9 +1530,10 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         (i, p["quantity"], p["name"], p.get("saw") or " x ".join(f"{s:g}" for s in p["size_mm"]), p["material"],
          "" if p["weight_kg"] is None else f"{p['weight_kg']:.3g}") for i, p in enumerate(parts, 1)]
     if holes:
-        columns, rows = HOLE_COLUMNS, [
-            (h["hole"], h["view"], _place(h["x_mm"]), _place(h["y_mm"]), h["size"]) for h in reversed(holes)]
-    table = PART_ROW * (len(rows) + 1) if rows else 0.0
+        columns, rows = HOLE_COLUMNS, _hole_rows(holes)[::-1]
+    sizes = _size_table(info["size_table"]) if info.get("size_table") else ((), [])
+    under = PART_ROW * (len(rows) + 1) + 3 if rows and sizes[1] else 0.0  # of the table of sizes
+    table = under + PART_ROW * (len(sizes[1] or rows) + 1) if sizes[1] or rows else 0.0
     spelled: dict[str, tuple[str, list[int]]] = {}
     fields = {key: _or_note(info.get(key), 70, label, spelled) for key, label in (("material", "Material"), ("general_tolerance", "General tolerance"))}
     if parts:
@@ -1570,7 +1625,8 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     doc.styles.add("NOTE", font=FONT)
     words = " ".join(str(info.get(key) or "") for key in
                      ("title", "drawing_number", "material", "general_tolerance", "drawn_by")) + " ".join(lines) + " ".join(
-        f"{part['name']}{part['material'] or ''}" for part in parts)
+        f"{part['name']}{part['material'] or ''}" for part in parts) + " ".join(
+        str(cell) for row in info.get("size_table") or [] for cell in row)
     warnings, cjk = [], None
     if no_length:
         warnings.append(f"Not in the weld list, because these parts do not touch on a flat face: {', '.join(no_length)}.")
@@ -1690,12 +1746,16 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             if width:
                 dim.dimension.get_geometry_block().add_line((line, a), (line, edge - width * k))
             measured[view.name].append(size.long)
+        named = [list(line) for _, line in itertools.groupby(view.holes, key=lambda h: h["row"])]
+        ends = {line[i]["hole"] for line in named for i in (0, -1)}  # a row of holes is named at its ends
         for hole in view.holes:
             (cx, cy), arm = view.place(hole["point"]), hole["r"] + 2 * k
             msp.add_line((cx - arm, cy), (cx + arm, cy), dxfattribs={"layer": "CENTRE"})
             msp.add_line((cx, cy - arm), (cx, cy + arm), dxfattribs={"layer": "CENTRE"})
             off = hole["r"] * 0.71 + 0.8 * k
-            here = [h["hole"] for h in view.holes if math.dist(h["point"], hole["point"]) < k]  # one behind another
+            if hole["hole"] not in ends:
+                continue
+            here = [h["hole"] for h in view.holes if h["hole"] in ends and math.dist(h["point"], hole["point"]) < k]  # one behind another
             if here[0] == hole["hole"]:
                 text((cx + off, cy + off), " ".join(here), 2.5, layer="DIMENSIONS")
         if view.holes:
@@ -1752,6 +1812,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         msp.add_text(str(item), height=TEXT * k, dxfattribs={"layer": "DIMENSIONS", "style": "NOTE"}).set_placement(
             spot, align=TextEntityAlignment.MIDDLE_CENTER)
     _table(msp, text, sheet, k, columns, rows)
+    _table(msp, text, sheet, k, *sizes, under)
     _title_block(msp, text, sheet, k, {**info, **fields}, scale, third_angle, lines, table)
     doc.saveas(dxf)
     _write_pdf(doc, pdf, SHEETS[sheet], k)
@@ -1883,12 +1944,12 @@ def _or_note(value: str | None, wide: float, label: str, notes: dict[str, tuple[
     return "See notes"
 
 
-def _table(msp, text, sheet: str, k: float, columns: tuple, rows: list[tuple]) -> None:
-    """A table on top of the title block, first row at the bottom as ISO 7573 has it for a parts list."""
+def _table(msp, text, sheet: str, k: float, columns: tuple, rows: list[tuple], above: float = 0.0) -> None:
+    """A table ``above`` paper mm on top of the title block, first row at the bottom as ISO 7573 has it for a parts list."""
     if not rows:
         return
     on = {"layer": "SHEET"}
-    left, bottom, row = (SHEETS[sheet][0] - FRAME - TITLE_W) * k, (FRAME + TITLE_H) * k, PART_ROW * k
+    left, bottom, row = (SHEETS[sheet][0] - FRAME - TITLE_W) * k, (FRAME + TITLE_H + above) * k, PART_ROW * k
     height = (len(rows) + 1) * row
     msp.add_lwpolyline([(left, bottom), (left, bottom + height), (left + TITLE_W * k, bottom + height)], dxfattribs=on)
     for i, cells in enumerate([*rows, [name for name, _ in columns]]):
