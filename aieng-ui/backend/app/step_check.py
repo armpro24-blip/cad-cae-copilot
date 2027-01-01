@@ -288,6 +288,47 @@ def _blank_relationship_names(data: bytes) -> bytes:
     )
 
 
+def _explicit_si_units(data, model):
+    """Verify the original references: OCP discards SI dimensions on read."""
+    import re
+
+    from OCP.StepBasic import (
+        StepBasic_SiUnitAndLengthUnit, StepBasic_SiUnitAndPlaneAngleUnit,
+        StepBasic_SiUnitAndSolidAngleUnit,
+    )
+
+    # OCP numbers entities in file order, not by their STEP labels. Require
+    # a one-to-one index and match each reported record to its parsed type.
+    masked = re.sub(rb"'[^']*'|/\*.*?\*/", b"''", data, flags=re.S)
+    records = re.findall(rb"(#[1-9]\d*)\s*=\s*([^;]+);", masked)
+    by_label = dict(records)
+    if len(records) != model.NbEntities() or len(by_label) != len(records) or model.GlobalCheck().NbWarnings():
+        return False
+    units = {
+        StepBasic_SiUnitAndLengthUnit: rb"\(LENGTH_UNIT\(\)NAMED_UNIT\((#\d+)\)SI_UNIT\((?:\.MILLI\.|\$),\.METRE\.\)\)",
+        StepBasic_SiUnitAndPlaneAngleUnit: rb"\(NAMED_UNIT\((#\d+)\)PLANE_ANGLE_UNIT\(\)SI_UNIT\(\$,\.RADIAN\.\)\)",
+        StepBasic_SiUnitAndSolidAngleUnit: rb"\(NAMED_UNIT\((#\d+)\)SI_UNIT\(\$,\.STERADIAN\.\)SOLID_ANGLE_UNIT\(\)\)",
+    }
+    for i, (_, record) in enumerate(records, 1):
+        if not model.IsReportEntity(i):
+            continue
+        check = model.ReportEntity(i).Check()
+        kind = type(model.Value(i))
+        if (kind not in units or check.NbFails() or check.NbWarnings() != 1
+                or check.CWarning(1) != "Parameter n0.1 (dimensions) not Derived"):
+            return False
+        # Remove spacing around delimiters, never inside a label or token.
+        compact = re.sub(rb"(?<=[(),])\s+|\s+(?=[(),])", b"", record)
+        match = re.fullmatch(units[kind], compact)
+        if not match:
+            return False
+        first = b"1" if kind is StepBasic_SiUnitAndLengthUnit else b"0"
+        dimensions = rb"DIMENSIONAL_EXPONENTS\s*\(\s*" + first + rb"\.0*(?:\s*,\s*0\.0*){6}\s*\)\s*"
+        if not re.fullmatch(dimensions, by_label.get(match[1], b"")):
+            return False
+    return True
+
+
 def _split_reader(source, *, allow_compound=False, allow_multibody=False):
     """Check links and bound the occurrence graph before XCAF can follow references."""
     import io
@@ -338,9 +379,15 @@ def _split_reader(source, *, allow_compound=False, allow_multibody=False):
     solids, representations = set(), []
     if model.GlobalCheck().NbFails():
         raise ValueError("Invalid STEP assembly file.")
+    verified_units = False
     for i in range(1, model.NbEntities() + 1):
-        if model.IsReportEntity(i) or model.IsUnknownEntity(i):
+        if model.IsUnknownEntity(i):
             raise ValueError("Unresolved or unsupported STEP entities.")
+        if not verified_units and model.IsReportEntity(i):
+            if not allow_multibody or not _explicit_si_units(data, model):
+                raise ValueError("Unresolved or unsupported STEP entities.")
+            verified_units = True
+            warnings.append("Explicit STEP SI dimensions were verified against the standard units.")
         entity = model.Value(i)
         if isinstance(entity, StepBasic_ProductDefinition):
             definitions.add(entity)
