@@ -526,8 +526,15 @@ def _split_reader(source, *, allow_compound=False, allow_multibody=False):
 
     visit(roots.pop(), set())
     leaves = definitions - children.keys()
-    if seen != definitions or len(solids) < len(leaves) or len(leaves) > 64:
-        raise ValueError("Expected at most 64 embedded part definitions and no disconnected products.")
+    if seen != definitions:
+        raise ValueError("Disconnected STEP products are not supported.")
+    if len(leaves) > 64:
+        raise ValueError(f"Expected at most 64 leaf part definitions, found {len(leaves)}.")
+    if len(solids) < len(leaves):
+        raise ValueError(
+            f"Insufficient embedded STEP solids: found {len(solids)} for {len(leaves)} leaf part definitions. "
+            "Re-export the assembly with complete solid geometry for every part."
+        )
     expected = dict.fromkeys(leaves)
     if len(solids) > len(leaves):
         if not allow_multibody:
