@@ -502,10 +502,6 @@ def _build_entities_ocp(
         area = _mass_of(obj, _surface_props)
         if volume is not None:
             entity["volume"] = volume
-            props = GProp_GProps()
-            _volume_props(obj, props)
-            at = props.CentreOfMass()
-            entity["centre_of_mass"] = [round(v, 4) for v in (at.X(), at.Y(), at.Z())]
         if area is not None:
             entity["area"] = area
 
