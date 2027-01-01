@@ -909,6 +909,30 @@ def _changes(old, new, folder):
     return {**result, "changes": changes}
 
 
+def _occurrence_names(reader, shapes, root):
+    from OCP.STEPConstruct import STEPConstruct_Tool
+    from OCP.StepRepr import StepRepr_NextAssemblyUsageOccurrence
+
+    model = reader.Reader().StepModel()
+    tool = STEPConstruct_Tool(reader.Reader().WS())
+    labels = reader.GetShapeLabelMap()
+    names = {}
+    for i in range(1, model.NbEntities() + 1):
+        link = model.Value(i)
+        if not isinstance(link, StepRepr_NextAssemblyUsageOccurrence):
+            continue
+        child = reader.FindInstance_s(link, shapes, tool, labels)
+        if child.IsNull() or not child.Father().IsEqual(root) or child.Tag() in names:
+            raise ValueError("An assembly instance or link changed.")
+        name = link.Name().ToCString()
+        # Some XCAF builds substitute the NAUO ID for a non-ASCII name.
+        actual = _name(child)
+        if actual != name and (name.isascii() or actual != link.Id().ToCString()):
+            raise ValueError("An assembly instance or link changed.")
+        names[child.Tag()] = name
+    return names
+
+
 def _assembly(folder):
     """Write a flat assembly, then verify every occurrence in the reopened STEP."""
     from OCP.gp import gp_Trsf
@@ -962,8 +986,11 @@ def _assembly(folder):
     if roots.Length() != 1 or _name(roots.Value(1)) != plan["name"]:
         raise ValueError("The assembly root changed.")
     shapes.GetComponents_s(roots.Value(1), children)
+    names = _occurrence_names(reader, shapes, roots.Value(1)) if any(not n.isascii() for n in expected) else None
+    if names is not None and len(names) != children.Length():
+        raise ValueError("An assembly instance or link changed.")
     for child in children:
-        instance_name = _name(child)
+        instance_name = _name(child) if names is None else names.get(child.Tag())
         ref = TDF_Label()
         if instance_name not in expected or not shapes.GetReferredShape_s(child, ref):
             raise ValueError("An assembly instance or link changed.")

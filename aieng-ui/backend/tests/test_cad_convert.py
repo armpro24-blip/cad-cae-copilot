@@ -176,33 +176,33 @@ def test_assembly_directory_rejects_external_links(tmp_path):
     assert not (tmp_path / "assembly-for-step").exists()
 
 
-def _assembly_name_diagnostics(path):
+def test_assembly_checker_occurrence_id(tmp_path, monkeypatch):
     import re
 
-    from OCP.STEPCAFControl import STEPCAFControl_Reader
-    from OCP.StepRepr import StepRepr_NextAssemblyUsageOccurrence
-    from OCP.TDF import TDF_Label, TDF_LabelSequence
+    from OCP.XCAFDoc import XCAFDoc_ShapeTool
 
-    # Distinguish serialization, STEP decoding and XCAF component/link failures.
-    for record in re.findall(rb"(?:NEXT_ASSEMBLY_USAGE_OCCURRENCE|PRODUCT)\([^;]+;", path.read_bytes()):
-        print("STEP bytes:", record)
-    reader = STEPCAFControl_Reader()
-    print("ReadFile:", reader.ReadFile(str(path)))
-    model = reader.Reader().StepModel()
-    for i in range(1, model.NbEntities() + 1):
-        entity = model.Value(i)
-        if isinstance(entity, StepRepr_NextAssemblyUsageOccurrence):
-            print("NAUO:", entity.Id().ToCString(), ascii(entity.Name().ToCString()))
-    doc, tool = step_check._document()
-    if reader.Transfer(doc):
-        roots, children = TDF_LabelSequence(), TDF_LabelSequence()
-        tool.GetFreeShapes(roots)
-        for root in roots:
-            tool.GetComponents_s(root, children)
-            for child in children:
-                ref = TDF_Label()
-                linked = tool.GetReferredShape_s(child, ref)
-                print("XCAF:", ascii(step_check._name(child)), "->", ascii(step_check._name(ref)) if linked else None)
+    b3d.export_step(_box(0, 10, 4, 2), tmp_path / "part.step")
+    plan = {"name": "Pair", "parts": [{"name": "Block", "step": "part.step"}], "instances": [
+        {"name": "电机", "part": "Block", "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]},
+        {"name": "Second", "part": "Block", "transform": [[1, 0, 0, 30], [0, 1, 0, 0], [0, 0, 1, 0]]},
+    ]}
+    (tmp_path / "assembly.json").write_text(json.dumps(plan))
+    original = step_check._name
+
+    # Linux XCAF can expose the occurrence ID instead of the UTF-8 STEP name.
+    def read_name(label):
+        if XCAFDoc_ShapeTool.IsComponent_s(label) and original(label) != "Second":
+            data = (tmp_path / "assembly.step").read_bytes()
+            ids = re.findall(rb"NEXT_ASSEMBLY_USAGE_OCCURRENCE\('([^']+)','([^']+)'", data)
+            return next(i.decode() for i, name in ids if name == id_for.encode())
+        return original(label)
+
+    monkeypatch.setattr(step_check, "_name", read_name)
+    id_for = "电机"
+    assert not step_check._assembly(tmp_path)["problems"]
+    id_for = "Second"
+    with pytest.raises(ValueError, match="instance or link changed"):
+        step_check._assembly(tmp_path)
 
 
 @pytest.mark.parametrize("root, part, first", [("Pair", "Block", "First"), ("组装-Pär", "Körper", "电机")])
@@ -219,8 +219,6 @@ def test_assembly_checker_places_named_repeated_parts_and_refuses_scaling(tmp_pa
         return cad_convert._checked([sys.executable, "-I", str(CHECKER), "--assembly", str(tmp_path)])
 
     result = run()
-    if result["problems"] and (tmp_path / "assembly.step").exists():
-        _assembly_name_diagnostics(tmp_path / "assembly.step")
     assert result["problems"] == [] and result["solids"] == 2 and result["size_mm"] == [30, 15, 2]
     instances[1]["transform"][0][1] = -2
     assert "rigid" in run()["problems"][0]
