@@ -2,7 +2,7 @@
 
 # CAD/CAE Copilot
 
-告诉 AI 助手怎么改零件，拿回可编辑的模型、工程图和仿真报告。
+用一句话从零设计零件，或打开已有模型。让 AI 助手建模、改尺寸、检查装配干涉，再模拟零件受力后的变形。
 
 [快速开始](#快速开始) · [工程案例](#工程案例) · [交付文件](#不是只看截图) · [English](README.md)
 
@@ -23,17 +23,27 @@
 
 ## 快速开始
 
-**先试一次改版检查。** 把新旧两版三维模型（STEP 文件）的副本放在同一文件夹，旧版命名为 `A.step`，新版命名为 `B.step`。让能访问该文件夹的 AI 助手执行下面的指令：
+**从想法开始。** 不需要先准备模型。让 AI 助手按[交互式建模指南](INSTALL.md#interactive-cad-and-the-sample-plate)连接建模工具，然后告诉它零件要做什么。例如：
+
+> 设计一个铝制传感器支架。用两个相同的支座托住一块横板，支座之间至少留出 94 mm，板下净高至少 30 mm。沿板的长度方向，在中央开两个直径 4.5 mm、中心距 20 mm 的通孔。给我看模型和标好尺寸的图。
+
+看过第一版，再试着微调：
+
+> 把两个传感器孔的中心距改成 32 mm，整组孔保持居中，两个支座都别动。另存一版，把横板导出为 STEP 文件。
+
+**已经有两版模型？** 可以直接比较，无需先连接建模工具。
+
+把新旧两版三维模型（STEP 文件）的副本放在同一文件夹，旧版命名为 `A.step`，新版命名为 `B.step`。让能访问该文件夹的 AI 助手执行下面的指令：
 
 > 按 https://github.com/armpro24-blip/cad-cae-copilot/blob/main/INSTALL.md 的 First STEP job 设置 CAD/CAE Copilot，对比 A.step 和 B.step，检查装配干涉，给我一份可以转发的 HTML 报告并说明能否接收新版。
 
 你会拿到一份可以转发的 HTML 报告。用浏览器打开，就能看到哪些零件移动了、哪里可能装不进去。
 
-首次使用会下载依赖，无需注册服务或重启助手。处理保密文件前，请确认云端助手会把哪些数据发给服务商。
+第一次比较会下载依赖，无需注册服务或重启助手。处理保密文件前，请确认云端助手会把哪些数据发给服务商。
 
-<details><summary>手边没有 STEP？用公开滑板试改孔径</summary>
+<details><summary>用示例 STEP 文件试改孔径</summary>
 
-**试改示例滑板。** 按 [First STEP job](INSTALL.md#first-step-job) 设置后，在空文件夹里把下面的指令发给助手。若要离线使用，先在在[示例滑板](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step)页面点击 **Download raw file**，把文件放入该文件夹。
+**试改示例滑板。** 按 [First STEP job](INSTALL.md#first-step-job) 设置后，在空文件夹里把下面的指令发给助手。若要离线使用，先在[示例滑板](https://github.com/armpro24-blip/cad-cae-copilot/blob/3f3007b6537a99b24d40bc0d090818fb254d8855/scripts/bench/agent_ab/everyday_commands/slots/slide.step)页面点击 **Download raw file**，把文件放入该文件夹。
 
 ```text
 若没有 slide.step，从以下网址下载：
@@ -59,7 +69,7 @@ Claude Code、Codex、Cursor 和 Copilot 等助手通过 MCP 调用本机工具�
 
 ## 工程案例
 
-### 只有三视图，能改孔距再出图吗？
+### 从三视图重建三维安装板，改完孔距再出图
 
 <img src="docs/assets/images/drawing-demo.zh.webp" width="100%" alt="从 DXF 三视图重建安装板，把两个孔各向外移 5 毫米，再生成新图纸。"/>
 
@@ -69,13 +79,13 @@ Claude Code、Codex、Cursor 和 Copilot 等助手通过 MCP 调用本机工具�
 
 <img src="docs/assets/images/motor.zh.webp" width="100%" alt="两版电机外形尺寸相同。新版的轴向右偏了 1 毫米，碰到两侧外壳。助手在报告里标出了两处干涉。"/>
 
-外形尺寸没变，但轴向右偏了 1 毫米。红色标出轴与两半外壳重叠的位置，这就是装配干涉。 我们为演示修改了[Adafruit 3777 电机](https://github.com/adafruit/Adafruit_CAD_Parts/tree/0be074c1c4855bdb660f1d18809d5897756d6f3c/3777%20TT%20Motor)的副本。[模型许可](docs/assets/images/motor-LICENSE.txt)
+外形尺寸没变，但轴向右偏了 1 毫米。红色标出轴与两半外壳重叠的位置，这就是装配干涉。我们为演示修改了[Adafruit 3777 电机](https://github.com/adafruit/Adafruit_CAD_Parts/tree/0be074c1c4855bdb660f1d18809d5897756d6f3c/3777%20TT%20Motor)的副本。[模型许可](docs/assets/images/motor-LICENSE.txt)
 
-### 把夹具发给供应商，哪些零件只需发一次？
+### 10 个零件，为什么只需要发 4 份模型？
 
 <img src="docs/assets/images/parts-demo.zh.webp" width="100%" alt="夹具拆成底板、盖板、套筒和销。10 件只需 4 份 STEP，另附数量和装配位置。"/>
 
-[拆开夹具](docs/software_handoff_research.md)后，底板和盖板各一件，套筒和销各四件。供应商收到 4 份 STEP、数量表和全部 10 个装配位置。[试试拆件指令](docs/prompt-guide.md#work-with-supplier-files)
+这套[夹具](docs/software_handoff_research.md)有 1 块底板、1 块盖板、4 个相同的套筒和 4 根相同的销。每种零件只发一份 STEP 模型，另附数量清单和全部 10 个装配位置。[试试拆件指令](docs/prompt-guide.md#work-with-supplier-files)
 
 ### 换个仿真软件，算出的钢杆伸长量差多少？
 
@@ -97,9 +107,9 @@ Claude Code、Codex、Cursor 和 Copilot 等助手通过 MCP 调用本机工具�
 - 生成的 build123d 源码，可按名称修改尺寸。
 - STEP/STL/GLB 导出，以及 PDF 和 DXF 工程图。
 - 网格、求解输入、原始结果和[工程报告（英文）](https://armpro24-blip.github.io/cad-cae-copilot/report.html)。
-- 拓扑映射和稳定的 `@face:*` 指针，大多数修改之后，载荷仍作用在原来的面上。
+- 受力面和固定面的记录（拓扑映射和稳定的 `@face:*` 指针），帮助助手在改型后找回这些面。重新计算前，请核对这些面的位置。
 
-除了看静态渲染图，你还可以从[搬运叉的一页决策（英文）](scripts/bench/agent_ab/transfer_fork/DECISION.md)打开可编辑的 `.aieng` 工程，复核三次求解记录。
+打开[搬运叉案例（英文）](scripts/bench/agent_ab/transfer_fork/DECISION.md)，可以对照可编辑模型复核三次求解记录，不必只看静态渲染图。
 
 把多种载荷下的分析交给同事时，默认导出包只含模型和分析条件。如果对方要直接查看云图，请一并导出一次已保存的求解结果。详见[交接指南](docs/aieng-package-handoff.md)。
 
