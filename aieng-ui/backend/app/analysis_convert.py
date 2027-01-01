@@ -609,6 +609,10 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
             raise AnalysisImportError("mesh_only must be a boolean for an analysis target.")
         if "parts_projection" in inp and (target != "parts" or inp["parts_projection"] not in ("first_angle", "third_angle")):
             raise CadConvertError("bad_input", "parts_projection requires target parts and first_angle or third_angle.")
+        previous, revision = inp.get("previous_step"), inp.get("revision")
+        if "previous_step" in inp or "revision" in inp:
+            if target != "parts" or not isinstance(previous, str) or not isinstance(revision, str):
+                raise CadConvertError("bad_input", "Supply previous_step and revision together for parts only.")
         if "supplier_parts" in inp and (target != "parts" or not isinstance(inp["supplier_parts"], list)
                                         or not 1 <= len(inp["supplier_parts"]) <= 64):
             raise CadConvertError("bad_input", "For target parts, supply supplier_parts as a list of 1–64 mappings.")
@@ -616,9 +620,11 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
             from . import parts_delivery
 
             if any(inp.get(key) is not None for key in ("k_factor", "file_case")) or inp.get("accept_not_read"):
-                raise CadConvertError("bad_input", "For parts, use only parts_projection and supplier_parts.")
-            data, record = parts_delivery.package(source, inp.get("parts_projection"), inp.get("supplier_parts"))
-            return _deliver(source, target, "parts.zip", data, parts_delivery.page, record)
+                raise CadConvertError("bad_input", "For parts, omit k_factor, file_case and accept_not_read.")
+            data, record = parts_delivery.package(source, inp.get("parts_projection"), inp.get("supplier_parts"),
+                                                  previous_step=previous, revision=revision)
+            name = f"parts-{revision}.zip" if revision else "parts.zip"
+            return _deliver(source, target, name, data, parts_delivery.page, record)
         if target == "freecad":
             data, record = to_freecad(source)
             ext = "FCStd" if record["target"] == "freecad" else "step"

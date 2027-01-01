@@ -366,26 +366,27 @@ def _split_reader(source):
                 visit(child, ancestors | {node})
 
     visit(roots.pop(), set())
-    leaves = len(definitions - children.keys())
-    if seen != definitions or solids != leaves or leaves > 64:
+    leaves = definitions - children.keys()
+    if seen != definitions or solids != len(leaves) or len(leaves) > 64:
         raise ValueError("Expected at most 64 embedded part definitions with one solid each and no disconnected products.")
     return reader, leaves, count, warnings
 
 
-def _write_part(shape, path):
+def _properties(solid):
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
 
-    def properties(solid):
-        if solid.ShapeType() != TopAbs_SOLID or not BRepCheck_Analyzer(solid).IsValid():
-            raise ValueError("Each assembly part must be a single valid solid.")
-        props = GProp_GProps()
-        BRepGProp.VolumeProperties_s(solid, props)
-        if not props.Mass() > 0:
-            raise ValueError("An assembly part has no volume.")
-        topology = [len(_parts(solid, kind)) for kind in (TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX)]
-        return topology, props.Mass(), props.CentreOfMass().Coord()
+    if solid.ShapeType() != TopAbs_SOLID or not BRepCheck_Analyzer(solid).IsValid():
+        raise ValueError("Each assembly part must be a single valid solid.")
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(solid, props)
+    if not props.Mass() > 0 or not np.isfinite(props.Mass()):
+        raise ValueError("An assembly part has no volume.")
+    topology = [len(_parts(solid, kind)) for kind in (TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX)]
+    return topology, props.Mass(), props.CentreOfMass().Coord()
 
-    topology, mass, center = properties(shape)
+
+def _write_part(shape, path):
+    topology, mass, center = _properties(shape)
     writer = STEPControl_Writer()
     if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone or writer.Write(str(path)) != IFSelect_RetDone:
         raise ValueError("Cannot write the extracted part.")
@@ -393,7 +394,7 @@ def _write_part(shape, path):
     if reader.ReadFile(str(path)) != IFSelect_RetDone or reader.TransferRoots() != 1:
         raise ValueError("Cannot reopen the extracted part.")
     actual = reader.OneShape()
-    counts, volume, point = properties(actual)
+    counts, volume, point = _properties(actual)
     if (counts != topology or not np.isclose(volume, mass, rtol=1e-5, atol=0)
             or not np.allclose(point, center, rtol=0, atol=1e-5)
             or not np.allclose(_bounds(shape), _bounds(actual), rtol=0, atol=1e-5)):
@@ -401,12 +402,18 @@ def _write_part(shape, path):
     return actual
 
 
-def _split(source, folder):
+def _read_assembly(source, *, require_names=False):
     from OCP.TDF import TDF_Label, TDF_LabelSequence
 
-    if not folder.is_dir() or any(folder.iterdir()):
-        raise ValueError("STEP split requires an empty output folder.")
     reader, leaves, count, warnings = _split_reader(source)
+    if require_names:
+        # XCAF silently substitutes the product ID when the STEP name is blank.
+        products = [leaf.Formation().OfProduct() for leaf in leaves]
+        unnamed = [p for p in products if not p.Name().ToCString().strip()]
+        if any(not p.Id().ToCString().strip() for p in unnamed):
+            raise ValueError("STEP comparison requires a nonempty product name or ID.")
+        if unnamed:
+            warnings.append("Blank STEP product names: using product IDs as definition names. Verify these IDs.")
     doc, tool = _document()
     if reader.NbRootsForTransfer() != 1 or not reader.Transfer(doc):
         raise ValueError("Cannot transfer the complete STEP assembly.")
@@ -418,7 +425,7 @@ def _split(source, folder):
     original = _parts(tool.GetShape_s(root), TopAbs_SOLID)
     if len(original) != count:
         raise ValueError("STEP transfer changed the instance count.")
-    parts, reopened, placements = {}, {}, []
+    parts, shapes, placements, locations = {}, {}, [], []
 
     def visit(label, path, location):
         if tool.IsAssembly_s(label):
@@ -435,7 +442,7 @@ def _split(source, folder):
         if key not in parts:
             pid = f"P{len(parts) + 1:03}"
             parts[key] = {"id": pid, "name": _name(label), "file": pid + ".step", "quantity": 0}
-            reopened[key] = _write_part(shape, folder / parts[key]["file"])
+            shapes[pid] = shape
         tr = location.Transformation()
         matrix = [[tr.Value(i, j) for j in range(1, 5)] for i in range(1, 4)]
         rotation = np.array(matrix)[:, :3]
@@ -443,16 +450,191 @@ def _split(source, folder):
                 or np.linalg.det(rotation) < 0):
             raise ValueError("Only rigid, non-mirrored placements are supported.")
         expected = original[len(placements)]
-        if (not expected.IsSame(shape.Moved(location))
-                or not np.allclose(_bounds(expected), _bounds(reopened[key].Moved(location)), rtol=0, atol=1e-5)):
-            raise ValueError("Assembly placement changed on readback.")
+        if not expected.IsSame(shape.Moved(location)):
+            raise ValueError("Assembly placement changed on transfer.")
+        locations.append(location)
         parts[key]["quantity"] += 1
         placements.append({"part": parts[key]["id"], "path": path, "matrix": matrix})
 
     visit(root, [f"1: {_name(root)}"], TopLoc_Location())
-    if len(parts) != leaves or len(placements) != count:
+    if len(parts) != len(leaves) or len(placements) != count:
         raise ValueError("Missing assembly definitions or instances.")
-    return {"parts": list(parts.values()), "placements": placements, "warnings": warnings}
+    return list(parts.values()), shapes, placements, locations, warnings
+
+
+def _export(folder, parts, shapes, placements, locations, warnings):
+    reopened = {p["id"]: _write_part(shapes[p["id"]], folder / p["file"]) for p in parts}
+    rows = []
+    for row, location in zip(placements, locations, strict=True):
+        pid = row["part"]
+        if pid in reopened:
+            if not np.allclose(_bounds(shapes[pid].Moved(location)), _bounds(reopened[pid].Moved(location)),
+                               rtol=0, atol=1e-5):
+                raise ValueError("Assembly placement changed on readback.")
+            rows.append(row)
+    return {"parts": parts, "placements": rows, "warnings": warnings}
+
+
+def _split(source, folder):
+    if not folder.is_dir() or any(folder.iterdir()):
+        raise ValueError("STEP split requires an empty output folder.")
+    return _export(folder, *_read_assembly(source))
+
+
+def _has_difference(left, right):
+    from OCP.BOPAlgo import BOPAlgo_BOP, BOPAlgo_CUT
+
+    cut = BOPAlgo_BOP()
+    cut.SetNonDestructive(True)
+    cut.AddArgument(left)
+    cut.AddTool(right)
+    cut.SetOperation(BOPAlgo_CUT)
+    cut.Perform()
+    if cut.HasErrors() or cut.HasWarnings() or cut.Shape().IsNull():
+        raise ValueError("Cannot reliably compare STEP solids.")
+    result = cut.Shape()
+    solids = _parts(result, TopAbs_SOLID)
+    if (not BRepCheck_Analyzer(result).IsValid()
+            or len(_parts(result, TopAbs_FACE)) != sum(len(_parts(s, TopAbs_FACE)) for s in solids)):
+        raise ValueError("Invalid STEP solid difference.")
+    for solid in solids:
+        _properties(solid)
+    return bool(solids)
+
+
+def _same_geometry(a, b):
+    import io
+    from OCP.BRepTools import BRepTools
+
+    # Cutting coincident curved faces can produce Boolean warnings even for identical B-reps.
+    left, right = io.BytesIO(), io.BytesIO()
+    BRepTools.Write_s(a, left)
+    BRepTools.Write_s(b, right)
+    if left.getbuffer().nbytes and left.getvalue() == right.getvalue():
+        return True
+    return not (_has_difference(a, b) or _has_difference(b, a))
+
+
+def _same_placements(before, after, frame):
+    if len(before) != len(after):
+        return False
+
+    # Match unordered occurrences one-to-one, including overlapping tolerances.
+    matrices = np.array([row["matrix"] for row in after])
+    choices = []
+    for row in before:
+        expected = frame @ np.vstack((row["matrix"], [0, 0, 0, 1]))
+        close = np.isclose(matrices, expected, rtol=0, atol=1e-9).all(axis=(1, 2))
+        choices.append(np.flatnonzero(close))
+    matched = {}
+
+    def assign(i, seen):
+        for j in choices[i]:
+            if j not in seen:
+                seen.add(j)
+                if j not in matched or assign(matched[j], seen):
+                    matched[j] = i
+                    return True
+        return False
+
+    return all(assign(i, set()) for i in range(len(before)))
+
+
+def _common_frame(pairs, warnings):
+    """Only discount motion shared by every equal-count pair, never a lone anchor."""
+    identity = np.eye(3, 4)
+    if len(pairs) < 2 or all(_same_placements(a, b, identity) for a, b in pairs):
+        return identity
+    before, after = min(pairs, key=lambda pair: len(pair[0]))
+    inverse = np.linalg.inv(np.vstack((before[0]["matrix"], [0, 0, 0, 1])))
+    for row in after:
+        frame = np.array(row["matrix"]) @ inverse
+        if all(_same_placements(a, b, frame) for a, b in pairs):
+            warnings.append("Ignored a common rigid frame change across all equal-count matches. "
+                            "Verify collective motion; reported matrices remain in the original world frames.")
+            return frame
+    return identity
+
+
+def _definitions(parts, shapes, placements):
+    definitions = {}
+    for part in parts:
+        name, pid = part["name"], part["id"]
+        if not name.strip():
+            raise ValueError("Missing STEP definition name.")
+        _properties(shapes[pid])
+        rows = [row for row in placements if row["part"] == pid]
+        definitions.setdefault(name, []).append((shapes[pid], rows))
+    return definitions
+
+
+def _unmatched(left, right, warnings):
+    # A geometry match suggests a rename but cannot establish supplier identity.
+    removed = sorted(left.keys() - right.keys())
+    added = sorted(right.keys() - left.keys())
+    candidates = {name: [] for name in removed + added}
+    for old in removed:
+        for new in added:
+            if any(_same_geometry(a, b) for a, _ in left[old] for b, _ in right[new]):
+                candidates[old].append(new)
+                candidates[new].append(old)
+    for name in removed + added:
+        matches = candidates[name]
+        if len(matches) == 1 and len(candidates[matches[0]]) == 1:
+            other = matches[0]
+            old, new = (name, other) if name in left else (other, name)
+            if len(left[old]) == len(right[new]) == 1:
+                if name == new:
+                    warnings.append(f"Same geometry: was {old!r} renamed to {new!r}? Confirm before pairing.")
+                    yield dict(name=new, kind="unpaired", before=left[old][0][1], after=right[new][0][1])
+                continue
+        group = left.get(name) or right[name]
+        kind = "removed" if name in left else "added"
+        if matches or len(group) > 1:
+            kind = "unpaired"
+        for _, rows in group:
+            yield dict(name=name, kind=kind, before=rows if name in left else [], after=rows if name in right else [])
+
+
+def _changes(old, new, folder):
+    if not folder.is_dir() or any(folder.iterdir()):
+        raise ValueError("STEP split requires an empty output folder.")
+    previous, old_shapes, old_rows, _, old_warnings = _read_assembly(old, require_names=True)
+    left = _definitions(previous, old_shapes, old_rows)
+    parts, shapes, placements, locations, warnings = _read_assembly(new, require_names=True)
+    right = _definitions(parts, shapes, placements)
+    warnings = list(dict.fromkeys(old_warnings + warnings))
+    changes = list(_unmatched(left, right, warnings))
+    common = sorted(left.keys() & right.keys())
+    unique = [n for n in common if len(left[n]) == len(right[n]) == 1]
+    pairs = [(left[n][0][1], right[n][0][1]) for n in unique]
+    frame = _common_frame([(a, b) for a, b in pairs if len(a) == len(b)], warnings)
+    exports = set()
+    for name in common:
+        if name not in unique:
+            for _, rows in left[name]:
+                changes.append(dict(name=name, kind="unpaired", before=rows, after=[]))
+            for _, rows in right[name]:
+                changes.append(dict(name=name, kind="unpaired", before=[], after=rows))
+            continue
+        a, before = left[name][0]
+        b, after = right[name][0]
+        if not _same_geometry(a, b):
+            kind = "modified"
+            exports.add(name)
+        elif len(before) != len(after):
+            kind = "quantity"
+        elif not _same_placements(before, after, frame):
+            kind = "placement"
+        else:
+            continue
+        changes.append({"name": name, "kind": kind, "before": before, "after": after})
+    if any(c["kind"] == "unpaired" and not (c["before"] and c["after"]) for c in changes):
+        warnings.append("Which ambiguous definitions correspond? Unpaired definitions were not exported.")
+    changes.sort(key=lambda c: c["name"])
+    selected = [part for part in parts if part["name"] in exports]
+    result = _export(folder, selected, shapes, placements, locations, warnings)
+    return {**result, "changes": changes}
 
 
 def _assembly(folder):
@@ -534,6 +716,13 @@ if __name__ == "__main__":
             result = _split(Path(sys.argv[2]), Path(sys.argv[3]))
         except ValueError as exc:
             result = {"problems": [str(exc)]}
+    elif sys.argv[1] == "--changes":
+        from pathlib import Path
+
+        try:
+            result = _changes(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
+        except Exception as exc:  # OCP failures must not look like an unchanged revision.
+            result = {"problems": [str(exc) or "Cannot compare STEP assemblies."]}
     elif sys.argv[1] == "--assembly":
         from pathlib import Path
 
