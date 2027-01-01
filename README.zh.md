@@ -4,6 +4,8 @@
 
 ### 把 STEP 文件交给 AI 助手，改零件、做仿真、出图交付。
 
+**自行车曲柄减重后，还能承受骑手的重量吗？**
+
 <a href="https://armpro24-blip.github.io/cad-cae-copilot/">
   <img src="docs/assets/images/crank.zh.webp" width="100%" alt="从 STEP 文件打开一根自行车曲柄，重 219 克。开槽后 170 克，人踩上去 1500 N 时应力达到 667 MPa，超过材料的屈服强度 276 MPa，会永久变形。要求“撑住，但要轻”后给出两种做法：用铣床把两面各铣低 2 mm，185 克，应力 218 MPa；用金属 3D 打印做成空心，166 克，应力 185 MPa，这种材料的屈服强度是 228 MPa。两种都撑住了。"/>
 </a>
@@ -16,7 +18,7 @@
 
 **收到供应商的新版本？** 让助手对比两版 STEP，标出哪些孔改了、哪些零件只是移动了。也可以把装配体拆成单件 STEP、数量表和装配位置清单。[交付示例](docs/prompt-guide.md#work-with-supplier-files)中的格式转换需[完整安装](INSTALL.md)。
 
-<sub>上图的几何和数字来自[有记录的运行](scripts/bench/demo/README.md)，句子是为演示写的，铣削件用 Al 6061-T6，打印件用 AlSi10Mg，变形放大了 6 倍。这里只算了踩踏一次的受力，没有算疲劳。</sub>
+<sub>曲柄图中，红色表示应力超过材料的屈服强度。几何和数字来自[有记录的运行](scripts/bench/demo/README.md)，句子是为演示写的，铣削件用 Al 6061-T6，打印件用 AlSi10Mg，变形放大了 6 倍。这里只算了踩踏一次的受力，没有算疲劳。</sub>
 
 ## 快速开始
 
@@ -26,9 +28,11 @@
 
 首次运行会下载依赖。此项检查无需注册服务或重启助手。若文件保密，请先确认助手的数据处理方式。
 
+**电机改版后，轴还能穿过外壳吗？**
+
 <img src="docs/assets/images/motor.zh.webp" width="100%" alt="两版电机外形尺寸相同。新版的轴向右偏了 1 毫米，碰到两侧外壳。助手在报告里标出了两处干涉。"/>
 
-<sub>演示用的是 [Adafruit 3777 电机](https://github.com/adafruit/Adafruit_CAD_Parts/tree/0be074c1c4855bdb660f1d18809d5897756d6f3c/3777%20TT%20Motor)。我们特意把轴移了 1 毫米，模拟一次改版。 [模型许可](docs/assets/images/motor-LICENSE.txt)</sub>
+<sub>演示用的是 [Adafruit 3777 电机](https://github.com/adafruit/Adafruit_CAD_Parts/tree/0be074c1c4855bdb660f1d18809d5897756d6f3c/3777%20TT%20Motor)。演示中，我们把轴移了 1 毫米。红色标出新版中轴与两半外壳相碰的位置。 [模型许可](docs/assets/images/motor-LICENSE.txt)</sub>
 
 <details>
 <summary>手边没有 STEP？用公开滑板试改孔径</summary>
@@ -58,10 +62,10 @@ https://raw.githubusercontent.com/armpro24-blip/cad-cae-copilot/3f3007b6537a99b2
 
 ## 工程演示 · 点击播放（每段 14 秒）
 
-| [三视图改孔距](docs/assets/images/drawing-demo.zh.webp) | [装配体拆件](docs/assets/images/parts-demo.zh.webp) | [跨求解器复算](docs/assets/images/transfer-demo.zh.webp) |
+| [从三视图重建零件](docs/assets/images/drawing-demo.zh.webp) | [拆件发给供应商](docs/assets/images/parts-demo.zh.webp) | [换软件，结果差多少？](docs/assets/images/transfer-demo.zh.webp) |
 | :---: | :---: | :---: |
-| [![三视图改孔距](docs/assets/images/drawing-demo.png)](docs/assets/images/drawing-demo.zh.webp) | [![装配体拆件](docs/assets/images/parts-demo.png)](docs/assets/images/parts-demo.zh.webp) | [![跨求解器复算](docs/assets/images/transfer-demo.png)](docs/assets/images/transfer-demo.zh.webp) |
-| 40 → 50 mm | 10 件 → 4 份 STEP | CalculiX → MYSTRAN |
+| [![从三视图重建零件](docs/assets/images/drawing-demo.png)](docs/assets/images/drawing-demo.zh.webp) | [![拆件发给供应商](docs/assets/images/parts-demo.png)](docs/assets/images/parts-demo.zh.webp) | [![换软件，结果差多少？](docs/assets/images/transfer-demo.png)](docs/assets/images/transfer-demo.zh.webp) |
+| 改孔距，再出图 | 10 件只发 4 份文件 | 对比钢杆伸长量 |
 
 <details>
 <summary>案例条件与实测结果</summary>

@@ -4,6 +4,8 @@
 
 ### Give your agent a STEP file. Edit the part, simulate it and send out the drawings.
 
+**Can a lighter crank arm still support the rider?**
+
 <a href="https://armpro24-blip.github.io/cad-cae-copilot/">
   <img src="docs/assets/images/crank.webp" width="100%" alt="A bicycle crank arm opened from a STEP file, 219 g. A slot makes it 170 g. Under a 1,500 N rider it reaches 667 MPa and would stay bent, because the metal yields at 276 MPa. Asked to make it hold but keep it light, the agent gives two answers. Milled 2 mm lower on both faces, it weighs 185 g and reaches 218 MPa. Printed hollow in metal, it weighs 166 g and reaches 185 MPa, and that metal yields at 228 MPa. Both hold."/>
 </a>
@@ -16,7 +18,7 @@ You describe the part, the load or the change in plain words. Claude Code, Codex
 
 **Got a revised STEP from a supplier?** Ask which holes changed and which parts just moved. Or split an assembly into individual STEP files with quantities and placements. [Try these handoff prompts](docs/prompt-guide.md#work-with-supplier-files) with the [full setup](INSTALL.md) for conversion.
 
-<sub>The geometry and numbers above come from [recorded runs](scripts/bench/demo/README.md). The sentences were written for the demo. The milled arm is Al 6061-T6 and the printed one is AlSi10Mg. Movement is drawn 6 times larger. The check covers one push on the pedal and leaves out fatigue.</sub>
+<sub>Red on the crank marks stress above the yield strength. The geometry and numbers come from [recorded runs](scripts/bench/demo/README.md). The sentences were written for the demo. The milled arm is Al 6061-T6 and the printed one is AlSi10Mg. Movement is drawn 6 times larger. The check covers one push on the pedal and leaves out fatigue.</sub>
 
 ## Quick start
 
@@ -26,9 +28,11 @@ Put copies of the old and new STEP files in one folder as A.step and B.step. Ask
 
 First use downloads dependencies. This review needs no server registration or restart. Check your agent's data policy before using confidential files.
 
+**Will the shaft still fit after the motor redesign?**
+
 <img src="docs/assets/images/motor.webp" width="100%" alt="Both motors have the same outside dimensions. The shaft moved 1 mm to the right and hits both sides of the case. The report marks both overlaps."/>
 
-<sub>We moved the shaft 1 mm in a copy of the [Adafruit 3777 motor](https://github.com/adafruit/Adafruit_CAD_Parts/tree/0be074c1c4855bdb660f1d18809d5897756d6f3c/3777%20TT%20Motor) for this demo. [Model license](docs/assets/images/motor-LICENSE.txt)</sub>
+<sub>Red marks where the shaft hits each half of the new housing. We moved the shaft 1 mm in a copy of the [Adafruit 3777 motor](https://github.com/adafruit/Adafruit_CAD_Parts/tree/0be074c1c4855bdb660f1d18809d5897756d6f3c/3777%20TT%20Motor) for this demo. [Model license](docs/assets/images/motor-LICENSE.txt)</sub>
 
 <details>
 <summary>No STEP files? Try a hole edit on the sample plate</summary>
@@ -71,10 +75,10 @@ Try a 30 × 32 mm pattern without specifying orientation. Both orientations fit,
 
 ## Engineering demos · click to play (14 s each)
 
-| [Redraw a plate](docs/assets/images/drawing-demo.webp) | [Split a fixture](docs/assets/images/parts-demo.webp) | [Switch solvers](docs/assets/images/transfer-demo.webp) |
+| [Rebuild a part from 2D views](docs/assets/images/drawing-demo.webp) | [Prepare parts for a supplier](docs/assets/images/parts-demo.webp) | [Do two solvers agree?](docs/assets/images/transfer-demo.webp) |
 | :---: | :---: | :---: |
-| [![Redraw a plate](docs/assets/images/drawing-demo.png)](docs/assets/images/drawing-demo.webp) | [![Split a fixture](docs/assets/images/parts-demo.png)](docs/assets/images/parts-demo.webp) | [![Switch solvers](docs/assets/images/transfer-demo.png)](docs/assets/images/transfer-demo.webp) |
-| 40 → 50 mm | 10 pieces → 4 STEP files | CalculiX → MYSTRAN |
+| [![Rebuild a part from 2D views](docs/assets/images/drawing-demo.png)](docs/assets/images/drawing-demo.webp) | [![Prepare parts for a supplier](docs/assets/images/parts-demo.png)](docs/assets/images/parts-demo.webp) | [![Do two solvers agree?](docs/assets/images/transfer-demo.png)](docs/assets/images/transfer-demo.webp) |
+| Move the holes and redraw | 10 pieces, 4 files | Compare how far a bar stretches |
 
 <details>
 <summary>What we checked</summary>
