@@ -18,7 +18,7 @@ def _sizes(segment: str) -> list[tuple[str, str, float, str, float]] | None:
     """What one piece of a callout gives to measure: name, kind, nominal, its own tolerance, shorter side of an angle."""
     if segment in ("FROM FAR SIDE", "DRILL TIP"):
         return []
-    if m := re.fullmatch(rf"(?P<name>CBORE |CSK )?Ø(?P<d>{_N}){_TOL}(?P<how> THRU(?: ONE WALL)?)?(?: x (?P<long>{_N})(?P<deg>°)?(?: DEEP)?)?"
+    if m := re.fullmatch(rf"(?P<name>CBORE |CSK )?Ø(?P<d>{_N}){_TOL}(?P<how> THRU(?: ONE WALL)?)?(?: x (?P<long>{_N})(?P<deg>°)?(?: DEEP(?: INTO CROSS HOLE)?)?)?"
                          rf"(?: ON Ø(?P<circle>{_N}) BOLT CIRCLE)?", segment):
         what = {"CBORE ": "Counterbore ", "CSK ": "Countersink "}.get(m["name"], "")
         found = [(f"{what}{'d' if what else 'D'}iameter", "length", float(m["d"]), m["tol"] or "", 0.0)]

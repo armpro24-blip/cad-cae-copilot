@@ -514,6 +514,26 @@ def _aieng_adjusted(helper, label, parameter, requested, applied, reason):
     })
 
 
+# An agent asked for letters 8 mm high, wrote font_size=8, got 5.8 mm and reported 8.
+_aieng_text_init = Text.__init__
+
+
+def _aieng_text(self, *args, **kwargs):
+    _aieng_text_init(self, *args, **kwargs)
+    try:
+        size = float(self.font_size)
+        high = Compound.make_text("H", size).bounding_box().size.Y
+        if all(note["helper"] != "Text" or note["requested"] != size for note in _AIENG_HELPER_ADJUSTMENTS):
+            _aieng_adjusted("Text", str(getattr(self, "txt", "")), "font_size", size, round(high, 2),
+                            "font_size is not the letter height: these capitals are " + str(round(high, 2)) + " mm high. For capitals "
+                            + str(round(size, 2)) + " mm high use font_size=" + str(round(size * size / high, 2)) + ".")
+    except Exception:  # only a remark; the text itself is built
+        pass
+
+
+Text.__init__ = _aieng_text
+
+
 def _aieng_require_positive(helper, **values):
     # Refuse a non-positive / non-finite dimension by NAME instead of letting
     # OCCT raise an anonymous Standard_ConstructionError -- or, worse, build a
