@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
 import re
@@ -294,6 +295,64 @@ def _regular(path: Path) -> os.stat_result:
     return info
 
 
+def _validate_envelope(report: dict) -> None:
+    if not isinstance(report, dict):
+        raise ValueError
+    for key in ("problems",) if "problems" in report else ("warnings", "retained"):
+        items = report[key]
+        if not isinstance(items, list) or not all(isinstance(s, str) and s.strip() for s in items):
+            raise ValueError
+    if "problems" in report:
+        if not report["problems"]:
+            raise ValueError
+        raise CadConvertError("not_usable", "No envelope delivered. " + " ".join(report["problems"]),
+                              problems=report["problems"])
+    counts = ("input_solids", "output_solids", "filled_shells")
+    if set(report) != {*counts, "bounds_mm", "retained", "warnings"} or any(type(report[k]) is not int for k in counts):
+        raise ValueError
+    before, after, filled = (report[k] for k in counts)
+    if not 1 <= after <= before or filled < 0 or (before == after and not filled):
+        raise ValueError
+    bounds = report["bounds_mm"]
+    if (not isinstance(bounds, list) or len(bounds) != 6
+            or any(type(x) not in (int, float) or not math.isfinite(x) for x in bounds)
+            or any(bounds[i] >= bounds[i + 3] for i in range(3))):
+        raise ValueError
+
+
+def to_envelope(source: Path) -> tuple[bytes, dict[str, Any]]:
+    """Return only a checked, simplified STEP exterior and its delivery record."""
+    if not source.is_absolute() or source.suffix.lower() not in {".step", ".stp"} or not source.is_file():
+        raise CadConvertError("bad_input", "For envelope, give the absolute path of an existing .step or .stp file.")
+    info = _regular(source)
+    with source.open("rb") as stream:
+        if not os.path.samestat(info, os.fstat(stream.fileno())):
+            raise CadConvertError("bad_input", "STEP file changed while opening.")
+        data = stream.read(_BUNDLE_BYTES + 1)
+    if not 0 < len(data) <= _BUNDLE_BYTES:
+        raise CadConvertError("bad_input", "Supply a nonempty STEP file of at most 16 MiB.")
+    with tempfile.TemporaryDirectory(prefix="aieng-envelope-") as tmp:
+        step, output = Path(tmp) / "source.step", Path(tmp) / "envelope.step"
+        step.write_bytes(data)
+        try:
+            report = _checked([sys.executable, "-I", str(Path(__file__).with_name("step_check.py")),
+                               "--envelope", str(step), str(output)])
+            _validate_envelope(report)
+            if not output.is_file() or not 0 < _regular(output).st_size <= _BUNDLE_BYTES:
+                raise ValueError
+            result = output.read_bytes()
+            if (result == data or not result.startswith(b"ISO-10303-21;")
+                    or not result.rstrip().endswith(b"END-ISO-10303-21;")):
+                raise ValueError
+        except (KeyError, ValueError, RecursionError, OverflowError) as exc:
+            raise CadConvertError("not_converted", "Missing or invalid envelope report or STEP output (16 MiB limit).") from exc
+    report["warnings"].extend([
+        "Open details such as bores and mounting faces remain. This is not automatic IP removal. Review before sharing.",
+        "For exterior reference only, not for FEA or mass calculations."])
+    return result, {"target": "envelope", "source": {"name": source.name, "program": "STEP", "read_by": "OpenCASCADE"},
+                    "not_carried": ["assembly metadata, mates, materials and colours"], **report}
+
+
 def _bundle(source: Path, folder: Path) -> tuple[Path, list[Path]]:
     """Copy only flat, bounded native inputs. Never extract paths or use paths from CAD records."""
     paths = {}
@@ -559,6 +618,15 @@ def _record(source: Path, check: dict[str, Any], errors: list[str], suffix: str,
 
 
 def page(name: str, record: dict[str, Any]) -> str:
+    if record["target"] == "envelope":
+        return "\n".join([
+            f"# {name} — STEP exterior", "",
+            f"Solids: {record['input_solids']} input, {record['output_solids']} output. "
+            f"Sealed shells filled: {record['filled_shells']}. Only fully enclosed solids can be removed.",
+            f"Bounds (mm, min XYZ then max XYZ): {record['bounds_mm']}", "", "## Retained", "",
+            "Exterior geometry and placement.", *(f"- {s}" for s in record["retained"]),
+            "", "## Left out", "", *(f"- {s}" for s in record["not_carried"]),
+            "", "## Limitations", "", *(f"- {s}" for s in record["warnings"]), ""])
     part, near = record["part"], record["neighbours"]
     size = " x ".join(f"{v:g}" for v in part["size_mm"])
     verified = ("Rebuilt and reopened in FreeCAD." if record["target"] == "freecad"
