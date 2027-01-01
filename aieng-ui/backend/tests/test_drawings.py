@@ -1231,3 +1231,75 @@ result = spur_gear(2, 24, 15, bore=20, key_width=6, key_depth=2.8); result.label
     _, texts = _sheet(sheet["dxf_path"])
     assert {"%%c52 OVER 24 TEETH", "%%c43"} <= set(texts) and not any(t.startswith("R") for t in texts)
     assert len(sheet["not_dimensioned"]) == 1 and "24 teeth" in sheet["not_dimensioned"][0]
+
+
+def test_an_outside_thread_is_named_on_the_round_it_is_cut_on(workbench) -> None:
+    project_id = _project("""
+from build123d import *
+stud = Cylinder(10, 30) + Pos(0, 0, 35) * Cylinder(13, 40) + Pos(0, 0, 65) * Cylinder(10.4775, 20) - Pos(0, 0, 65) * Cylinder(8, 20)
+result = stud
+result.label = "stud"
+""")
+    made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "inspection": True, "threads": [
+        {"hole_diameter_mm": 20, "thread": "M20x1.5"}, {"hole_diameter_mm": 20.955, "thread": "R1/2"}]})
+    callouts = made["drawing"]["callouts"]
+    assert any("M20x1.5, OUTSIDE Ø20" in text for text in callouts) and any("R1/2, OUTSIDE Ø20.95" in text for text in callouts)
+    assert not any("DRILL" in text for text in callouts)
+    # The bore of the stub is no drill for a 1/2 inch pipe thread.
+    refused = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "threads": [{"hole_diameter_mm": 16, "thread": "R1/2"}]})
+    assert refused["status"] == "error" and "outside thread" in refused["message"]
+
+
+def test_the_reply_for_a_plate_names_the_file_for_the_cutter(workbench) -> None:
+    plate = _project("""
+from build123d import *
+result = Box(200, 100, 6) - Pos(50, 0, 0) * Cylinder(9, 6)
+result.label = "plate"
+""")
+    sheet = runtime.invoke_tool("cad.generate_drawing", {"project_id": plate})["drawing"]
+    assert sheet["flat_plate"]["thickness_mm"] == 6 and "target flat" in sheet["for_cutting"]
+    shaft = _project("from build123d import *\nresult = Cylinder(10, 80) + Pos(0, 0, 60) * Cylinder(7, 40)\nresult.label = 'shaft'")
+    assert "for_cutting" not in runtime.invoke_tool("cad.generate_drawing", {"project_id": shaft})["drawing"]
+
+
+def test_the_centre_of_gravity_counts_the_material_of_each_part(workbench) -> None:
+    """Two equal cubes side by side: steel 7850 and aluminium 2700 balance at (7850 * 10 + 2700 * 30) / 10550."""
+    project_id = _project("""
+from build123d import *
+left, right = Pos(10, 10, 10) * Box(20, 20, 20), Pos(30, 10, 10) * Box(20, 20, 20)
+left.label, right.label = "left_block", "right_block"
+result = Compound(children=[left, right])
+""")
+    assert runtime.invoke_tool("set_part_material", {"project_id": project_id, "part_name": "left_block", "material_name": "Steel-S235"})["status"] == "ok"
+    asked = {"project_id": project_id, "centre_of_gravity": True}
+    refused = runtime.invoke_tool("cad.generate_drawing", asked)
+    assert refused["status"] == "error" and "right_block" in refused["message"] and "left_block" not in refused["message"]
+    sheet = _sheet_of(project_id, centre_of_gravity=True, material="Al6061-T6")
+    at = sheet["centre_of_gravity"]
+    assert at["model_xyz_mm"] == pytest.approx([(7850 * 10 + 2700 * 30) / 10550, 10, 10], abs=0.05)
+    assert at["weight_kg"] == pytest.approx(8000 * (7850 + 2700) * 1e-9, rel=0.01)
+    assert any(text.startswith("Centre of gravity") for text in _sheet(sheet["dxf_path"])[1])
+
+
+def test_a_screw_hole_beside_a_wall_is_reported(workbench) -> None:
+    """An M8 head needs 6.5 mm round the axis; the wall stands 4, then 9 mm away."""
+    def warnings(gap: float, **options) -> list[str]:
+        return _sheet_of(_project(f"""
+from build123d import *
+result = Box(80, 60, 6) + Pos(0, 0, 20) * Box(4, 60, 40) - Pos({gap} + 2, 0, 0) * Cylinder(4.5, 6)
+result.label = "angle"
+"""), **options)["warnings"]
+
+    assert any("M8 screw head" in text for text in warnings(4))
+    assert not warnings(9)
+
+
+def test_wrench_flats_on_the_thickest_step_are_given_across(workbench) -> None:
+    sheet = _sheet_of(_project("""
+from build123d import *
+rod = Cylinder(10, 200) + Cylinder(12, 120)
+result = rod & (Box(30, 21, 200) + Pos(0, 0, 70) * Box(30, 30, 80) + Pos(0, 0, -70) * Box(30, 30, 80))
+result.label = "rod"
+"""))
+    across = [size for view in sheet["dimensions_mm"].values() for size in view if size < 24]
+    assert 21 in across and 1.5 not in across and 22.5 not in across

@@ -410,6 +410,9 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         except drawings.DrawingError as exc:
             return {"status": "error", "code": "drawing_failed", "message": str(exc)}
         drawing = {k: v for k, v in made.items() if k not in ("options", "shown")}
+        if drawing.get("flat_pattern") or drawing.get("flat_plate"):
+            drawing["for_cutting"] = ("This DXF is the drawing. For a laser or waterjet cutter, give the DXF with the cut lines only: "
+                                      "cad.export_step (with part, if only one is flat), then aieng.convert_file target flat on that STEP.")
         if len(names := [part["name"] for part in made["shown"].get("parts") or []]) > 1:
             drawing["message"] = ("This sheet shows how the parts go together. For each part that is to be made, "
                                   f"call again with part: {', '.join(names)}.")

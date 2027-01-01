@@ -23,7 +23,7 @@ from .tolerances import iso286
 
 LOGGER = logging.getLogger(__name__)
 OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "units", "threads",
-           "fits", "notes", "parts_list", "hole_table", "part", "inspection", "section", "k_factor", "welds", "size_table")
+           "fits", "notes", "parts_list", "hole_table", "part", "inspection", "section", "k_factor", "welds", "size_table", "centre_of_gravity")
 _TIMEOUT_S = 180
 
 
@@ -69,6 +69,15 @@ def _source(settings: Any, project_id: str, options: dict[str, Any]) -> tuple[Pa
         shown |= _one_part(_parts(settings, project_id, options.get("material"), topology), str(options["part"]), options)
     elif options.get("parts_list") or options.get("welds"):
         shown["parts"] = _parts(settings, project_id, options.get("material"), topology)
+    if options.get("centre_of_gravity"):
+        try:
+            weighed = _parts(settings, project_id, options.get("material"), topology)
+        except DrawingError:  # one unnamed body
+            weighed = []
+        shown["weights"] = [{"name": p["name"], "weight_kg": p["weight_kg"], "quantity": p["quantity"], "boxes": p["boxes"]} for p in weighed]
+        if options.get("part"):
+            box = shown["part"]["box"]
+            shown["weights"] = [{**w, "quantity": 1, "boxes": [box]} for w in shown["weights"] if box in w["boxes"]]
     return package, member, {"geometry": f"{member}:{crc:08x}", "revision": _package_geometry_revision(package), **shown}
 
 
