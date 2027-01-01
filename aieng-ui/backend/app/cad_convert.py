@@ -617,6 +617,37 @@ def _record(source: Path, check: dict[str, Any], errors: list[str], suffix: str,
             "warnings": warnings}
 
 
+HANDOFFS = {
+    "catia_edit": ("CATIA", "Check which faces can be edited directly. Rebuild sketches and constraints for parametric changes."),
+    "catia_view": ("CATIA", "Compare orientation, visible details and body placement with the original before review."),
+    "abaqus_geometry": ("Abaqus", "Run geometry diagnostics on imported parts. Inspect small edges and gaps before partitioning."),
+    "abaqus_analysis": ("Abaqus", "Check geometry and interfaces, then confirm the inputs below before meshing. Review mesh quality and load paths before solving."),
+}
+
+
+def step_handoff(intent: str, record: dict[str, Any]) -> dict[str, Any]:
+    """Describe the checked STEP delivery, not a conversion in the destination program."""
+    application, action = HANDOFFS[intent]
+    checks = [
+        "Import the STEP file and compare units, dimensions and solid count with the local checks.",
+        action,
+    ]
+    if record["source"]["program"] == PROGRAMS[".prt"]:
+        checks.insert(0, "Confirm the source program: the .prt extension alone cannot distinguish NX from Creo.")
+    missing = []
+    if intent == "abaqus_analysis":
+        missing = ["Analysis objective, procedure and requested outputs", "Consistent units, materials and section assignments",
+                   "Loads and boundary conditions", "Contacts and constraints where applicable", "Element types and mesh sizing"]
+    return {
+        "intent": intent, "application": application,
+        "delivered": f"STEP geometry (solid count: {record['part']['solids']})",
+        "verified_locally": "OpenCASCADE checked solid validity and measured size and volume.",
+        "target_run": False,
+        "limitations": "No native feature history, analysis deck, mesh or simulation results.",
+        "next_checks": checks, "missing_inputs": missing,
+    }
+
+
 def page(name: str, record: dict[str, Any]) -> str:
     if record["target"] == "envelope":
         return "\n".join([
@@ -641,4 +672,11 @@ def page(name: str, record: dict[str, Any]) -> str:
              *(f"- {v}" for v in record["not_carried"])]
     if record["warnings"]:
         lines += ["", "## Look at these", "", *(f"- {w}" for w in record["warnings"])]
+    if handoff := record.get("handoff"):
+        lines += ["", f"## Requested use: {handoff['intent']}", "",
+                  f"Delivered: {handoff['delivered']}. {handoff['limitations']}",
+                  f"{handoff['verified_locally']} {handoff['application']} was not run.", "",
+                  *(f"- {item}" for item in handoff["next_checks"])]
+        if handoff["missing_inputs"]:
+            lines += ["", "### Missing analysis inputs", "", *(f"- {item}" for item in handoff["missing_inputs"])]
     return "\n".join(lines) + "\n"

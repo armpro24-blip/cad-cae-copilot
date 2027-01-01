@@ -328,6 +328,57 @@ def test_exchange_formats_preserve_both_solid_positions(tmp_path, ext, monkeypat
     assert sorted(s.center().X for s in read.solids()) == pytest.approx([-6, 11])
 
 
+@pytest.mark.parametrize("target, intent", [
+    ("step", None), ("step", []), ("step", "catia"), ("abaqus", "abaqus_analysis"),
+    ("parts", "catia_view"), ("envelope", "catia_edit"),
+])
+def test_invalid_handoff_precedes_conversion(tmp_path, target, intent):
+    result = convert_file({"source_path": str(tmp_path / "absent.prt"), "target": target, "handoff": intent})
+    assert result["code"] == "bad_input" and "handoff" in result["message"]
+    assert not list(tmp_path.iterdir())
+
+
+def test_handoff_does_not_guess_prt_origin_or_hide_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIENG_CADMPEG_CMD", str(tmp_path / "missing"))
+    source = tmp_path / "housing.PRT.3"
+    source.touch()
+    result = convert_file({"source_path": str(source), "target": "step", "handoff": "catia_edit"})
+    assert result["status"] == "error" and result["code"] == "cadmpeg_missing"
+    assert "NX" in result["message"] and "Creo" in result["message"]
+    assert "handoff" not in result and list(tmp_path.iterdir()) == [source]
+
+
+def test_handoff_adds_guidance_only_to_checked_step(tmp_path):
+    source = tmp_path / "part.brep"
+    b3d.export_brep(_box(0, 1, 2, 3), source)
+    request = {"source_path": str(source), "target": "step"}
+    plain = convert_file(request)
+    assert plain["status"] == "completed" and "handoff" not in plain
+    assert "Requested use" not in (Path(plain["path"]) / "README.md").read_text(encoding="utf-8")
+    for intent, application, action in [
+        ("catia_edit", "CATIA", "sketches"), ("catia_view", "CATIA", "orientation"),
+        ("abaqus_geometry", "Abaqus", "diagnostics"), ("abaqus_analysis", "Abaqus", "mesh quality"),
+    ]:
+        result = convert_file({**request, "handoff": intent})
+        assert result["status"] == "completed", result
+        for key in ("target", "files", "checks", "warnings", "part", "not_carried"):
+            assert result[key] == plain[key], (intent, key)
+        info = result["handoff"]
+        assert info["intent"] == intent and info["application"] == application and info["target_run"] is False
+        assert "STEP geometry" in info["delivered"] and "OpenCASCADE" in info["verified_locally"]
+        assert "No native feature history" in info["limitations"] and "simulation results" in info["limitations"]
+        assert action in " ".join(info["next_checks"])
+        if intent == "abaqus_analysis":
+            missing = " ".join(info["missing_inputs"]).lower()
+            assert all(item in missing for item in ("units", "materials", "loads", "boundary", "contacts", "mesh"))
+        else:
+            assert not info["missing_inputs"]
+        page = (Path(result["path"]) / "README.md").read_text(encoding="utf-8")
+        for text in (intent, f"{application} was not run", info["delivered"], info["limitations"],
+                     *info["next_checks"], *info["missing_inputs"], *plain["warnings"]):
+            assert text in page
+
+
 def test_failed_readme_write_leaves_no_partial_delivery(tmp_path, monkeypatch):
     source = tmp_path / "part.brep"
     b3d.export_brep(_box(0, 1, 2, 3), source)

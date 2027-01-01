@@ -350,9 +350,8 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "aieng.export_handoff",
         _tool_export_handoff,
         description=(
-            "Files for another CAD/CAE program in a new exports/ folder: STEP; for abaqus/ansys/nastran also "
-            "the solved mesh, material, supports and loads; README.md with units and values to compare "
-            "after import. Files are read back and checked. Never opened in the target: say so, and pass on warnings."
+            "New exports/ folder: STEP; CAE adds solved mesh, material, supports and loads. README: units and "
+            "comparison values. Report warnings and limits: files checked locally, not in target."
         ),
         input_schema=_schema("aieng.export_handoff"),
     )
@@ -366,9 +365,10 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "aieng.convert_file",
         _tool_convert_file,
         description=(
-            "Sibling output. Relay warnings/not_read. Static/modal solids. STEP: IGES/BREP(mm)/FCStd/cadmpeg; "
-            "CATProduct+CATParts V5R20 SP0 HF0 loses mates/colours. freecad: boxes ± bores. flat: sheet DXF. "
-            "parts: STEP ZIP; previous_step + revision resend edits. envelope: fill sealed STEP voids, not redaction."
+            "Sibling output. Relay warnings/not_read. Static/modal solids. step: IGES/BREP(mm)/FCStd/cadmpeg; "
+            "handoff: STEP only, no target run. CATProduct+CATParts V5R20 SP0 HF0 loses mates/colours. "
+            "freecad: box/bores. flat: DXF. parts: STEP ZIP; previous_step+revision for edits. "
+            "envelope fills sealed voids; not redaction."
         ),
         input_schema=_schema("aieng.convert_file"),
     )
