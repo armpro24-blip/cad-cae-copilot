@@ -589,12 +589,13 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
     return holes, unclear
 
 
-def _levels(shape, rounds: list[Round], box) -> tuple[list[dict[float, float]], int]:
+def _levels(shape, rounds: list[Round], box, outlined: bool = False) -> tuple[list[dict[float, float]], int]:
     """Per axis: offset from the datum side -> face area, for each flat step. Plus slanted faces."""
     from build123d import GeomType
 
     levels: list[dict[float, float]] = [{}, {}, {}]
-    slanted = 0
+    slanted = sloping = 0
+    ends: list[set[float]] = [set(), set(), set()]  # of slanted faces that a view shows as a line
     for face in shape.faces():
         if face.geom_type != GeomType.PLANE:
             continue
@@ -603,6 +604,14 @@ def _levels(shape, rounds: list[Round], box) -> tuple[list[dict[float, float]], 
         axis = max(range(3), key=lambda i: abs(n[i]))
         if abs(n[axis]) < 1 - 1e-6:
             slanted += 1
+            b = face.bounding_box()
+            spots = [] if min(map(abs, n)) > 1e-6 else [
+                (i, at - box[0][i]) for i in range(3) if abs(n[i]) > 1e-6 for at in (tuple(b.min)[i], tuple(b.max)[i])]
+            if spots and all(abs(o - round(o, 1)) < 0.006 for _, o in spots):  # else it ends at a rounding or an angle
+                slanted -= 1
+                for i, o in spots:
+                    ends[i].add(round(o, 3))
+                sloping += 1
             continue
         c = face.center()
         c = (c.X, c.Y, c.Z)
@@ -617,6 +626,11 @@ def _levels(shape, rounds: list[Round], box) -> tuple[list[dict[float, float]], 
             continue
         offset = round(c[axis] - box[0][axis], 3)
         levels[axis][offset] = levels[axis].get(offset, 0.0) + face.area
+    if outlined or any(len(spots - levels[i].keys()) > 4 for i, spots in enumerate(ends)):
+        return levels, slanted + sloping
+    for i, spots in enumerate(ends):  # the places where a slanted face starts and ends define it
+        for spot in spots:
+            levels[i].setdefault(spot, 0.0)
     return levels, slanted
 
 
@@ -656,7 +670,7 @@ def _bolt_circle(points: list[tuple], centres: set[tuple], view: View, square_to
 
 def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: list[dict] = (),
                 outlines: list[tuple] = (), corner: str | None = None, seen_rims: set[tuple] | None = None,
-                sheet: dict | None = None) -> list[str]:
+                sheet: dict | None = None, rows: int = MAX_ROWS) -> list[str]:
     """Put every dimension in one view; return what carries no dimension.
 
     ``outlines`` are the boxes of an assembly's parts: then only where each part starts and ends is given,
@@ -709,7 +723,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
             raise ValueError(f"No diameter on this drawing takes {fit['tolerance']} at {_num(fit['diameter_mm'])} mm. "
                              f"Shaft diameters here: {listed['Shaft']}. Hole diameters here: {listed['Hole']}. "
                              "Hole classes are written in capitals (H7), shaft classes in small letters (k5).")
-    levels, slanted = _levels(shape, rounds, box)
+    levels, slanted = _levels(shape, rounds, box, bool(outlines))
     size = [b - a for a, b in zip(*box)]
     toleranced = [_length(fit, [
         {0.0, round(size[i], 3), *levels[i], *(round(r.centre[i] - box[0][i], 3) for r in rounds if r.axis != i and r.turn > math.pi * 0.99)}
@@ -814,10 +828,12 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         spots = {round(p[axis] - box[0][axis], 3) for p in centres[view.axis]}
         steps = {o: a for o, a in levels[axis].items() if TOL < o < size[axis] - TOL} if flat else {}
         ranked = sorted(spots) + sorted(steps, key=lambda o: -steps[o])
-        room = MAX_ROWS - len(wanted)
+        room = rows - len(wanted)
         kept = list(dict.fromkeys(ranked))
         if outlines and len(kept) > room:
-            kept = []
+            kept = sorted(spots) if len(spots) <= room else []
+            if spots and not kept:
+                missing.append(f"places of holes along {'XYZ'[axis]} in the {view.name} view")
         elif len(kept) > room:
             missing.append(f"{len(kept) - room} position(s) along {'XYZ'[axis]} in the {view.name} view")
         own = [(s, pairs) for i, s, pairs in toleranced if i == axis and flat]
@@ -1333,7 +1349,7 @@ def _lay_flat(msp, text, bent: tuple, flat: View, room: tuple, k: float, own: fl
 def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     """Write the sheet as DXF and PDF; return its scale, dimensions and what it leaves out."""
     import ezdxf
-    from build123d import ExportDXF, LineType, Location, import_step
+    from build123d import Axis, ExportDXF, LineType, Location, import_step
 
     shape = import_step(step)
     if not shape.solids():
@@ -1341,6 +1357,13 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     if info.get("part"):
         shape = _squared(_the_part(shape, info["part"]["box"]))
     box = _extent(shape)
+    lying = not info.get("parts") and not info.get("hole_table") and _stands_on_end(shape, box)
+    if lying:  # a turned part is drawn as it lies in the lathe
+        # The side view shows the end that was on top.
+        shape = shape.rotate(Axis.Y, 90 if info.get("projection") == "third_angle" else -90)
+        box = _extent(shape)
+        swap = {"X": "Z", "Z": "X"}
+        info = {**info, "fits": [{**fit, "axis": swap.get(fit["axis"], fit["axis"])} if fit.get("axis") else fit for fit in info.get("fits") or []]}
     centre = tuple((a + b) / 2 for a, b in zip(*box))
     parts = info.get("parts") or []
     if parts and info.get("hole_table"):
@@ -1372,7 +1395,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         bent = _flat_pattern(step, shape, info.get("k_factor") or K_FACTOR, bool(info.get("part")))
     missing = _fill_views(shape, views, box, info.get("threads") or [], info.get("fits") or [], outlines, info.get("hole_table"),
                           set().union(*(_circles(v.name, visible) for v, (visible, _) in zip(views, projected))) if machine else None,
-                          bent and bent[0])
+                          bent and bent[0], 12 if lying else MAX_ROWS)
     welds, no_length = _weld_callouts(shape, parts, info["welds"], views) if info.get("welds") else ([], [])
     weld_total = {kind: round(sum(w["total_mm"] for w in welds if w["kind"] == kind), 1) for kind in ("fillet", "butt") if any(
         w["kind"] == kind for w in welds)}
@@ -1391,11 +1414,12 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         columns, rows = HOLE_COLUMNS, [
             (h["hole"], h["view"], _place(h["x_mm"]), _place(h["y_mm"]), h["size"]) for h in reversed(holes)]
     table = PART_ROW * (len(rows) + 1) if rows else 0.0
-    spelled: dict[str, str] = {}
+    spelled: dict[str, tuple[str, list[int]]] = {}
     fields = {key: _or_note(info.get(key), 70, label, spelled) for key, label in (("material", "Material"), ("general_tolerance", "General tolerance"))}
     if parts:
-        rows = [(i, n, *(_or_note(v, wide, f"{name}, item {i}", spelled) for v, (name, wide) in zip(rest, columns[2:]))) for i, n, *rest in rows]
-    lines = [line for note in [*(info.get("notes") or []), *(f"{label}: {value}" for value, label in spelled.items())]
+        rows = [(i, n, *(_or_note(v, wide, name, spelled, i) for v, (name, wide) in zip(rest, columns[2:]))) for i, n, *rest in rows]
+    spelled_out = [f"{label}{' of item ' if items else ''}{', '.join(map(str, items))}: {value}" for value, (label, items) in spelled.items()]
+    lines = [line for note in [*(info.get("notes") or []), *spelled_out]
              for line in textwrap.wrap(note, 80)]
     if holes:
         lines.append(f"Holes: X to the right and Y up from the {info['hole_table'].replace('_', ' ')} corner of each view.")
@@ -1674,6 +1698,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         **({"extra_view": OPPOSITE[other[0].name].lower()} if other else {}),
         **({"flat_pattern": {**{key: bent[0]["sheet"][key] for key in ("thickness_mm", "size_mm", "k_factor")}, "bends": bent[0]["bends"]}}
            if bent else {}),
+        **({"lies_along": "X: the turned part stands along Z in the model, so Z there is X on this sheet"} if lying else {}),
         "not_dimensioned": missing,
         **({"toleranced_lengths": lengths} if (lengths := [
             {"length": s.text, "view": v.name, "from_mm": s.lo, "to_mm": s.hi} for v in views for s in (*v.x_dims, *v.y_dims) if s.tolerance])
@@ -1699,6 +1724,16 @@ def _the_part(shape, box: list[float]):
     if off(solid) > 0.05:
         raise ValueError("The part was not found in the geometry. Rebuild the model and draw it again.")
     return solid
+
+
+def _stands_on_end(shape, box) -> bool:
+    """A long turned part along Z: its outside is a cylinder round the middle."""
+    size = [b - a for a, b in zip(*box)]
+    if len(shape.solids()) != 1 or size[2] < 2 * max(size[:2]) or abs(size[0] - size[1]) > TOL:
+        return False
+    middle = [(a + b) / 2 for a, b in zip(*box)]
+    return any(r.axis == 2 and not r.concave and not r.is_cone and abs(2 * r.r - size[0]) < TOL
+               and all(abs(r.centre[i] - middle[i]) < TOL for i in (0, 1)) for r in _rounds(shape)[0])
 
 
 def _squared(solid):
@@ -1769,11 +1804,14 @@ def _balloons(shape, parts: list[dict], eye, centre, on_sheet, aside: float, mid
     return sorted(placed)
 
 
-def _or_note(value: str | None, wide: float, label: str, notes: dict[str, str]) -> str | None:
+def _or_note(value: str | None, wide: float, label: str, notes: dict[str, tuple[str, list[int]]],
+             item: int | None = None) -> str | None:
     """The value of a field, or "See notes" where it would be too small to read there. ``notes`` gets each such value once."""
     if not value or TEXT * (wide - 3) / max(_text_width(value), 1) >= SMALLEST:
         return value
-    notes.setdefault(value, label)
+    _, items = notes.setdefault(value, (label, [item] if item else []))
+    if items and item not in items:  # without items it is a field of the title block, which holds for every row
+        items.append(item)
     return "See notes"
 
 
