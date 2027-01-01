@@ -610,7 +610,7 @@ def _roundtrip_part(shape, path, name, count, tolerance):
         # A plain STEPControl writer turns a compound into an assembly.
         doc, tool = _document()
         label = tool.AddShape(shape, False)
-        TDataStd_Name.Set_s(label, TCollection_ExtendedString(name))
+        TDataStd_Name.Set_s(label, TCollection_ExtendedString(name, True))
         writer = STEPCAFControl_Writer()
         if tolerance is not None:
             writer.ChangeWriter().SetTolerance(tolerance)
@@ -930,7 +930,7 @@ def _assembly(folder):
         if len(solids) != 1 or len(_parts(shape, TopAbs_FACE)) != len(_parts(solids[0], TopAbs_FACE)):
             raise ValueError(f"{part['name']} must contain one solid and no loose faces.")
         label = tool.AddShape(shape, False)
-        TDataStd_Name.Set_s(label, TCollection_ExtendedString(part["name"]))
+        TDataStd_Name.Set_s(label, TCollection_ExtendedString(part["name"], True))
         labels[part["name"]] = label
     expected = {}
     for item in plan["instances"]:
@@ -944,10 +944,10 @@ def _assembly(folder):
         transform = gp_Trsf()
         transform.SetValues(*matrix.ravel())
         instance = tool.AddComponent(root, labels[item["part"]], TopLoc_Location(transform))
-        TDataStd_Name.Set_s(instance, TCollection_ExtendedString(item["name"]))
+        TDataStd_Name.Set_s(instance, TCollection_ExtendedString(item["name"], True))
         expected[item["name"]] = item["part"], matrix, _bounds(tool.GetShape_s(instance))
     tool.UpdateAssemblies()
-    TDataStd_Name.Set_s(root, TCollection_ExtendedString(plan["name"]))
+    TDataStd_Name.Set_s(root, TCollection_ExtendedString(plan["name"], True))
     path = str(folder / "assembly.step")
     writer = STEPCAFControl_Writer()
     if not writer.Transfer(doc, STEPControl_AsIs) or writer.Write(path) != IFSelect_RetDone:

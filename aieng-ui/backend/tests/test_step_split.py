@@ -10,10 +10,11 @@ pytest.importorskip("OCP")
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Trsf
 from OCP.IFSelect import IFSelect_RetDone
-from OCP.STEPCAFControl import STEPCAFControl_Writer
+from OCP.STEPCAFControl import STEPCAFControl_Reader, STEPCAFControl_Writer
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TDataStd import TDataStd_Name
+from OCP.TDF import TDF_LabelSequence
 from OCP.TopLoc import TopLoc_Location
 
 from app import step_check
@@ -57,7 +58,7 @@ def assembly(tmp_path):
 
 
 @pytest.fixture
-def multisolid(tmp_path):
+def multisolid(tmp_path, request):
     from OCP.gp import gp_Pnt
 
     doc, tool = step_check._document()
@@ -68,7 +69,7 @@ def multisolid(tmp_path):
         shape = _members(BRepPrimAPI_MakeBox(1, 2, 3).Shape(),
                          BRepPrimAPI_MakeBox(gp_Pnt(4, 0, 0), 2 + index, 1, 1).Shape())
         leaf = tool.AddShape(shape, False)
-        TDataStd_Name.Set_s(leaf, TCollection_ExtendedString("COMPOUND"))
+        TDataStd_Name.Set_s(leaf, TCollection_ExtendedString(getattr(request, "param", "COMPOUND"), True))
         tool.AddComponent(parent, leaf, TopLoc_Location())
         for z in range(index + 1):
             tr = gp_Trsf()
@@ -81,6 +82,22 @@ def multisolid(tmp_path):
     assert writer.Write(str(source)) == IFSelect_RetDone
     out.mkdir()
     return source, out
+
+
+@pytest.mark.parametrize("multisolid", ["Körper-电机"], indirect=True)
+def test_multisolid_split_product_name(multisolid):
+    source, out = multisolid
+    result = _split(source, out)
+    assert [row["part"] for row in result["placements"]] == ["P001", "P002", "P002"]
+    assert len(result["parts"]) == 2
+    for part in result["parts"]:
+        doc, tool = step_check._document()
+        reader = STEPCAFControl_Reader()
+        assert reader.ReadFile(str(out / part["file"])) == IFSelect_RetDone and reader.Transfer(doc)
+        roots = TDF_LabelSequence()
+        tool.GetFreeShapes(roots)
+        assert roots.Length() == 1
+        assert step_check._name(roots.Value(1)) == part["name"] == "Körper-电机"
 
 
 @pytest.mark.parametrize("persistent", [False, True])

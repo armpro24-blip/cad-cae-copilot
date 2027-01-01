@@ -176,13 +176,14 @@ def test_assembly_directory_rejects_external_links(tmp_path):
     assert not (tmp_path / "assembly-for-step").exists()
 
 
-def test_assembly_checker_places_named_repeated_parts_and_refuses_scaling(tmp_path):
+@pytest.mark.parametrize("root, part, first", [("Pair", "Block", "First"), ("组装-Pär", "Körper", "电机")])
+def test_assembly_checker_places_named_repeated_parts_and_refuses_scaling(tmp_path, root, part, first):
     b3d.export_step(_box(0, 10, 4, 2), tmp_path / "part.step")
     instances = [
-        {"name": "First", "part": "Block", "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]},
-        {"name": "Second", "part": "Block", "transform": [[0, -1, 0, 30], [1, 0, 0, 5], [0, 0, 1, 0]]},
+        {"name": first, "part": part, "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]},
+        {"name": "Second", "part": part, "transform": [[0, -1, 0, 30], [1, 0, 0, 5], [0, 0, 1, 0]]},
     ]
-    plan = {"name": "Pair", "parts": [{"name": "Block", "step": "part.step"}], "instances": instances}
+    plan = {"name": root, "parts": [{"name": part, "step": "part.step"}], "instances": instances}
 
     def run():
         (tmp_path / "assembly.json").write_text(json.dumps(plan))
