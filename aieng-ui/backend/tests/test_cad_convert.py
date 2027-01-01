@@ -176,6 +176,35 @@ def test_assembly_directory_rejects_external_links(tmp_path):
     assert not (tmp_path / "assembly-for-step").exists()
 
 
+def _assembly_name_diagnostics(path):
+    import re
+
+    from OCP.STEPCAFControl import STEPCAFControl_Reader
+    from OCP.StepRepr import StepRepr_NextAssemblyUsageOccurrence
+    from OCP.TDF import TDF_Label, TDF_LabelSequence
+
+    # Distinguish serialization, STEP decoding and XCAF component/link failures.
+    for record in re.findall(rb"(?:NEXT_ASSEMBLY_USAGE_OCCURRENCE|PRODUCT)\([^;]+;", path.read_bytes()):
+        print("STEP bytes:", record)
+    reader = STEPCAFControl_Reader()
+    print("ReadFile:", reader.ReadFile(str(path)))
+    model = reader.Reader().StepModel()
+    for i in range(1, model.NbEntities() + 1):
+        entity = model.Value(i)
+        if isinstance(entity, StepRepr_NextAssemblyUsageOccurrence):
+            print("NAUO:", entity.Id().ToCString(), ascii(entity.Name().ToCString()))
+    doc, tool = step_check._document()
+    if reader.Transfer(doc):
+        roots, children = TDF_LabelSequence(), TDF_LabelSequence()
+        tool.GetFreeShapes(roots)
+        for root in roots:
+            tool.GetComponents_s(root, children)
+            for child in children:
+                ref = TDF_Label()
+                linked = tool.GetReferredShape_s(child, ref)
+                print("XCAF:", ascii(step_check._name(child)), "->", ascii(step_check._name(ref)) if linked else None)
+
+
 @pytest.mark.parametrize("root, part, first", [("Pair", "Block", "First"), ("组装-Pär", "Körper", "电机")])
 def test_assembly_checker_places_named_repeated_parts_and_refuses_scaling(tmp_path, root, part, first):
     b3d.export_step(_box(0, 10, 4, 2), tmp_path / "part.step")
@@ -190,6 +219,8 @@ def test_assembly_checker_places_named_repeated_parts_and_refuses_scaling(tmp_pa
         return cad_convert._checked([sys.executable, "-I", str(CHECKER), "--assembly", str(tmp_path)])
 
     result = run()
+    if result["problems"] and (tmp_path / "assembly.step").exists():
+        _assembly_name_diagnostics(tmp_path / "assembly.step")
     assert result["problems"] == [] and result["solids"] == 2 and result["size_mm"] == [30, 15, 2]
     instances[1]["transform"][0][1] = -2
     assert "rigid" in run()["problems"][0]
