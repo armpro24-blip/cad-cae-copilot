@@ -1882,5 +1882,6 @@ def _write_pdf(doc, path: Path, size: tuple[float, float], k: float) -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).parent))  # the supplier pack runs this with -I, which leaves the folder out
     _step, _dxf, _pdf, _info, _result = map(Path, sys.argv[1:6])
     _result.write_text(json.dumps(draw(_step, _dxf, _pdf, json.loads(_info.read_text("utf-8")))), "utf-8")
