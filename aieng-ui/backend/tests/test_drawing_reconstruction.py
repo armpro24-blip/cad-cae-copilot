@@ -55,6 +55,49 @@ def test_plate_cli_and_reexport_after_edit(tmp_path, plate, monkeypatch, capsys)
         reverse.reconstruct(plate, out)
 
 
+@pytest.mark.parametrize("drilled", [False, True])
+def test_complete_legacy_hidden_layer(tmp_path, drilled):
+    part = b.Box(80, 40, 9)
+    if drilled:
+        part -= b.Cylinder(4, 20)
+    path = _draw(tmp_path, part)
+    current = reverse.reconstruct(path, tmp_path / "current")
+    doc = ezdxf.readfile(path)
+    space = doc.modelspace()
+    walls = space.query('LINE[layer=="HIDDEN"]')
+    assert len(walls) == (4 if drilled else 0)
+    # Legacy back outlines and the bottom circle coincide with the visible ones.
+    for entity in space.query('*[layer=="VISIBLE"]'):
+        back = entity.copy()
+        back.dxf.layer = "HIDDEN"
+        space.add_entity(back)
+    if drilled:
+        # Each edge-on rim covers the diameter twice, once per semicircle.
+        ordered = sorted(walls, key=lambda e: e.dxf.start.x)
+        for left, right in (ordered[:2], ordered[2:]):
+            for y in (left.dxf.start.y, left.dxf.end.y):
+                for _ in range(2):
+                    space.add_open_spline([(left.dxf.start.x, y), (right.dxf.start.x, y)],
+                                          degree=1, dxfattribs={"layer": "HIDDEN"})
+    doc.saveas(path)
+    assert reverse.reconstruct(path, tmp_path / "legacy") == current
+
+    out = tmp_path / "invalid"
+    if drilled:
+        dim = space.query("DIMENSION").first
+        dim.dxf.defpoint += (1, 0, 0)
+        doc.saveas(path)
+        with pytest.raises(ValueError, match="DIMENSIONS"):
+            reverse.reconstruct(path, out)
+        assert not out.exists()
+        dim.dxf.defpoint -= (1, 0, 0)
+    space.delete_entity(walls.first if drilled else back)
+    doc.saveas(path)
+    with pytest.raises(ValueError, match="HIDDEN"):
+        reverse.reconstruct(path, out)
+    assert not out.exists()
+
+
 def test_split_rims_preserve_coverage(tmp_path, plate):
     doc = ezdxf.readfile(plate)
     space = doc.modelspace()

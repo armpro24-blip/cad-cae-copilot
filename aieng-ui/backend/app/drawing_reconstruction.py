@@ -55,12 +55,17 @@ def _point(p):
 
 def _signature(doc) -> dict:
     """Compare actual model-space entities, including multiplicity and layer, without fitting."""
-    groups = {name: Counter() for name in ("VISIBLE", "HIDDEN", "CENTRE", "DIMENSIONS", "SHEET")}
-    arcs = {}
     if "WORKSHOP" not in doc.dimstyles:
         raise ValueError("Provide WORKSHOP linear dimensions.")
     style = doc.dimstyles.get("WORKSHOP")
+    groups = _entity_signature(doc)
     groups["DIMENSIONS"]["style", tuple(sorted(style.dxfattribs(drop={"handle", "owner"}).items()))] += 1
+    return groups
+
+
+def _entity_signature(doc) -> dict:
+    groups = {name: Counter() for name in ("VISIBLE", "HIDDEN", "CENTRE", "DIMENSIONS", "SHEET")}
+    arcs = {}
     for e in doc.modelspace():
         d, kind = e.dxf, e.dxftype()
         layer = d.layer
@@ -240,17 +245,35 @@ def _segments(lines):
     return result
 
 
-def _external_check(doc, dimensions, lines, origins, params, third, solid):
-    """Reproject reopened STEP onto the supplied three origins; never scale or rotate to fit."""
-    views = {"front": ("XZ", drawing_sheet.FRONT), "top": ("XY", drawing_sheet.TOP),
+def _views(third):
+    return {"front": ("XZ", drawing_sheet.FRONT), "top": ("XY", drawing_sheet.TOP),
              "side": ("YZ", drawing_sheet.FROM_RIGHT if third else drawing_sheet.FROM_LEFT)}
-    sizes = dict(zip("XYZ", (params["WIDTH"], params["DEPTH"], params["HEIGHT"])))
+
+
+def _project(solid, views, sizes, origins):
+    """Reproject reopened STEP onto the supplied three origins; never scale or rotate to fit."""
     center = tuple(v / 2 for v in sizes.values())
-    projected = []
     for view, (axes, (direction, up)) in views.items():
         eye = tuple(c - 10 * max(sizes.values()) * d for c, d in zip(center, direction))
-        visible, _ = solid.project_to_viewport(eye, up, center)
         shift = tuple(x + sizes[axis] / 2 for x, axis in zip(origins[view], axes))
+        yield shift, solid.project_to_viewport(eye, up, center)
+
+
+def _legacy_hidden(solid, views, sizes, origins, path):
+    """Older sheets exported every hidden edge, even those behind visible outlines."""
+    exporter = b.ExportDXF()
+    exporter.add_layer("HIDDEN")
+    for shift, (_, hidden) in _project(solid, views, sizes, origins):
+        move = b.Location((*shift, 0))
+        for edge in hidden:
+            exporter.add_shape(edge.moved(move), layer="HIDDEN")
+    exporter.write(str(path))
+    return _entity_signature(ezdxf.readfile(path))["HIDDEN"]
+
+
+def _external_check(doc, dimensions, lines, origins, views, sizes, params, solid):
+    projected = []
+    for shift, (visible, _) in _project(solid, views, sizes, origins):
         for edge in visible:
             projected.append([_point((p.X + shift[0], p.Y + shift[1]))
                               for p in (edge.start_point(), edge.end_point())])
@@ -324,6 +347,8 @@ def reconstruct(dxf: Path, output: Path, *, projection: str | None = None) -> di
         circles = []
     third = info["projection"] == "third_angle"
     params, origins = _parameters(lines, circles, third)
+    views = _views(third)
+    sizes = dict(zip("XYZ", (params["WIDTH"], params["DEPTH"], params["HEIGHT"])))
     if "BASE_HEIGHT" in params and not info["sheet"] and ("LEFT_WIDTH" in params) != third:
         raise ValueError("External step must be on the far end of the side view; hidden edges unsupported.")
     if "X1" in params and not space.query('TEXT[layer=="DIMENSIONS"]'):
@@ -344,10 +369,13 @@ def reconstruct(dxf: Path, output: Path, *, projection: str | None = None) -> di
                 raise ValueError("Check paper scale and missing dimensions.")
             actual = _signature(ezdxf.readfile(check))
             mismatches = [layer for layer in expected if expected[layer] != actual[layer]]
+            if mismatches == ["HIDDEN"] and expected["HIDDEN"] == _legacy_hidden(
+                    solid, views, sizes, origins, folder / "legacy.dxf"):
+                mismatches = []
             if mismatches:
                 raise ValueError("Resolve drawing vs STEP reprojection mismatch: " + ", ".join(mismatches))
         else:
-            report = _external_check(doc, dimensions, lines, origins, params, third, solid)
+            report = _external_check(doc, dimensions, lines, origins, views, sizes, params, solid)
         output.mkdir()
         (output / "model.py").write_text(source, encoding="utf-8")
         shutil.copyfile(step, output / step.name)
