@@ -669,6 +669,25 @@ def test_execute_response_surfaces_helper_adjustments(tmp_path: Path, monkeypatc
     assert "helper_adjustments" not in clean
 
 
+def test_a_part_that_falls_apart_is_reported(tmp_path: Path, monkeypatch) -> None:
+    """The slots of an aluminium profile cut it into five bars, and a cutting list went out for it."""
+    from app.cad_generation import execute_build123d_code
+
+    monkeypatch.chdir(tmp_path)
+    settings = _settings(tmp_path)
+    code = """
+from build123d import *
+bar = Box(40, 40, 100) - Box(50, 4, 120)
+bar.label = "leg_1"
+plate = Pos(0, 0, 60) * Box(60, 60, 20)
+plate.label = "plate"
+result = Compound(children=[bar, plate])
+"""
+    built = execute_build123d_code(settings, _project(settings, "bench"), {"thumbnail": False, "code": code})
+    said = [w for w in built.get("warnings") or [] if "separate pieces" in w]
+    assert len(said) == 1 and "leg_1 (2 solids)" in said[0] and "plate" not in said[0], built.get("warnings")
+
+
 def test_build_cache_key_changes_with_the_runner_template(monkeypatch) -> None:
     """Helpers live in the runner template: a cache keyed on user code alone
     kept serving geometry built by a superseded helper."""

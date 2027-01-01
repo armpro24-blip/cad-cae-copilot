@@ -248,7 +248,8 @@ def draw(step: Path, pdf: Path, info: dict) -> dict:
     heading, *columns, step_word = WORDS["zh" if chinese else "en"]
     warnings = [] if not chinese or have & set(CJK) else ["No font on this machine has the characters used in the text."]
 
-    solids = import_step(step).solids()
+    model = import_step(step)
+    solids = [*model.solids(), *model.descendants]  # a part of several solids is a branch of the assembly
     boxes = [(*s.bounding_box().min, *s.bounding_box().max) for s in solids]
 
     def body(box: list[float], item: int) -> Body:
@@ -268,8 +269,8 @@ def draw(step: Path, pdf: Path, info: dict) -> dict:
         sheet.text(0.08, 0.92, "   ".join(t for t in (heading, info.get("date")) if t), fontsize=10, color="#555555")
         _picture(sheet.add_axes((0.08, 0.5, 0.84, 0.4)), everything, [], [], [], False)
         rows = [[str(p["item"]), str(p["quantity"]), "\n".join(textwrap.wrap(p["name"], 36)),
-                 " x ".join(f"{v:g}" for v in p["size_mm"]), p["material"] or ""] for p in info["parts"]]
-        heights = [max(0.02, 0.012 * (row[2].count("\n") + 1) + 0.005) for row in rows]
+                 " x ".join(f"{v:g}" for v in p["size_mm"]), "\n".join(textwrap.wrap(p["material"] or "", 20))] for p in info["parts"]]
+        heights = [max(0.02, 0.012 * (max(cell.count("\n") for cell in row) + 1) + 0.005) for row in rows]
         top = 0.48
         while rows:
             fits = next((n for n in range(len(rows), 1, -1) if 0.02 + sum(heights[:n]) <= top - 0.04), 1)

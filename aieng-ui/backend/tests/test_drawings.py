@@ -731,6 +731,28 @@ result = block
         assert made["code"] == "drawing_failed" and says in made["message"], made
 
 
+def test_a_part_of_several_solids_is_drawn_and_numbered(workbench) -> None:
+    """A workbench of slotted profiles got no instructions, and no item number for its legs."""
+    project_id = _project("""
+from build123d import *
+parts = []
+for i in range(2):
+    leg = Pos(-80 + 160 * i, 0, 0) * (Box(40, 40, 200) - Box(50, 6, 210))
+    leg.label = f"leg_{i + 1}"
+    parts.append(leg)
+top = Pos(0, 0, 105) * Box(200, 60, 10)
+top.label = "top"
+result = Compound(children=[*parts, top])
+""", "Bench")
+    steps = [{"parts": ["leg_1", "leg_2"], "text": "Stand the legs up."}, {"parts": ["top"], "text": "Put the top on."}]
+    made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "assembly_steps": steps})
+    assert made["status"] == "completed" and made["instructions"]["steps"][0]["parts"] == ["2x leg"], made
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "parts_list": True})["drawing"]
+    assert not any("No item number" in w for w in drawn["warnings"]), drawn["warnings"]
+    alone = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "part": "leg"})
+    assert alone["drawing"]["overall_size_mm"] == [40.0, 40.0, 200.0], alone
+
+
 def test_item_numbers_do_not_cover_each_other() -> None:
     from app.assembly_guide import _apart
 

@@ -111,7 +111,7 @@ def _one_part(parts: list[dict[str, Any]], wanted: str, options: dict[str, Any])
 
 def part_step(settings: Any, project_id: str, wanted: str) -> bytes:
     """The STEP of one part of the assembly, where it sits there; ``DrawingError`` lists the parts if none has this name."""
-    from build123d import Solid, export_step, import_step
+    from build123d import Compound, Solid, export_step, import_step
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.TopLoc import TopLoc_Location
 
@@ -125,9 +125,10 @@ def part_step(settings: Any, project_id: str, wanted: str) -> bytes:
     with tempfile.TemporaryDirectory(prefix="aieng-part-") as work:
         step = Path(work) / "model.step"
         step.write_bytes(content)
-        placed = _the_part(import_step(step), found["box"]).wrapped
+        placed = _the_part(import_step(step), found["box"])
+        kind, placed = Solid if isinstance(placed, Solid) else Compound, placed.wrapped
         # A solid that carries a placement is written as a nameless reference, so its geometry takes the place.
-        solid = Solid(BRepBuilderAPI_Transform(
+        solid = kind(BRepBuilderAPI_Transform(
             placed.Located(TopLoc_Location()), placed.Location().Transformation(), True).Shape())
         solid.label = "aieng_part_name"
         export_step(solid, step)

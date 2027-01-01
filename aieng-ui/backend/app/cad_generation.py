@@ -2115,6 +2115,11 @@ else:
 # substitutions ride on it to reach the tool response.
 if _AIENG_HELPER_ADJUSTMENTS:
     _aieng_mesh_meta["helper_adjustments"] = _AIENG_HELPER_ADJUSTMENTS
+_aieng_apart = {
+    name: len(part.solids()) for name, part, _ in _collect_parts(result)
+    if name and len(part.solids()) > 1 and not _aieng_standard_part_metadata(part, name)}
+if _aieng_apart:
+    _aieng_mesh_meta["parts_in_pieces"] = _aieng_apart
 if not _AiengBRepCheck(result.wrapped).IsValid():
     _aieng_base = getattr(globals().get("previous_result"), "wrapped", None)
     _aieng_mesh_meta["invalid_solid"] = (
@@ -4097,6 +4102,12 @@ def _add_build_notes(result: dict[str, Any], mesh_meta: Any) -> None:
     adjustments = mesh_meta.get("helper_adjustments")
     if isinstance(adjustments, list) and (adjustments := [a for a in adjustments if isinstance(a, dict)]):
         result["helper_adjustments"] = adjustments
+    if isinstance(apart := mesh_meta.get("parts_in_pieces"), dict) and apart:
+        shown = ", ".join(f"{name} ({count} solids)" for name, count in list(apart.items())[:6])
+        result["warnings"] = [
+            *(result.get("warnings") or []),
+            f"In several separate pieces: {shown}{' and more' if len(apart) > 6 else ''}. Where one piece is meant, a cut "
+            "went right through or the shapes do not overlap: fix it, or the part falls apart when it is made."]
     if warning := _INVALID_SOLID_WARNINGS.get(mesh_meta.get("invalid_solid")):
         result["warnings"] = [*(result.get("warnings") or []), warning]
     elif mesh_meta.get("boolean_validity_changed"):

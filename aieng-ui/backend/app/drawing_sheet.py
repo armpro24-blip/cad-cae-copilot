@@ -1432,8 +1432,8 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     exporter.add_layer("PICTURE", line_weight=0.25)
     for view, (visible, hidden) in zip(views, projected):
         move = Location((view.at[0] - view.lo[0], view.at[1] - view.lo[1], 0))
-        # Inside a machine, hidden lines cover each other.
-        for layer, edges in (("VISIBLE", visible), ("HIDDEN", [] if missing in ([PARTS_ONLY], [OUTSIDE_ONLY]) else _uncovered(visible, hidden))):
+        # Inside a machine, and in an assembly drawn very small, hidden lines cover each other.
+        for layer, edges in (("VISIBLE", visible), ("HIDDEN", [] if missing in ([PARTS_ONLY], [OUTSIDE_ONLY]) or parts and scale <= 0.1 else _uncovered(visible, hidden))):
             for edge in edges:
                 exporter.add_shape(edge.moved(move), layer=layer)
     k_cut, cut_faces = 0.0, []
@@ -1694,6 +1694,8 @@ def _the_part(shape, box: list[float]):
         return max(abs(a - b) for a, b in zip((*own.min, *own.max), box))
 
     solid = min(shape.solids(), key=off)
+    if off(solid) > 0.05:  # a part of several solids is a branch of the assembly
+        solid = min(shape.descendants or [solid], key=off)
     if off(solid) > 0.05:
         raise ValueError("The part was not found in the geometry. Rebuild the model and draw it again.")
     return solid
@@ -1737,7 +1739,7 @@ def _balloons(shape, parts: list[dict], eye, centre, on_sheet, aside: float, mid
     sight = IntCurvesFace_ShapeIntersector()
     sight.Load(shape.wrapped, 1e-4)
     bodies = []
-    for solid in shape.solids():
+    for solid in [*shape.solids(), *shape.descendants]:
         b = solid.bounding_box()
         bodies.append((solid, (*b.min, *b.max)))
 

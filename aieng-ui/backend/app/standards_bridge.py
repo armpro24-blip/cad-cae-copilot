@@ -914,7 +914,7 @@ def generate_bom(
                 unknown.add(item["material"])
                 if item["material"] == material:
                     details = get_material_details(library_name(material) or material)
-                    return {**details, "message": f"{details.get('message', '')} Or give its density with the name: {material} 7850 kg/m3."}
+                    return {**details, "message": f"{details.get('message', '')} Or give its density with the name: {material} 7850 kg/m3. Parts of another material: set_part_material first, then this for the rest."}
     for name in sorted(unknown):
         warnings.append({"kind": "no_weight", "message": f"No density for {name}, so no weight."})
     centre = _centre_of_mass(step, topology, items) if step else None
