@@ -217,6 +217,13 @@ def unfold(path: str, target: str, k_factor: float) -> dict:
     for layer, color, line in (("CUT", 7, "CONTINUOUS"), ("BEND_UP", 5, "CENTER"), ("BEND_DOWN", 1, "DASHED")):
         doc.layers.add(layer, color=color, linetype=line)
     space, lines, bends = doc.modelspace(), [], []
+    # Sampled curves can miss extrema. Measure the CUT geometry as drawn.
+    bounds = []
+
+    def cut_circle(centre: np.ndarray, radius: float) -> None:
+        space.add_circle(centre, radius, dxfattribs={"layer": "CUT"})
+        bounds.extend((centre - radius, centre + radius))
+
     circles = [(_xyz(curve.Circle().Location()), curve.Circle().Radius()) for e in range(1, owners.Extent() + 1)
                if (curve := BRepAdaptor_Curve(TopoDS.Edge_s(owners.FindKey(e)))).GetType() == GeomAbs_Circle]
     centres, sizes = np.array([c for c, _ in circles]).reshape(-1, 3), np.array([size for _, size in circles])
@@ -254,7 +261,7 @@ def unfold(path: str, target: str, k_factor: float) -> dict:
                 if angle > 2 * math.pi - 1e-6:
                     radius, odd = hole(face, centre, radius)
                     uneven, middle = uneven + odd, flat(centre)[0]
-                    space.add_circle(middle, radius, dxfattribs={"layer": "CUT"})
+                    cut_circle(middle, radius)
                     turns = np.linspace(0, 2 * math.pi, 181)
                     lines.append(middle + radius * np.c_[np.cos(turns), np.sin(turns)])
                     done |= edges
@@ -268,18 +275,23 @@ def unfold(path: str, target: str, k_factor: float) -> dict:
                 circle = curve.Circle()
                 start, half, end = flat(np.array([_xyz(curve.Value(first + (last - first) * t)) for t in (0, 0.5, 1)]))
                 if last - first > 2 * math.pi - 1e-6:
-                    space.add_circle(flat(_xyz(circle.Location()))[0], circle.Radius(), dxfattribs={"layer": "CUT"})
+                    cut_circle(flat(_xyz(circle.Location()))[0], circle.Radius())
                 else:
                     (hx, hy), (ex, ey) = half - start, end - start
                     if hx * ey - hy * ex < 0:  # DXF arcs run counterclockwise.
                         start, end = end, start
-                    ConstructionArc.from_3p(tuple(start), tuple(end), tuple(half)).add_to_layout(space, dxfattribs={"layer": "CUT"})
+                    arc = ConstructionArc.from_3p(tuple(start), tuple(end), tuple(half))
+                    arc.add_to_layout(space, dxfattribs={"layer": "CUT"})
+                    box = arc.bounding_box
+                    bounds.extend((box.extmin, box.extmax))
             else:
                 dx, dy = (points - points[0]).T
                 if curve.GetType() == GeomAbs_Line or abs(dx[-1] * dy - dy[-1] * dx).max() < 1e-6:
                     space.add_line(points[0], points[-1], dxfattribs={"layer": "CUT"})
+                    bounds.extend((points[0], points[-1]))
                 else:
                     space.add_lwpolyline(points, dxfattribs={"layer": "CUT"})
+                    bounds.append(points)
         if face.kind == GeomAbs_Cylinder:
             along = np.concatenate([(_points(edge) - face.origin) @ face.axis for _, edge, _ in around[i]])
             ends = np.array([[0, along.min()], [0, along.max()]]) @ turn.T + shift
@@ -289,7 +301,7 @@ def unfold(path: str, target: str, k_factor: float) -> dict:
                           "direction": way, "length_mm": round(float(np.ptp(along)), 2)})
     if (spot := _crossing(lines)) is not None:
         raise NotASheet(f"The flat pattern overlaps itself near ({spot[0]:.1f}, {spot[1]:.1f}). The part needs a relief or a gap there.")
-    every = np.vstack(lines)
+    every = np.vstack(bounds)
     doc.saveas(target)
     return {"sheet": {"thickness_mm": thick, "size_mm": np.ptp(every, axis=0).round(2).tolist(), "bends": len(bends), "k_factor": k_factor,
                       "cut_length_mm": round(float(sum(np.linalg.norm(np.diff(p, axis=0), axis=1).sum() for p in lines)), 1),
