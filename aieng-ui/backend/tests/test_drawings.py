@@ -670,7 +670,7 @@ result = Compound(children=parts)
     assert made["status"] == "completed" and made["user_files"] == [str(wanted)], made
     assert wanted.read_bytes().startswith(b"%PDF")
     shown = made["instructions"]["steps"]
-    assert [(s["from"], s["parts"]) for s in shown[1:]] == [(["+Z"], ["1x cover"]), (["+Z"], ["4x bolt"]), (["-Z"], ["1x nut_1", "1x nut_2"])]
+    assert [(s["from"], s["parts"]) for s in shown[1:]] == [(["+Z"], ["1x cover"]), (["+Z"], ["4x bolt"]), (["-Z"], ["2x nut"])]
     warnings = " ".join(made["instructions"]["warnings"])
     assert "no step" in warnings and "nut" in warnings and "no free" not in warnings
 
@@ -729,6 +729,36 @@ result = block
     for bad, says in (("back", "front"), ("side 80", "does not meet"), ("side -80", "does not cut")):
         made = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "section": bad})
         assert made["code"] == "drawing_failed" and says in made["message"], made
+
+
+def test_item_numbers_do_not_cover_each_other() -> None:
+    from app.assembly_guide import _apart
+
+    wanted = [(0, 0), (3, 1), (0, 2), (200, 1)]
+    placed = _apart(wanted)
+    assert placed[3] == (200, 1) and [x for x, _ in placed] == [x for x, _ in wanted]
+    assert all(abs(a[1] - b[1]) > 21 for i, a in enumerate(placed[:3]) for b in placed[:i])
+
+
+def test_a_long_material_goes_into_the_notes(workbench) -> None:
+    """A drill jig's material ran to a line, and was drawn too small to read in the title and in every row."""
+    import ezdxf
+
+    project_id = _project("""
+from build123d import *
+plate = Box(80, 60, 10); plate.label = "plate"
+parts = [plate]
+for i in range(4):
+    pin = Pos(-30 + 20 * i, 0, 13) * Cylinder(3, 16); pin.label = f"dowel_6x16_{i + 1}"
+    parts.append(pin)
+result = Compound(children=parts)
+""", "Jig")
+    long = "S355J2+N acc. to EN 10025-2, stress relieved, blackened, certificate 3.1 to EN 10204"
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "parts_list": True, "material": long, "general_tolerance": "ISO 2768-mK"})["drawing"]
+    assert [(p["name"], p["quantity"]) for p in drawn["parts_list"]] == [("plate", 1), ("dowel_6x16", 4)], drawn["parts_list"]
+    texts = [t.dxf.text for t in ezdxf.readfile(drawn["dxf_path"]).modelspace().query("TEXT")]
+    assert "See notes" in texts and long not in texts and "ISO 2768-mK" in texts
+    assert sum(t.startswith("Material: S355J2+N") for t in texts) == 1
 
 
 def test_names_in_chinese_instructions_stay_whole() -> None:
@@ -839,7 +869,7 @@ def test_a_corrected_document_takes_the_place_of_the_old_one(workbench, tmp_path
     runtime.invoke_tool("cad.generate_drawing", {**ask, "title": "Brackt"})
     old = wanted.read_bytes()
     again = runtime.invoke_tool("cad.generate_drawing", {**ask, "title": "Bracket"})
-    assert again["replaced"][0] == str(wanted) and wanted.read_bytes() != old
+    assert again["replaced_our_earlier_version"][0] == str(wanted) and wanted.read_bytes() != old
     assert sorted(p.name for p in wanted.parent.iterdir()) == ["sheet.dxf", "sheet.pdf"]
 
     wanted.write_bytes(b"signed by the user")
@@ -919,3 +949,14 @@ result = Compound(children=[base, cover, *inside])
 """))
     assert sheet["extra_view"] == "view from below"
     assert sorted(sheet["callouts"]) == ["6x Ø6 x 4 DEEP ON Ø80 BOLT CIRCLE", "Ø30 x 4 DEEP"]
+
+
+def test_a_gear_gets_diameters_and_its_number_of_teeth(workbench) -> None:
+    project_id = _project("""
+from build123d import *
+result = spur_gear(2, 24, 15, bore=20, key_width=6, key_depth=2.8); result.label = "gear"
+""")
+    sheet = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id})["drawing"]
+    _, texts = _sheet(sheet["dxf_path"])
+    assert {"%%c52 OVER 24 TEETH", "%%c43"} <= set(texts) and not any(t.startswith("R") for t in texts)
+    assert len(sheet["not_dimensioned"]) == 1 and "24 teeth" in sheet["not_dimensioned"][0]

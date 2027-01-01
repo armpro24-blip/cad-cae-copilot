@@ -102,7 +102,7 @@ def _place_documents(made: list[str], original: Path, prefix: bool, project: Pat
                 shutil.copyfile(path, staged)
                 staged.replace(target)
                 placed["user_files"].append(str(target))
-                placed.setdefault("replaced", []).append(str(target))
+                placed.setdefault("replaced_our_earlier_version", []).append(str(target))
             except OSError:  # Open in a viewer: the new version goes beside it.
                 staged.unlink(missing_ok=True)
                 mine = None

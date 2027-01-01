@@ -33,6 +33,7 @@ PART_ROW, BALLOON = 5.5, 4.0  # paper mm: height of a parts-list row, radius of 
 TAG = 2.5  # paper mm: radius of the number of a size, for the inspection sheet
 PART_COLUMNS = (("Item", 11), ("Qty", 11), ("Part", 63), ("Size (mm)", 43), ("Material", 32), ("kg each", 20))
 HOLE_COLUMNS = (("Hole", 16), ("View", 16), ("X", 24), ("Y", 24), ("Size (mm)", 100))
+SMALLEST = 1.8  # mm; a text that would have to be smaller to fit its field goes into the notes
 FONT = "DejaVuSans.ttf"  # ships with matplotlib, so every machine draws the same sheet
 CJK_FONTS = ("msyh.ttc", "NotoSansCJK-Regular.ttc", "NotoSansSC-Regular.otf", "simhei.ttf", "PingFang.ttc",
              "wqy-microhei.ttc")
@@ -79,6 +80,7 @@ class Round:
     turn: float
     mark: tuple[float, float, float]  # a point on the surface
     area: float
+    faces: int = 1
 
     @property
     def complete(self) -> bool:
@@ -204,13 +206,15 @@ def _rounds(shape) -> tuple[list[Round], int]:
             if last and _cone and abs(item[0] - last[0]) < TOL and abs(item[1] - last[1]) < TOL:
                 last[4] += item[4]
                 last[6] += item[6]
+                last[7] += 1
             elif last and not _cone and item[0] <= last[1] + TOL:
                 last[1] = max(last[1], item[1])
                 last[4] += item[4]
                 last[6] += item[6]
+                last[7] += 1
             else:
-                merged.append(list(item))
-        found += [Round(axis, centre, a, b, c, e, concave, t, at, area) for a, b, c, e, t, at, area in merged]
+                merged.append([*item, 1])
+        found += [Round(axis, centre, a, b, c, e, concave, t, at, area, faces) for a, b, c, e, t, at, area, faces in merged]
     return found, skipped
 
 
@@ -749,6 +753,8 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         width = _diameter(2 * one.r, True, fits).removeprefix("%%c")
         specs[one.axis, f"SLOT {width} x {_num(math.dist(one.centre, other.centre) + 2 * one.r)}"].append((one, ""))
     in_slot = {id(r) for pair in slots for r in pair}
+    rims = [r for r in rounds if r.faces >= 6 and not r.concave and not r.is_cone]  # the tips and roots of teeth
+    teeth = {max((o for o in rims if (o.axis, o.centre) == (r.axis, r.centre)), key=lambda o: o.r).faces for r in rims}
     for r in rounds:
         if id(r) in in_hole | in_slot:
             continue
@@ -760,6 +766,9 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         elif r.turn > math.pi * 1.01:
             if not r.concave:
                 specs[r.axis, _diameter(2 * r.r, False, fits)].append((r, ""))
+        elif r in rims:
+            tip = all(r.r >= o.r for o in rims if (o.axis, o.centre) == (r.axis, r.centre))
+            specs[r.axis, f"%%c{_num(2 * r.r)}" + (f" OVER {r.faces} TEETH" if tip else "")].append((r, ""))
         elif _half_bore(r) and any(_fit_applies(fit, 2 * r.r, True) for fit in fits):
             specs[r.axis, _diameter(2 * r.r, True, fits)].append((r, ""))
         else:
@@ -776,7 +785,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         view = by_axis[axis]
         points = sorted({r.centre for r, _ in group})
         count = f"{len(group)}x " if len(group) > 1 else ""
-        mark = max((r.mark for r, _ in group), key=lambda m: view.flat(m)[1]) if text.startswith(("R", "SLOT")) or _half_bore(group[0][0]) else None
+        mark = max((r.mark for r, _ in group), key=lambda m: view.flat(m)[1]) if text.startswith(("R", "SLOT")) or _half_bore(group[0][0]) or group[0][0] in rims else None
         round_things = {r.centre for (a, _), g in specs.items() if a == axis for r, _ in g if r.turn >= math.tau * 0.99}
         on = _bolt_circle(points, round_things - set(points), view, {c for a, c in round_centres if a == axis}, seen_rims is not None
                           ) if group[0][0].concave and group[0][0].turn >= math.tau * 0.99 and len(points) == len(group) else None
@@ -832,6 +841,10 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         return [PARTS_ONLY]
     if seen_rims is not None:
         return [OUTSIDE_ONLY]
+    flanks = freeform or slanted
+    if teeth and flanks and not (freeform % min(teeth) or slanted % min(teeth)):
+        missing.append(f"the shape of the {' and '.join(map(str, sorted(teeth)))} teeth; for a gear, give its module in the notes")
+        slanted = freeform = 0
     for count, what in ((slanted, "slanted flat face(s)"), (cones, "conical face(s)"),
                         (freeform, "free-form, spherical, toroidal or tilted round face(s)"),
                         (unclear, "enclosed or irregular hole(s)")):
@@ -1181,6 +1194,9 @@ def _layout(views: list[View], sheet: str, third_angle: bool, notes: float, cut:
             picture = (free_x, side.at[1] + h[id(side)] + sa, x1, y1)
         else:
             picture = (free_x, title_y, x1, side.at[1] - sb)
+        beside = (side.at[0] + w[id(side)] + sr, title_y, x1, y1)  # a long table leaves more room there
+        if not other and min(beside[2] - beside[0], beside[3] - beside[1]) > 1.2 * min(picture[2] - picture[0], picture[3] - picture[1]):
+            picture = beside
         # A section a little smaller than the views still reads; a tiny one does not.
         if cut and (_section_scale(cut, picture, scale) or 0) < 0.4 * scale:
             continue
@@ -1375,7 +1391,12 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         columns, rows = HOLE_COLUMNS, [
             (h["hole"], h["view"], _place(h["x_mm"]), _place(h["y_mm"]), h["size"]) for h in reversed(holes)]
     table = PART_ROW * (len(rows) + 1) if rows else 0.0
-    lines = [line for note in info.get("notes") or [] for line in textwrap.wrap(note, 80)]
+    spelled: dict[str, str] = {}
+    fields = {key: _or_note(info.get(key), 70, label, spelled) for key, label in (("material", "Material"), ("general_tolerance", "General tolerance"))}
+    if parts:
+        rows = [(i, n, *(_or_note(v, wide, f"{name}, item {i}", spelled) for v, (name, wide) in zip(rest, columns[2:]))) for i, n, *rest in rows]
+    lines = [line for note in [*(info.get("notes") or []), *(f"{label}: {value}" for value, label in spelled.items())]
+             for line in textwrap.wrap(note, 80)]
     if holes:
         lines.append(f"Holes: X to the right and Y up from the {info['hole_table'].replace('_', ' ')} corner of each view.")
     if any("°" in (p.get("saw") or "") for p in parts):
@@ -1639,7 +1660,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         msp.add_text(str(item), height=TEXT * k, dxfattribs={"layer": "DIMENSIONS", "style": "NOTE"}).set_placement(
             spot, align=TextEntityAlignment.MIDDLE_CENTER)
     _table(msp, text, sheet, k, columns, rows)
-    _title_block(msp, text, sheet, k, info, scale, third_angle, lines, table)
+    _title_block(msp, text, sheet, k, {**info, **fields}, scale, third_angle, lines, table)
     doc.saveas(dxf)
     _write_pdf(doc, pdf, SHEETS[sheet], k)
     return {
@@ -1744,6 +1765,14 @@ def _balloons(shape, parts: list[dict], eye, centre, on_sheet, aside: float, mid
         for i, (item, tip) in enumerate(sorted(group, key=lambda f: -f[1][1])):
             placed.append((item, tip, (x, middle.Y + ((len(group) - 1) / 2 - i) * step)))
     return sorted(placed)
+
+
+def _or_note(value: str | None, wide: float, label: str, notes: dict[str, str]) -> str | None:
+    """The value of a field, or "See notes" where it would be too small to read there. ``notes`` gets each such value once."""
+    if not value or TEXT * (wide - 3) / max(_text_width(value), 1) >= SMALLEST:
+        return value
+    notes.setdefault(value, label)
+    return "See notes"
 
 
 def _table(msp, text, sheet: str, k: float, columns: tuple, rows: list[tuple]) -> None:

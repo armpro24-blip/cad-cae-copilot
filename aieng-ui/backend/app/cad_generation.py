@@ -926,6 +926,57 @@ def hex_prism(across_flats, height, axis="Z", label=None, color=None):
     return _aieng_finish(part, label, color)
 
 
+def spur_gear(module, teeth, width, bore=0, key_width=0, key_depth=0, pressure_angle=20, shift=0, label=None, color=None):
+    \"\"\"An involute spur gear on Z, bottom at Z=0, with a tooth on +X: tip radius module * (teeth / 2 + 1),
+    root module * (teeth / 2 - 1.25), no backlash. ``key_depth`` is the keyway in the hub (DIN 6885 t2), on +X.
+
+    Two gears mesh at module * (teeth_1 + teeth_2) / 2 along X; turn the second one by 180 / teeth_2 degrees if
+    its number of teeth is even. ``shift`` is the profile shift factor x. Below the base circle the flank is radial.\"\"\"
+    import math as _m
+    _aieng_require_positive("spur_gear", module=module, width=width, pressure_angle=pressure_angle)
+    _aieng_require_non_negative("spur_gear", bore=bore, key_width=key_width, key_depth=key_depth)
+    if int(teeth) != teeth or teeth < 6:
+        raise ValueError("spur_gear: teeth must be a whole number of 6 or more, got " + repr(teeth))
+    if bool(key_width) != bool(key_depth) or key_width and not bore:
+        raise ValueError("spur_gear: a keyway needs bore, key_width and key_depth")
+    z, m, alpha = int(teeth), float(module), _m.radians(pressure_angle)
+    pitch_r = m * z / 2
+    base, tip, root = pitch_r * _m.cos(alpha), pitch_r + m * (1 + shift), pitch_r - m * (1.25 - shift)
+    if max(_m.hypot(bore / 2 + key_depth, key_width / 2) if key_width else 0, bore / 2) >= root:
+        raise ValueError("spur_gear: bore and keyway must stay inside the root radius of " + repr(round(root, 3)) + " mm")
+    start = max(base, root)
+
+    def _half(r):  # half the angle of a tooth at this radius
+        a = _m.acos(min(1.0, base / r))
+        return (_m.pi / 2 + 2 * shift * _m.tan(alpha)) / z + _m.tan(alpha) - alpha - _m.tan(a) + a
+
+    def _at(r, angle):
+        return Vector(r * _m.cos(angle), r * _m.sin(angle))
+
+    if _half(tip) <= 0:
+        raise ValueError("spur_gear: the teeth would end in a point; use less shift")
+    low, high = (_m.sqrt(max((r / base) ** 2 - 1, 0)) for r in (start, tip))
+    radii = [base * _m.sqrt(1 + (low + (high - low) * i / 6) ** 2) for i in range(7)]
+    step, edges = 2 * _m.pi / z, []
+    for mid in (i * step for i in range(z)):
+        up = [_at(r, mid - _half(r)) for r in radii]
+        down = [_at(r, mid + _half(r)) for r in reversed(radii)]
+        foot = _half(start)
+        if start - root > 1e-6:
+            edges.append(Edge.make_line(_at(root, mid - foot), up[0]))
+        edges += [Edge.make_spline(up), Edge.make_three_point_arc(up[-1], _at(tip, mid), down[0]), Edge.make_spline(down)]
+        if start - root > 1e-6:
+            edges.append(Edge.make_line(down[-1], _at(root, mid + foot)))
+        edges.append(Edge.make_three_point_arc(_at(root, mid + foot), _at(root, mid + step / 2), _at(root, mid + step - foot)))
+    part = extrude(Face(Wire(edges)), amount=float(width))
+    through = (Align.MIN, Align.CENTER, Align.CENTER)
+    if bore:
+        part -= Cylinder(bore / 2, 3 * width)
+    if key_width:
+        part -= Box(bore / 2 + key_depth, key_width, 3 * width, align=through)
+    return _aieng_finish(part, label, color)
+
+
 def chamfered_box(length, width, height, chamfer_size, edges="all", label=None, color=None):
     \"\"\"A box with chamfered edges -- machined enclosures / housings with broken
     edges (the angular counterpart to ``rounded_box``). ``edges`` is "all" or
