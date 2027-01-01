@@ -174,6 +174,50 @@ def test_chamfers_and_shoulder_fillets_of_a_shaft_are_dimensioned() -> None:
     assert any("toroidal" in line for line in missing)
 
 
+def test_a_bolt_circle_and_notes_are_on_the_sheet(workbench) -> None:
+    flange = """
+from build123d import *
+result = Cylinder(80, 20) - Cylinder(30, 20) - PolarLocations(62.5, COUNT, START) * Cylinder(9, 20)
+result.label = "flange"
+"""
+
+    def draw(code, **options):
+        made = runtime.invoke_tool("cad.generate_drawing", {"project_id": _project(code, "Flange"), **options})
+        return _sheet(made["drawing"]["dxf_path"])
+
+    sizes, texts = draw(flange.replace("COUNT", "4").replace("START", "0"), notes=["Raised face Ra 3.2", "\u53bb\u6bdb\u523a"])
+    assert "4x %%c18 THRU ON %%c125 BOLT CIRCLE" in texts
+    assert {"Raised face Ra 3.2", "\u53bb\u6bdb\u523a"} <= set(texts)
+    assert sizes == [20.0]  # the circle locates the holes, so no positions from the rim
+    _, texts = draw(flange.replace("COUNT", "6").replace("START", "10"))
+    assert "6x %%c18 THRU ON %%c125 BOLT CIRCLE, FIRST AT 10%%d" in texts
+
+
+def test_holes_that_are_no_bolt_circle_keep_their_positions() -> None:
+    from build123d import Box, Cylinder, Pos
+
+    from app.drawing_sheet import FRONT, FROM_LEFT, TOP, View, _fill_views
+
+    def top(part):
+        views = [View("front", *FRONT), View("top", *TOP), View("side", *FROM_LEFT)]
+        for view in views:
+            view.origin = (0, 0, 0)
+        bounds = part.bounding_box()
+        _fill_views(part, views, (tuple(bounds.min), tuple(bounds.max)))
+        return views[1]
+
+    square = Box(80, 80, 10) - Cylinder(10, 10)
+    disc = Cylinder(40, 10) - Cylinder(10, 10)
+    for x, y in ((25, 25), (25, -25), (-25, 25), (-25, -25)):
+        square -= Pos(x, y, 0) * Cylinder(3, 10)
+    for x, y in ((25, 0), (-25, 0), (0, 25)):  # one of four is left out
+        disc -= Pos(x, y, 0) * Cylinder(3, 10)
+    for part in (square, disc):
+        view = top(part)
+        assert not any("CIRCLE" in c.text for c in view.callouts)
+        assert {15.0, 65.0} <= set(view.x_dims)
+
+
 def test_interrupted_hole_is_flagged_instead_of_two_through_callouts() -> None:
     from build123d import Box, Cylinder, Pos
 

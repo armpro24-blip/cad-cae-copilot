@@ -358,17 +358,18 @@ The quickstart covers cad.*, cae.*, opt.* and postprocess.* by default.
 
 For a build and simulation, load: aieng.create_project, cad.execute_build123d,
 cad.edit_parameter, cae.setup_static, cae.run_simulation_pipeline. The loop:
-build → cae.setup_static once →
-cae.run_simulation_pipeline → edit → cae.run_simulation_pipeline again; each
-pipeline call returns the bound setup, metrics, mesh accuracy and the change
-since the previous run.
+build → setup once → pipeline → edit → pipeline again; each pipeline call returns
+the bound setup, metrics, mesh accuracy and the change since the last run.
 
 For a requested STEP simulation, cae.analyze_step imports, sets up, meshes,
-solves with CalculiX and returns results in one call (approval required).
+solves and returns results in one call (approval needed).
+
+cae.setup_static also covers buckling, vibration and temperature. Files come from
+these tools, not Python: report.generate (PDF), cad.generate_drawing.
 
 aieng.open_workbench shows the live 3D model in the user's browser. Offer it after
 the first build. When the user says "this" or names no project, call
-aieng.agent_context without project_id: it returns what is on their screen.
+aieng.agent_context without project_id: it returns their screen.
 
 When a part or analysis is finished, end your answer with ONE sentence: the next step
 a check calls for (a finding to fix, an unconverged mesh, a sweep winner to use), or
@@ -379,11 +380,9 @@ aieng.convert_file for files on disk (flat pattern: cad.export_step first, ask f
 the K factor).
 
 CAD responses include a 4-view thumbnail: look at it. Set `.label` and
-`.color = Color(r, g, b)` on parts. For a real
-product, character or vehicle, call cad.set_reference_image first so every
-thumbnail shows the reference beside the model. For mechanical parts use the
-canonical labels (base_plate, rib, boss, flange, mounting_hole) and check with
-cad.critique.
+`.color = Color(r, g, b)` on parts. For a real product, character or vehicle,
+call cad.set_reference_image first. For mechanical parts use canonical labels
+(base_plate, rib, boss, flange, mounting_hole) and check with cad.critique.
 """
 
 
