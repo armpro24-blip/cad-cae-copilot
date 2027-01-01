@@ -121,7 +121,7 @@ Depending on the workflow, a project can contain:
 
 Open the [transfer fork example](scripts/bench/agent_ab/transfer_fork/DECISION.md) to inspect the editable model and three saved simulations instead of trusting a static render.
 
-When you share a project with several load cases, the default export includes the model and analysis setup. Include a saved run so your colleague can view its results without running the solver. [How to share a project](docs/aieng-package-handoff.md)
+When you share a project with several load cases, the default export includes the model and analysis setup. Include a saved run so your colleague can view its results without running the solver. [How to share a project as a portable engineering evidence passport](docs/aieng-package-handoff.md)
 
 <details><summary>Bring a text-to-cad study into the workbench</summary>
 
