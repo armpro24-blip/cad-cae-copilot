@@ -56,6 +56,7 @@ def _point(p):
 def _signature(doc) -> dict:
     """Compare actual model-space entities, including multiplicity and layer, without fitting."""
     groups = {name: Counter() for name in ("VISIBLE", "HIDDEN", "CENTRE", "DIMENSIONS", "SHEET")}
+    arcs = {}
     if "WORKSHOP" not in doc.dimstyles:
         raise ValueError("Provide WORKSHOP linear dimensions.")
     style = doc.dimstyles.get("WORKSHOP")
@@ -73,12 +74,23 @@ def _signature(doc) -> dict:
             key = tuple(sorted((_point(d.start), _point(d.end))))
         elif kind == "CIRCLE":
             key = _point(d.center), round(d.radius, 6)
+        elif kind == "ARC" and layer in ("VISIBLE", "HIDDEN"):
+            key = _point(d.center), round(d.radius, 6)
+            angles = tuple(round(a % 360, 9) % 360 for a in (d.start_angle, d.end_angle))
+            arcs.setdefault((layer, key), []).append(angles)
+            continue
         elif kind == "SPLINE" and layer == "HIDDEN":
             # Edge-on circular rims project to straight, sometimes subdivided splines.
             points = [_point(p) for p in e.control_points]
             if not points or len({p[1:] for p in points}) != 1 or len(e.weights) or len(e.fit_points):
                 raise ValueError("Only horizontal hidden rim splines are supported.")
-            key = min(points), max(points)
+            lo, hi = min(points), max(points)
+            if lo == hi or points not in (sorted(points), sorted(points, reverse=True)):
+                raise ValueError("Provide nonzero monotone hidden rim splines.")
+            # Signed endpoints preserve coverage multiplicity but cancel internal splits.
+            groups[layer][kind, lo] += 1
+            groups[layer][kind, hi] -= 1
+            continue
         elif kind == "DIMENSION" and layer == "DIMENSIONS":
             if d.text != "<>" or d.dimtype != 32 or d.dimstyle != "WORKSHOP" or e.override().dimstyle_attribs:
                 raise ValueError("Resolve dimension overrides; use measured WORKSHOP dimensions.")
@@ -101,6 +113,10 @@ def _signature(doc) -> dict:
         else:
             raise ValueError(f"Unsupported {layer} entity: {kind}.")
         groups[layer][kind, key] += 1
+    for (layer, key), spans in arcs.items():
+        if len(spans) != 2 or spans[0][0] == spans[0][1] or spans[0] != spans[1][::-1]:
+            raise ValueError("Provide a complete circle or two complementary arcs per rim.")
+        groups[layer]["CIRCLE", key] += 1
     return groups
 
 
@@ -138,8 +154,8 @@ def _parameters(lines, circles, third: bool) -> tuple[dict, dict]:
     elif len(levels) != 2:
         raise ValueError("Only a block or one full-depth end step is supported.")
     holes = []
-    for e in circles:
-        u, v, r = _point((e.dxf.center.x - x, e.dxf.center.y - y, e.dxf.radius))
+    for center, radius in circles:
+        u, v, r = _point((center[0] - x, center[1] - y, radius))
         if not 0 < r < min(u, v, width - u, depth - v):
             raise ValueError("Place through holes strictly inside the top outline.")
         if any(math.hypot(u - a, v - b) <= r + radius for a, b, radius in holes):
@@ -299,7 +315,7 @@ def reconstruct(dxf: Path, output: Path, *, projection: str | None = None) -> di
             raise ValueError("Projection conflicts with the drawing.")
         expected = _signature(doc)
         lines = [(_point(e.dxf.start), _point(e.dxf.end)) for e in space.query('LINE[layer=="VISIBLE"]')]
-        circles = space.query('CIRCLE[layer=="VISIBLE"]')
+        circles = [key for kind, key in expected["VISIBLE"].elements() if kind == "CIRCLE"]
     else:
         if projection not in ("first_angle", "third_angle"):
             raise ValueError("Specify --projection first_angle or third_angle for an independent DXF.")
