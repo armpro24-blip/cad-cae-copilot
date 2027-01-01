@@ -365,7 +365,7 @@ def test_an_assembly_sheet_lists_its_parts_with_item_numbers(workbench, tmp_path
     assert [(p["item"], p["name"], p["quantity"]) for p in drawing["parts_list"]] == [
         (1, "leg", 2), (2, "rail", 1), (3, "pin", 1)]
     sizes, texts = _sheet(str(wanted.with_suffix(".dxf")))
-    assert {"leg", "40 x 40 x 200", "rail", "220 x 40 x 40", "S235"} <= set(texts)
+    assert {"leg", "40 x 40 x 3, L=200", "rail", "40 x 40 x 3, L=220", "S235"} <= set(texts)
     # Where parts start and end, not the 3 mm walls. The pin inside the rail is not seen, and the sheet's maker is told.
     assert {300.0, 260.0, 40.0, 200.0, 160.0} <= set(sizes) and not {3.0, 37.0, 197.0} & set(sizes)
     assert [w for w in drawing["warnings"] if w.endswith(": 3.")]

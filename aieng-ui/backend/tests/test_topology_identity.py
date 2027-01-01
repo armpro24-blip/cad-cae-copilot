@@ -139,7 +139,7 @@ def test_edge_adjacency_and_feature_graph_are_remapped_together() -> None:
     new = _topo(
         _plane("face_001", (0, 1, 0), (0, 5, 0, 5, 5, 5), 25.0),   # shuffled
         _plane("face_002", (1, 0, 0), (5, 0, 0, 5, 5, 5), 25.0),
-        edges=[{"id": "edge_001", "type": "edge", "faces": ["face_001", "face_002"]}],
+        edges=[{"id": "edge_001", "type": "edge", "adjacent_faces": ["face_001", "face_002"]}],
     )
     fg = {"features": [{"id": "feat_1", "type": "named_part", "name": "p",
                         "geometry_refs": {"faces": ["face_001", "face_002"]}}]}
@@ -149,7 +149,7 @@ def test_edge_adjacency_and_feature_graph_are_remapped_together() -> None:
     faces = {f["id"]: f for f in new["entities"] if f.get("type") == "face"}
     assert faces["face_001"]["normal"] == [1, 0, 0]   # identity restored
     edge = next(e for e in new["entities"] if e.get("type") == "edge")
-    assert sorted(edge["faces"]) == ["face_001", "face_002"]
+    assert sorted(edge["adjacent_faces"]) == ["face_001", "face_002"]
     assert sorted(fg["features"][0]["geometry_refs"]["faces"]) == ["face_001", "face_002"]
 
 

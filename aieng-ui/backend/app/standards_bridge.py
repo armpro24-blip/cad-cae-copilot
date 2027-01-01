@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape as _xml_escape
 
+from .bar_cuts import end_angles
 from .beside_original import save
 from .materials_bridge import get_material_details, library_name
 from .part_table import part_rows
@@ -55,12 +56,14 @@ _BOM_COLUMNS = (
     "line_no", "part_name", "part_type", "material", "quantity",
     "standard_part", "canonical_type", "designation", "source_library",
     "size_mm", "volume_mm3", "unit_weight_kg",
+    "profile", "cut_length_mm", "end_angles_off_square", "short_side_mm",
 )
 
 
 def _bom_line_items(bom: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for idx, item in enumerate(bom, start=1):
+        saw = item.get("saw") or {}
         rows.append({
             "line_no": idx,
             "part_name": item.get("part_name", ""),
@@ -74,6 +77,10 @@ def _bom_line_items(bom: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "size_mm": " x ".join(f"{side:g}" for side in item.get("size_mm") or []),
             "volume_mm3": item.get("volume_mm3", ""),
             "unit_weight_kg": item.get("unit_weight_kg", ""),
+            "profile": saw.get("profile", ""),
+            "cut_length_mm": saw.get("length_mm", ""),
+            "end_angles_off_square": end_angles(saw) if saw else "",
+            "short_side_mm": saw.get("short_side_mm", ""),
         })
     return rows
 
@@ -692,7 +699,10 @@ def to_bom_frontend_payload(
 
 
 def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """List leg_1 .. leg_4 as four of one part when size, volume and material agree."""
+    """List leg_1 .. leg_4 as four of one part when size, volume and material agree.
+
+    Bars that the saw cuts alike are one line under any name.
+    """
     from .part_table import _same
 
     rows: list[dict[str, Any]] = []
@@ -700,28 +710,33 @@ def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         stem = re.fullmatch(r"(.*[^\W\d_])[ _-]*\d+", item["part_name"])
         bodies = item.get("bodies") or [item["part_name"]]
         unnamed = item["part_type"] == "body" and item["part_name"] in bodies
+        saw = item.get("saw") or {}
+        stem = stem and stem[1] or (item["part_name"] if saw else None)
         if item["part_type"] not in ("named_part", "body") or unnamed or not stem or not {"size_mm", "volume_mm3"} <= item.keys():
             rows.append(item)
             continue
         size = sorted(item["size_mm"])
-        twin = next((row for row in rows if row.get("_stem") == stem[1] and row["material"] == item["material"]
+        alike = saw if not saw.get("left_and_right_differ") else None
+        twin = next((row for row in rows if row.get("_stem") and row["material"] == item["material"]
+                     and (row["_stem"] == stem or (alike and row.get("saw") == alike))
                      and _same(row["volume_mm3"], item["volume_mm3"])
                      and all(abs(a - b) < 0.05 for a, b in zip(sorted(row["size_mm"]), size))), None)
         if twin:
             twin["quantity"] += item["quantity"]
             twin["bodies"] += bodies
             twin["_names"].append(item["part_name"])
+            twin["_mixed"] = twin["_mixed"] or twin["_stem"] != stem
         else:
-            rows.append({**item, "_stem": stem[1], "_names": [item["part_name"]], "bodies": bodies})
+            rows.append({**item, "_stem": stem, "_mixed": False, "_names": [item["part_name"]], "bodies": bodies})
     stems = [row.pop("_stem", None) for row in rows]
     for row, stem_name in zip(rows, stems):
-        names = row.pop("_names", [])
+        names, mixed = row.pop("_names", []), row.pop("_mixed", False)
         if stem_name and len(names) == 1:
             if row["part_type"] == "named_part":
                 del row["bodies"]
         elif stem_name:
             # Where leg_5 is longer than the others, "leg" would not tell which are meant.
-            alone = stems.count(stem_name) == 1 and all(other["part_name"] != stem_name for other in rows)
+            alone = not mixed and stems.count(stem_name) == 1 and all(other["part_name"] != stem_name for other in rows)
             row["part_name"] = stem_name if alone else ", ".join(names)
     return rows
 
@@ -849,11 +864,11 @@ def generate_bom(
     listed = {item["part_name"] for item in items}
     for item in items:
         if (row := measured.get(item["part_name"])) and row["quantity"] == 1:
-            item.update({key: row[key] for key in ("size_mm", "volume_mm3") if key in row})
+            item.update({key: row[key] for key in ("size_mm", "volume_mm3", "saw") if key in row})
     for row in solids:
         if row["name"] not in listed and (not has_parts or row["name"] not in row["bodies"]):
             items.append({"part_name": row["name"], "part_type": "body", "material": "",
-                          **{key: row[key] for key in ("quantity", "bodies", "size_mm", "volume_mm3") if key in row}})
+                          **{key: row[key] for key in ("quantity", "bodies", "size_mm", "volume_mm3", "saw") if key in row}})
     if not has_parts and any(row["quantity"] > 1 for row in solids):
         warnings.append({"kind": "equal_bodies", "message":
                          "Bodies with equal volume and area count as one part. Check left and right-hand parts."})
@@ -902,7 +917,7 @@ def generate_bom(
 
     merged = _merge_numbered(list(deduped.values()))
     if len(merged) < len(deduped):
-        warnings.append({"kind": "equal_parts", "message": "Numbered parts of equal size and volume are one line. "
+        warnings.append({"kind": "equal_parts", "message": "Equal bars and numbered parts of equal size and volume are one line. "
                          "Check left and right-hand parts."})
     # Bought parts that nobody modelled, such as the screws.
     bom = [*merged, *({"part_type": "standard_part", "standard_part": True, "source_library": "added", **item}

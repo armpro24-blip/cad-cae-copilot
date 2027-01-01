@@ -65,6 +65,7 @@ def _source(settings: Any, project_id: str, options: dict[str, Any]) -> tuple[Pa
 
 def _parts(settings: Any, project_id: str, material: str | None, topology: dict[str, Any]) -> list[dict[str, Any]]:
     """The rows of ``generate_bom`` in its order, each with the boxes that tell its solids apart."""
+    from .bar_cuts import saw_line
     from .standards_bridge import generate_bom
 
     listed = generate_bom(settings, project_id, None, material=material)
@@ -77,6 +78,7 @@ def _parts(settings: Any, project_id: str, material: str | None, topology: dict[
         bodies = item.get("bodies") or [item["part_name"]]
         boxes = [e["bounding_box"] for e in solids if e.get("id") in bodies or e.get("name") in bodies]
         parts.append({"quantity": item["quantity"], "name": item["part_name"], "size_mm": item.get("size_mm") or [],
+                      "saw": saw_line(item["saw"]) if item.get("saw") else None,
                       "material": item.get("material") or material, "weight_kg": item.get("unit_weight_kg"),
                       "boxes": boxes})
     if not any(part["boxes"] for part in parts):

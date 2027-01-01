@@ -703,7 +703,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     if info.get("hole_table") and not holes:
         raise ValueError("The part has no hole along X, Y or Z to list. Leave hole_table out.")
     columns, rows = PART_COLUMNS, [
-        (i, p["quantity"], p["name"], " x ".join(f"{s:g}" for s in p["size_mm"]), p["material"],
+        (i, p["quantity"], p["name"], p.get("saw") or " x ".join(f"{s:g}" for s in p["size_mm"]), p["material"],
          "" if p["weight_kg"] is None else f"{p['weight_kg']:.3g}") for i, p in enumerate(parts, 1)]
     if holes:
         columns, rows = HOLE_COLUMNS, [
@@ -713,6 +713,8 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     lines = [line for note in info.get("notes") or [] for line in textwrap.wrap(note, 80)]
     if holes:
         lines.append(f"Holes: X to the right and Y up from the {info['hole_table'].replace('_', ' ')} corner of each view.")
+    if any("°" in (p.get("saw") or "") for p in parts):
+        lines.append("Saw angles are measured off a square cut, lengths from tip to tip.")
     lines += ["Without a dimension on this sheet:", *missing] if missing else []
     scale, picture = _layout(views, sheet, third_angle, (3.6 * len(lines) + 4 if lines else 2) + table)
     k = 1 / scale
