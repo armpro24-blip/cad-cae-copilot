@@ -1342,3 +1342,12 @@ result = Compound(children=[plate, pin, far])"""
     # A pin of 10 mm stands 1 mm deep in the plate: 25 pi mm3.
     assert "1. plate and pin</strong>, 78.5 mm³<br>X -5 to 5, Y -5 to 5, Z 4 to 5 mm" in page
     assert page.count('alt="Overlap ') == 1 and "plate and far" in page
+
+
+def test_a_list_item_keeps_its_second_line() -> None:
+    """A sprocket calculation showed its results above the formulas they belong to."""
+    from app.engineering_report import _render_markdown_subset
+
+    shown = _render_markdown_subset("Given\n- X = 2a/p + 42\n  = 106.4 links\n- a = 2*3*4, *about* 24 mm\nDone", "<br>")
+    assert shown.split("\n") == ["<p>Given</p>", "<ul><li>X = 2a/p + 42<br>= 106.4 links</li><li>a = 2*3*4, <em>about</em> 24 mm</li></ul>",
+                                 "<p>Done</p>"]

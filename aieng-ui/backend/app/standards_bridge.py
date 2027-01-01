@@ -954,11 +954,14 @@ def generate_bom(
     bom = list(merged)
     for extra in extra_items or []:
         bought = {"part_type": "standard_part", "standard_part": True, "source_library": "added", **extra}
-        if modelled := next((item for item in merged if item["part_name"] == extra["part_name"]), None):
+        if modelled := next((item for item in merged if extra["part_name"] in (item["part_name"], *item.get("bodies", ()))), None):
             if extra["quantity"] != modelled["quantity"]:
                 warnings.append({"kind": "quantity_from_model", "message":
                                  f"The model has {modelled['quantity']} x {extra['part_name']}, not {extra['quantity']}. The list keeps the model's number."})
-            modelled.update(bought, quantity=modelled["quantity"])
+            # The weight came from the material given for the parts that are made.
+            if extra.get("material", modelled["material"]) != modelled["material"]:
+                modelled.pop("unit_weight_kg", None)
+            modelled.update(bought, part_name=modelled["part_name"], quantity=modelled["quantity"])
         else:
             bom.append(bought)
     total_parts = sum(i["quantity"] for i in bom)

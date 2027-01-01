@@ -170,7 +170,7 @@ def test_chamfers_and_shoulder_fillets_of_a_shaft_are_dimensioned() -> None:
     assert "2 x 26.57%%d" in callouts(uneven)[0]["front"]
     # A long taper is no chamfer, and a fillet inside a bore is not visible from outside.
     texts, missing = callouts(Cylinder(10, 20) + Pos(0, 0, 25) * Cone(10, 5, 30))
-    assert missing == ["1 conical face(s)"]
+    assert not missing and "CONE %%c20 TO %%c10 x 30" in set().union(*texts.values())
     pot = Cylinder(20, 20) - Pos(0, 0, 5) * Cylinder(10, 10)
     floor = min((e for e in pot.edges().filter_by(GeomType.CIRCLE) if abs(e.radius - 10) < 1e-6), key=lambda e: e.arc_center.Z)
     texts, missing = callouts(fillet([floor], 2))
@@ -530,6 +530,7 @@ def test_one_part_of_an_assembly_gets_its_own_drawing(workbench, tmp_path) -> No
     assert drawn(part="brace", parts_list=True)["code"] == "drawing_failed"
 
     # The drawings of parts do not follow an edit, and the edit says so.
+    assert "drawing" not in runtime.invoke_tool("cad.execute_build123d", {"project_id": project_id, "code": JIG})  # the same parts
     edited = runtime.invoke_tool("cad.execute_build123d", {"project_id": project_id, "code": JIG.replace("90, 16", "95, 16")})
     assert edited["drawing"]["status"] == "check_part_drawings" and "part-Jig_Plate" in edited["drawing"]["message"]
 
@@ -869,6 +870,63 @@ result -= [Pos(s * 15, 0, 90) * Box(10, 40, 10) for s in (1, -1)]
     lengths = [size for sizes in drawn["dimensions_mm"].values() for size in sizes]
     assert 16.5 in lengths and 22.5 not in lengths, drawn["dimensions_mm"]
     assert 20.0 in lengths and not {6.0, 26.0} & set(lengths), drawn["dimensions_mm"]  # across the two flats
+
+
+def test_cones_and_evenly_spaced_gaps_are_dimensioned(workbench) -> None:
+    """The drafted walls of a casting had no diameter; every gap of a sprocket got its own two distances."""
+    casting = _project("""
+from build123d import *
+result = Cone(50, 48, 30, align=(Align.CENTER, Align.CENTER, Align.MIN)) - Cone(20, 21, 30, align=(Align.CENTER, Align.CENTER, Align.MIN))
+""", "Casting")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": casting})["drawing"]
+    assert set(drawn["callouts"]) == {"CONE Ø100 TO Ø96 x 30", "FROM THIS SIDE: CONE Ø42 TO Ø40 x 30 THRU"}
+    assert not drawn["not_dimensioned"]
+    knob = _project("""
+from build123d import *
+result = Cylinder(40, 12) - Cylinder(6, 12) - PolarLocations(40, 7) * Cylinder(8, 12)
+""", "Knob")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": knob})["drawing"]
+    assert "7x R8 ON Ø80" in drawn["callouts"], drawn["callouts"]
+    assert len(drawn["dimensions_mm"]["top"]) <= 2, drawn["dimensions_mm"]
+
+
+def test_a_material_that_names_its_parts_is_theirs_alone(workbench) -> None:
+    project_id = _project("""
+from build123d import *
+frame = Box(100, 60, 10); frame.label = "frame"
+flange = Pos(0, 0, 10) * Box(40, 40, 10); flange.label = "flange"
+cups = [Pos(x, 0, -15) * Cylinder(8, 20) for x in (-30, 30)]
+for i, cup in enumerate(cups, 1):
+    cup.label = f"cup_{i}"
+result = Compound(children=[frame, flange, *cups])
+""", "Gripper")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {
+        "project_id": project_id, "parts_list": True, "material": "6061 (frame, flange)"})["drawing"]
+    _, texts = _sheet(drawn["dxf_path"])
+    assert sum("6061" in t for t in texts) == 3, texts  # the two parts and the title block
+    listed = runtime.invoke_tool("generate_bom", {
+        "project_id": project_id, "material": "Al6061-T6",
+        "extra_items": [{"part_name": "cup_1", "quantity": 2, "designation": "Suction cup 50", "material": "NBR"}]})["items"]
+    rows = {item["part_name"]: item for item in listed}
+    assert set(rows) == {"frame", "flange", "cup"} and rows["flange"]["unit_weight_kg"] > 0
+    assert rows["cup"]["material"] == "NBR" and rows["cup"]["quantity"] == 2 and "unit_weight_kg" not in rows["cup"]
+
+
+def test_a_sheet_in_inches(workbench) -> None:
+    """For a customer in the US: decimal inches with three places and no zero before the point."""
+    project_id = _project("""
+from build123d import *
+result = Box(101.6, 50.8, 12.7) - [Pos(x, 0, 0) * Cylinder(6.35, 20) for x in (-38.1, 38.1)]
+""", "Plate")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {
+        "project_id": project_id, "units": "inch", "projection": "third_angle",
+        "fits": [{"diameter_mm": 12.7, "tolerance": "+.002/0"}]})["drawing"]
+    assert drawn["callouts"] == ["2x Ø.500 +.002/0 THRU"] and drawn["overall_size_mm"] == [101.6, 50.8, 12.7]
+    _, texts = _sheet(drawn["dxf_path"])
+    assert any("inch" in t for t in texts), texts
+    shown = {text.dxf.text for dim in ezdxf.readfile(drawn["dxf_path"]).modelspace().query("DIMENSION")
+             for text in dim.get_geometry_block().query("TEXT MTEXT")}
+    assert {"4.000", "2.000", "3.500", "1.000", ".500"} <= {t.strip() for t in shown}, shown
 
 
 def test_a_long_callout_takes_two_lines(workbench) -> None:

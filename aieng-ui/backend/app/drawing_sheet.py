@@ -67,6 +67,17 @@ def _num(value: float) -> str:
     return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
+_inch = False  # set for each sheet by draw()
+
+
+def _len(mm: float) -> str:
+    """A length as the sheet shows it; decimal inches have three places and no zero before the point (ASME Y14.5)."""
+    if not _inch:
+        return _num(mm)
+    text = f"{mm / 25.4:.3f}"
+    return text[1:] if text.startswith("0.") else text
+
+
 @dataclass
 class Round:
     """Cylinder or cone patches sharing one axis line; ``lo``/``hi`` run along it."""
@@ -139,14 +150,14 @@ class Size:
     @property
     def text(self) -> str:
         if self.steps > 1:
-            return self.shown.replace("<>", _num(self.long))
-        return (f"{self.count}x " if self.count > 1 else "") + _num(self.long) + (f" {self.tolerance}" if self.tolerance else "")
+            return self.shown.replace("<>", _len(self.long))
+        return (f"{self.count}x " if self.count > 1 else "") + _len(self.long) + (f" {self.tolerance}" if self.tolerance else "")
 
     @property
     def shown(self) -> str:
         """The text of the dimension entity; <> is the length it measures."""
         if self.steps > 1:
-            return f"{self.steps}x {_num(self.long / self.steps)} (= <>)"
+            return f"{self.steps}x {_len(self.long / self.steps)} (= <>)"
         return self.text if self.tolerance else "<>"
 
 
@@ -333,7 +344,7 @@ def _chamfer(cone: Round, rounds: list[Round]) -> str | None:
         return None
     if below and above and angle > 60:  # the flank of a belt groove, not a broken edge
         return None
-    return f"{_num(long)} x {_num(angle)}%%d"
+    return f"{_len(long)} x {_num(angle)}%%d"
 
 
 def _half_bore(r: Round) -> bool:
@@ -355,7 +366,7 @@ def _fit_applies(fit: dict, diameter: float, concave: bool) -> bool:
 
 def _diameter(diameter: float, concave: bool, fits: list[dict]) -> str:
     """The diameter with the tolerance the user gave for it."""
-    text = f"%%c{_num(diameter)}"
+    text = f"%%c{_len(diameter)}"
     for fit in fits:
         if _fit_applies(fit, diameter, concave):
             text += f" {fit['tolerance']}"
@@ -467,7 +478,7 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                 beside = [c + (one.r - 10 * TOL if i == (axis + 1) % 3 else 0) for i, c in enumerate(centre)]
                 ends = [tuple(z if i == axis else c for i, c in enumerate(beside)) for z in (mouth + way * 10 * TOL, end)]
                 if in_air(ends):
-                    return f"{_diameter(2 * one.r, True, fits)} x {_num(one.hi - one.lo)} DEEP", way
+                    return f"{_diameter(2 * one.r, True, fits)} x {_len(one.hi - one.lo)} DEEP", way
             return None
 
         def in_order(stack: list[Round], from_lo: bool) -> str:
@@ -476,20 +487,20 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
             for r in stack if from_lo else stack[::-1]:
                 long, near, last = r.hi - r.lo, *((r.r_lo, r.r_hi) if from_lo else (r.r_hi, r.r_lo))
                 if not r.is_cone:
-                    steps.append(f"{_thread(2 * r.r, threads)}{_diameter(2 * r.r, True, fits)} x {_num(long)}")
+                    steps.append(f"{_thread(2 * r.r, threads)}{_diameter(2 * r.r, True, fits)} x {_len(long)}")
                 elif last < TOL:
                     steps.append("DRILL TIP")
                 elif max(long, abs(near - last)) <= r.r / 4:
-                    steps.append(f"{_num(long)} x {_num(math.degrees(math.atan2(abs(near - last), long)))}%%d")
+                    steps.append(f"{_len(long)} x {_num(math.degrees(math.atan2(abs(near - last), long)))}%%d")
                 else:
-                    steps.append(f"CONE %%c{_num(2 * near)} TO %%c{_num(2 * last)} x {_num(long)}")
+                    steps.append(f"CONE %%c{_len(2 * near)} TO %%c{_len(2 * last)} x {_len(long)}")
             return ", ".join(steps)
 
         def through(stack: list[Round]) -> str:
             """A bore one can look through."""
             bores = [r for r in stack if not r.is_cone]
             key = next((keyways[id(r)] for r in bores if id(r) in keyways), None)
-            keyed = (f", KEYWAY {_diameter(key[0], True, fits).removeprefix('%%c')}, {_num(key[1])} OVER BORE") if key else ""
+            keyed = (f", KEYWAY {_diameter(key[0], True, fits).removeprefix('%%c')}, {_len(key[1])} OVER BORE") if key else ""
             ends = [r for r in stack if r.is_cone]
             same = len(ends) == 2 and ends[0] is stack[0] and ends[1] is stack[-1] and all(
                 abs(a - b) < TOL for a, b in ((ends[0].hi - ends[0].lo, ends[1].hi - ends[1].lo),
@@ -513,7 +524,7 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                                    and math.dist([v for i, v in enumerate(tip) if i != r.axis],
                                                  [v for i, v in enumerate(r.centre) if i != r.axis]) <= r.r + TOL for r in rounds)):
                     continue
-                sizes = [f"{_thread(2 * r.r, threads)}{_diameter(2 * r.r, True, fits)} x {_num(abs((r.hi if way < 0 else r.lo) - face))} DEEP"
+                sizes = [f"{_thread(2 * r.r, threads)}{_diameter(2 * r.r, True, fits)} x {_len(abs((r.hi if way < 0 else r.lo) - face))} DEEP"
                          for r in inward]
                 return f"{', '.join(sizes)} INTO CROSS HOLE", way
             return None
@@ -598,6 +609,11 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
             if not cylinders or None in (open_lo, open_hi) or not (open_lo or open_hi):
                 if found := recess(stack):
                     holes.append((stack, *found))
+                elif None not in (open_lo, open_hi) and (open_lo or open_hi) and clear(
+                        outside[0] if open_lo else lo, outside[1] if open_hi else hi):  # the drafted hole of a casting
+                    near = from_low[axis] if open_lo and open_hi else open_lo
+                    holes.append((stack, f"FROM {'THIS' if near == from_low[axis] else 'FAR'} SIDE: {in_order(stack, near)}"
+                                  + (" THRU" if open_lo and open_hi else " DEEP"), 0))
                 else:
                     unclear += 1
                 continue
@@ -645,12 +661,12 @@ def _holes(shape, rounds: list[Round], threads: list[dict] = (), fits: list[dict
                 return r.hi - lo if open_lo else hi - r.lo
 
             text = f"{_thread(2 * drill.r, threads)}{_diameter(2 * drill.r, True, fits)} " + (
-                "THRU" if open_lo and open_hi else f"x {_num(depth(drill))} DEEP")
+                "THRU" if open_lo and open_hi else f"x {_len(depth(drill))} DEEP")
             for bore in cylinders[1:]:
-                text += f", {_thread(2 * bore.r, threads) or 'CBORE '}{_diameter(2 * bore.r, True, fits)} x {_num(depth(bore))} DEEP"
+                text += f", {_thread(2 * bore.r, threads) or 'CBORE '}{_diameter(2 * bore.r, True, fits)} x {_len(depth(bore))} DEEP"
             for cone in (r for r in stack if r.is_cone and r.r > drill.r + TOL):
                 angle = 2 * math.degrees(math.atan2(abs(cone.r_hi - cone.r_lo), cone.hi - cone.lo))
-                text += f", CSK %%c{_num(2 * cone.r)} x {_num(angle)}%%d"
+                text += f", CSK %%c{_len(2 * cone.r)} x {_num(angle)}%%d"
             # Which way it opens where that matters: along its axis, against it, or 0 for a plain through hole.
             mouth = 0 if open_lo and open_hi and len(stack) == 1 else (
                 1 if (stack[-1].r_hi > drill.r + TOL if open_lo and open_hi else open_hi) else -1)
@@ -860,16 +876,16 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         _number_holes(holes, views, corner)
     for stack, text, mouth in [] if corner else holes:
         text += _far(by_axis[stack[0].axis], mouth)
-        specs[stack[0].axis, text].append((min((r for r in stack if not r.is_cone), key=lambda r: r.r), text))
+        specs[stack[0].axis, text].append((min([r for r in stack if not r.is_cone] or stack, key=lambda r: r.r), text))
     cones = 0
     # Seen from the side: text -> where each chamfer or fillet sits along and away from its axis.
     breaks: dict[tuple, list[tuple[float, float]]] = defaultdict(list)
     for axis, centre, along, away, radius, faces in [] if bare or seen_rims is not None else _shoulder_radii(shape):
-        breaks[axis, centre, f"R{_num(radius)}"].append((along, away))
+        breaks[axis, centre, f"R{_len(radius)}"].append((along, away))
         freeform -= faces
     for one, other in slots:
         width = _diameter(2 * one.r, True, fits).removeprefix("%%c")
-        specs[one.axis, f"SLOT {width} x {_num(math.dist(one.centre, other.centre) + 2 * one.r)}"].append((one, ""))
+        specs[one.axis, f"SLOT {width} x {_len(math.dist(one.centre, other.centre) + 2 * one.r)}"].append((one, ""))
     in_slot = {id(r) for pair in slots for r in pair}
     rims = [r for r in rounds if r.faces >= 6 and not r.concave and not r.is_cone]  # the tips and roots of teeth
     teeth = {max((o for o in rims if (o.axis, o.centre) == (r.axis, r.centre)), key=lambda o: o.r).faces for r in rims}
@@ -879,6 +895,8 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         if r.is_cone:
             if text := _chamfer(r, rounds):
                 breaks[r.axis, r.centre, text].append(((r.lo + r.hi) / 2, (r.r_lo + r.r_hi) / 2))
+            elif r.complete and not r.concave:
+                specs[r.axis, f"CONE %%c{_len(2 * r.r)} TO %%c{_len(2 * min(r.r_lo, r.r_hi))} x {_len(r.hi - r.lo)}"].append((r, ""))
             else:
                 cones += 1
         elif r.turn > math.pi * 1.01:
@@ -886,11 +904,11 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
                 specs[r.axis, _diameter(2 * r.r, False, fits)].append((r, ""))
         elif r in rims:
             tip = all(r.r >= o.r for o in rims if (o.axis, o.centre) == (r.axis, r.centre))
-            specs[r.axis, f"%%c{_num(2 * r.r)}" + (f" OVER {r.faces} TEETH" if tip else "")].append((r, ""))
+            specs[r.axis, f"%%c{_len(2 * r.r)}" + (f" OVER {r.faces} TEETH" if tip else "")].append((r, ""))
         elif _half_bore(r) and any(_fit_applies(fit, 2 * r.r, True) for fit in fits):
             specs[r.axis, _diameter(2 * r.r, True, fits)].append((r, ""))
         else:
-            specs[r.axis, f"R{_num(r.r)}"].append((r, ""))
+            specs[r.axis, f"R{_len(r.r)}"].append((r, ""))
 
     centres: dict[int, set] = defaultdict(set)
     for (axis, text), group in specs.items():
@@ -901,8 +919,11 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         round_things = {r.centre for (a, _), g in specs.items() if a == axis for r, _ in g if r.turn >= math.tau * 0.99}
         on = _bolt_circle(points, round_things - set(points), view, {c for a, c in round_centres if a == axis}, seen_rims is not None
                           ) if group[0][0].concave and group[0][0].turn >= math.tau * 0.99 and len(points) == len(group) else None
+        if not on and text.startswith("R") and len(points) == len(group) > 4:  # the gaps of a sprocket, the lobes of a knob
+            ring = _bolt_circle(points, round_things - set(points), view, set())
+            on = ring and (*ring[:2], None)
         if on:
-            text += f" ON %%c{_num(2 * on[1])}" + (" BOLT CIRCLE" if on[2] is not None else "") + (f", FIRST AT {_num(on[2])}%%d" if on[2] else "")
+            text += f" ON %%c{_len(2 * on[1])}" + (" BOLT CIRCLE" if on[2] is not None else "") + (f", FIRST AT {_num(on[2])}%%d" if on[2] else "")
         view.callouts.append(Callout(count + text, points, group[0][0].r, mark, on and on[:2]))
         if on:
             continue  # the circle locates them
@@ -1106,7 +1127,7 @@ def _hole_rows(holes: list[dict]) -> list[tuple]:
                 if abs(last[key] - first[key]) > 0.01:
                     places[i] += f" to {_place(last[key])}"
                     step = abs(last[key] - first[key]) / (len(line) - 1)
-            size = f"{len(line)}x {size}, PITCH {_num(step)}"
+            size = f"{len(line)}x {size}, PITCH {_len(step)}"
         rows.append((name, first["view"], *places, size))
     return rows
 
@@ -1501,7 +1522,7 @@ def _lay_flat(msp, text, bent: tuple, flat: View, room: tuple, k: float, own: fl
         if not bend:
             continue
         said = next(lines)
-        label = f"{said['direction'].upper()} {_num(said['angle_deg'])}%%d R{_num(said['inner_radius_mm'])}"
+        label = f"{said['direction'].upper()} {_num(said['angle_deg'])}%%d R{_len(said['inner_radius_mm'])}"
         a, b = new.dxf.start, new.dxf.end
         if math.dist(a, b) < (_text_width(label) * 2.5 / TEXT + 2) * k:
             continue
@@ -1512,7 +1533,7 @@ def _lay_flat(msp, text, bent: tuple, flat: View, room: tuple, k: float, own: fl
         inwards = _dot(up, (middle[0] - centre[0], middle[1] - centre[1])) >= 0
         off = (0.8 if inwards else -3.3) * k
         text((centre[0] + off * up[0], centre[1] + off * up[1]), label, 2.5, layer="DIMENSIONS", align="CENTER", turn=turn)
-    size = {"dimlfac": 1 / ratio}
+    size = {"dimlfac": (1 / 25.4 if _inch else 1) / ratio}
     far = tuple(c + s * ratio for c, s in zip(at, flat.hi))
     msp.add_linear_dim(base=(at[0], at[1] - 6 * k), p1=at, p2=(far[0], at[1]), dimstyle="WORKSHOP", override=size, dxfattribs=on).render()
     msp.add_linear_dim(base=(at[0] - 6 * k, at[1]), p1=at, p2=(at[0], far[1]), angle=90, dimstyle="WORKSHOP", override=size, dxfattribs=on).render()
@@ -1524,6 +1545,11 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     import ezdxf
     from build123d import Axis, ExportDXF, LineType, Location, import_step
 
+    global _inch
+    _inch = info.get("units") == "inch"
+    unit = "in" if _inch else "mm"
+    if _inch and (info.get("inspection") or info.get("welds")):
+        raise ValueError("The test sheet and weld symbols are in mm. Leave out units, or inspection and welds.")
     shape = import_step(step)
     if not shape.solids():
         raise ValueError("The geometry has no solid to draw.")
@@ -1581,7 +1607,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         across = views[0] if cut is not views[0] else views[1]
         across.first = (FIRST, FIRST + 5) if abs(across.up[cut.axis]) > 0.5 else (FIRST + 5, FIRST)
     columns, rows = PART_COLUMNS, [
-        (i, p["quantity"], p["name"], p.get("saw") or " x ".join(f"{s:g}" for s in p["size_mm"]), p["material"],
+        (i, p["quantity"], p["name"], not _inch and p.get("saw") or " x ".join(_len(s) if _inch else f"{s:g}" for s in p["size_mm"]), p["material"],
          "" if p["weight_kg"] is None else f"{p['weight_kg']:.3g}") for i, p in enumerate(parts, 1)]
     if holes:
         columns, rows = HOLE_COLUMNS, _hole_rows(holes)[::-1]
@@ -1597,7 +1623,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
              for line in _wrapped(note)]
     if holes:
         lines.append(f"Holes: X to the right and Y up from the {info['hole_table'].replace('_', ' ')} corner of each view.")
-    if any("°" in (p.get("saw") or "") for p in parts):
+    if not _inch and any("°" in (p.get("saw") or "") for p in parts):
         lines.append("Saw angles are measured off a square cut, lengths from tip to tip.")
     if info.get("part"):
         lines.append(f"Quantity: {info['part']['quantity']}")
@@ -1610,7 +1636,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     flat = None
     if bent:
         said = bent[0]["sheet"]
-        lines.append(f"Sheet {_num(said['thickness_mm'])} mm thick. Flat pattern with K factor {said['k_factor']:g}; UP is towards the reader.")
+        lines.append(f"Sheet {_len(said['thickness_mm'])} {unit} thick. Flat pattern with K factor {said['k_factor']:g}; UP is towards the reader.")
         flat = View("flat", *TOP)
         flat.lo, flat.hi = (0.0, 0.0), tuple(said["size_mm"])
     lines += ["Without a dimension on this sheet:", *missing] if missing else []
@@ -1708,7 +1734,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     dimstyle = doc.dimstyles.add("WORKSHOP")
     dimstyle.update_dxf_attribs(dict(
         dimtxsty="NOTE", dimtxt=TEXT, dimasz=3.0, dimexe=1.5, dimexo=1.0, dimgap=1.0, dimscale=k,
-        dimtad=1, dimdec=2, dimzin=8, dimdsep=ord("."), dimtih=0, dimtoh=0, dimlwd=18, dimlwe=18))
+        dimtad=1, dimdec=3 if _inch else 2, dimzin=4 if _inch else 8, dimlfac=1 / 25.4 if _inch else 1, dimdsep=ord("."), dimtih=0, dimtoh=0, dimlwd=18, dimlwe=18))
     on = {"layer": "DIMENSIONS"}
 
     def text(at, value, height=TEXT, layer="SHEET", align="LEFT", turn=0.0):
@@ -1871,6 +1897,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         msp.add_circle(spot, BALLOON * k, dxfattribs=on)
         msp.add_text(str(item), height=TEXT * k, dxfattribs={"layer": "DIMENSIONS", "style": "NOTE"}).set_placement(
             spot, align=TextEntityAlignment.MIDDLE_CENTER)
+    columns = tuple((head.replace("(mm)", f"({unit})"), wide) for head, wide in columns)
     _table(msp, text, sheet, k, columns, rows)
     _table(msp, text, sheet, k, *sizes, under)
     _title_block(msp, text, sheet, k, {**info, **fields}, scale, third_angle, lines, table)
@@ -1880,6 +1907,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         "scale": f"{_num(scale)}:1" if scale >= 1 else f"1:{_num(k)}",
         "sheet": sheet,
         "projection": "third_angle" if third_angle else "first_angle",
+        **({"units": "inch: callouts and the sheet; fields ending in _mm stay mm"} if _inch else {}),
         "overall_size_mm": [round(b - a, 3) for a, b in zip(*box)],
         "dimensions_mm": dict(measured),
         "callouts": [_plain(c.text) for v in views for c in v.callouts],
@@ -1951,7 +1979,7 @@ def _wrapped(note: str) -> list[str]:
 
 
 def _place(value: float) -> str:
-    return f"{value:.3f}".rstrip("0").rstrip(".")
+    return _len(value) if _inch else f"{value:.3f}".rstrip("0").rstrip(".")
 
 
 def _balloons(shape, parts: list[dict], eye, centre, on_sheet, aside: float, middle, picture, k: float) -> list[tuple]:
@@ -2044,7 +2072,7 @@ def _title_block(msp, text, sheet, k, info, scale, third_angle, lines, above: fl
         [("Material", info.get("material"), 70), ("General tolerance", info.get("general_tolerance"), 70),
          ("Scale", ratio, 40)],
         [("Drawn by", info.get("drawn_by"), 50), ("Date", info.get("date"), 40),
-         ("Model revision", info.get("revision"), 50), ("Sheet / unit", f"{sheet} / mm", 40)],
+         ("Model revision", info.get("revision"), 50), ("Sheet / unit", f"{sheet} / {'inch' if _inch else 'mm'}", 40)],
         [("Projection", "Third angle" if third_angle else "First angle", 50),
          ("Status", "Automatic drawing. Check before manufacture.", 130)],
     ]

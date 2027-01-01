@@ -429,7 +429,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "cad.generate_drawing",
         _tool_cad_generate_drawing,
         description=(
-            "Write auto-updating PDF/DXF workshop drawing with dimensions and hole positions, or assembly "
+            "Write auto-updating PDF/DXF workshop drawing, or assembly "
             "instructions with pictures, to drawings/. Disclose not_dimensioned. No GD&T."
         ),
         input_schema=_schema("cad.generate_drawing"),

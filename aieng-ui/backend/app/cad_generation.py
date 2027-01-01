@@ -416,7 +416,6 @@ def _aieng_standard_part_canonical(module, class_name, label):
         ("bearing", "bearing"),
         ("gear", "gear"),
         ("thread", "thread"),
-        ("flange", "flange"),
     ):
         if needle in class_text:
             return canonical
@@ -2658,7 +2657,6 @@ def _canonical_standard_type_from_text(text: str) -> str | None:
         ("bearing", "bearing"),
         ("gear", "gear"),
         ("thread", "thread"),
-        ("flange", "flange"),
     )
     for needle, canonical in checks:
         if needle in lower:
