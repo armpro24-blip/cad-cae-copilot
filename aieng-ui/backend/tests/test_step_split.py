@@ -268,6 +268,18 @@ def test_split_omitted_relationship_names(assembly):
     assert _split(source, out) == expected
 
 
+def test_split_insufficient_embedded_solids(assembly):
+    source, out = assembly
+    data = source.read_bytes()
+    solid = re.search(rb"(#\d+) = MANIFOLD_SOLID_BREP[^;]*;", data)
+    source.write_bytes(data.replace(solid[0], b"").replace(b"," + solid[1] + b")", b")"))
+    assert _split(source, out)["problems"] == [
+        "Insufficient embedded STEP solids: found 1 for 2 leaf part definitions. "
+        "Re-export the assembly with complete solid geometry for every part."
+    ]
+    assert not list(out.iterdir())
+
+
 @pytest.mark.parametrize(("pattern", "replacement", "message"), [
     (rb"ITEM_DEFINED_TRANSFORMATION\('','',#\d+", b"ITEM_DEFINED_TRANSFORMATION($,$,#99999", "Invalid STEP assembly"),
     (rb"ITEM_DEFINED_TRANSFORMATION\('','',", b"ITEM_DEFINED_TRANSFORMATION(42,$,", "Unresolved"),
