@@ -314,7 +314,7 @@ def test_what_cannot_be_dimensioned_is_said_on_the_sheet(workbench) -> None:
 from build123d import *
 with BuildPart() as p:
     Box(60, 40, 20)
-    chamfer(p.edges().filter_by(Axis.Y).group_by(Axis.Z)[-1][0], 5)
+    chamfer(p.edges().filter_by(Axis.Y).group_by(Axis.Z)[-1][0], 10 / 3)  # its ends are no round numbers
     with Locations((0, 0, 10)):
         Sphere(6)
 result = p.part
@@ -751,6 +751,48 @@ result = Compound(children=[*parts, top])
     assert not any("No item number" in w for w in drawn["warnings"]), drawn["warnings"]
     alone = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "part": "leg"})
     assert alone["drawing"]["overall_size_mm"] == [40.0, 40.0, 200.0], alone
+
+
+def test_a_gusset_is_dimensioned_where_its_slope_ends(workbench) -> None:
+    """A motor bracket went out with two gussets whose legs nobody could read off."""
+    project_id = _project("""
+from build123d import *
+wall = Box(20, 200, 300, align=(Align.MIN, Align.CENTER, Align.MAX))
+shelf = Box(270, 200, 20, align=(Align.MIN, Align.CENTER, Align.MAX))
+rib = Pos(20, 5, -20) * extrude(Plane.XZ * make_face(Polyline((0, 0), (200, 0), (0, -120), close=True)), 10)
+result = wall + shelf + rib
+""", "Bracket")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id})["drawing"]
+    assert {220.0, 160.0} <= set(drawn["dimensions_mm"]["front"]) and drawn["not_dimensioned"] == [], drawn
+
+
+def test_an_assembly_gives_the_places_of_its_holes(workbench) -> None:
+    """The 1500 mm between the lower eyes of a lifting beam were neither drawn nor reported."""
+    project_id = _project("""
+from build123d import *
+beam = Box(1700, 80, 120); beam.label = "beam"
+parts = [beam]
+for name, x, z, wide in (("low_1", -750, -90, 60), ("low_2", 750, -90, 64), ("top", 0, 90, 100)):
+    eye = Pos(x, 0, z) * (Box(wide, 12, 60) - Rot(90, 0, 0) * Cylinder(8, 20))
+    eye.label = name
+    parts.append(eye)
+for i, x in enumerate((-400, -200, 200, 400)):
+    pad = Pos(x, 0, 62) * Box(50 + i, 60, 4); pad.label = f"pad{'abcd'[i]}"; parts.append(pad)
+result = Compound(children=parts)
+""", "Beam")
+    drawn = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "parts_list": True})["drawing"]
+    assert {100.0, 850.0, 1600.0, 1700.0} <= set(drawn["dimensions_mm"]["front"]), drawn["dimensions_mm"]
+
+
+def test_a_shaft_is_drawn_lying(workbench) -> None:
+    project_id = _project("""
+from build123d import *
+result = Cylinder(20, 300) + Pos(0, 0, 20) * Cylinder(25, 200)
+""", "Shaft")
+    asked = {"project_id": project_id, "fits": [{"diameter_mm": 200, "tolerance": "+0.1/0", "axis": "Z"}]}
+    drawn = runtime.invoke_tool("cad.generate_drawing", asked)["drawing"]
+    assert drawn["overall_size_mm"] == [300.0, 50.0, 50.0] and "lies_along" in drawn, drawn
+    assert drawn["toleranced_lengths"][0]["view"] == "front"
 
 
 def test_item_numbers_do_not_cover_each_other() -> None:
