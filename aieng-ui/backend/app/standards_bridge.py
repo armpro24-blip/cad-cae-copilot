@@ -698,7 +698,9 @@ def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for item in items:
         stem = re.fullmatch(r"(.*[^\W\d_])[ _-]*\d+", item["part_name"])
-        if item["part_type"] != "named_part" or not stem or not {"size_mm", "volume_mm3"} <= item.keys():
+        bodies = item.get("bodies") or [item["part_name"]]
+        unnamed = item["part_type"] == "body" and item["part_name"] in bodies
+        if item["part_type"] not in ("named_part", "body") or unnamed or not stem or not {"size_mm", "volume_mm3"} <= item.keys():
             rows.append(item)
             continue
         size = sorted(item["size_mm"])
@@ -707,17 +709,20 @@ def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
                      and all(abs(a - b) < 0.05 for a, b in zip(sorted(row["size_mm"]), size))), None)
         if twin:
             twin["quantity"] += item["quantity"]
-            twin["bodies"].append(item["part_name"])
+            twin["bodies"] += bodies
+            twin["_names"].append(item["part_name"])
         else:
-            rows.append({**item, "_stem": stem[1], "bodies": [item["part_name"]]})
+            rows.append({**item, "_stem": stem[1], "_names": [item["part_name"]], "bodies": bodies})
     stems = [row.pop("_stem", None) for row in rows]
     for row, stem_name in zip(rows, stems):
-        if stem_name and len(row["bodies"]) == 1:
-            del row["bodies"]
+        names = row.pop("_names", [])
+        if stem_name and len(names) == 1:
+            if row["part_type"] == "named_part":
+                del row["bodies"]
         elif stem_name:
             # Where leg_5 is longer than the others, "leg" would not tell which are meant.
             alone = stems.count(stem_name) == 1 and all(other["part_name"] != stem_name for other in rows)
-            row["part_name"] = stem_name if alone else ", ".join(row["bodies"])
+            row["part_name"] = stem_name if alone else ", ".join(names)
     return rows
 
 

@@ -1,6 +1,7 @@
 """Workshop drawing and PDF report, through the tools and routes their callers use."""
 from __future__ import annotations
 
+import csv
 import re
 from pathlib import Path
 
@@ -119,7 +120,7 @@ def test_a_fit_goes_on_the_shaft_or_the_hole_it_is_written_for(workbench) -> Non
 
     seat = {"diameter_mm": 25, "tolerance": "k5"}
     _, texts = _sheet(draw(seat, {"diameter_mm": 10, "tolerance": "H7"})["drawing"]["dxf_path"])
-    assert {"2x %%c25 k5", "%%c10 H7 x 10 DEEP", "%%c30", "%%c8 x 10 DEEP"} <= set(texts)
+    assert {"2x %%c25 k5", "%%c10 H7 x 10 DEEP", "%%c30", "%%c8 x 10 DEEP, FROM FAR SIDE"} <= set(texts)
     _, texts = _sheet(draw({"diameter_mm": 30, "tolerance": "\u00b10.02"})["drawing"]["dxf_path"])
     assert "%%c30 \u00b10.02" in texts and "2x %%c25" in texts
     # Roughness is refused here: agents wrote a flat face's Ra on the diameter of its rim.
@@ -256,7 +257,7 @@ def test_trimmed_bore_is_not_a_through_hole_or_a_shorter_blind_hole() -> None:
     for part, expected in ((blind, "%%c4 x 9 DEEP"), (stepped, "%%c4 x 9 DEEP, CBORE %%c8 x 5 DEEP")):
         holes, unclear = _holes(part, _rounds(part)[0])
         assert not unclear
-        assert [text for _, text in holes] == [expected]
+        assert [text for _, text, _ in holes] == [expected]
 
 
 def test_separate_coaxial_holes_keep_their_callouts() -> None:
@@ -271,7 +272,7 @@ def test_separate_coaxial_holes_keep_their_callouts() -> None:
     ):
         holes, unclear = _holes(part, _rounds(part)[0])
         assert not unclear
-        assert {text for _, text in holes} == expected
+        assert {text for _, text, _ in holes} == expected
 
 
 def test_what_cannot_be_dimensioned_is_said_on_the_sheet(workbench) -> None:
@@ -335,3 +336,82 @@ def test_report_pdf(workbench, monkeypatch, tmp_path) -> None:
     assert report["format"] == "html" and Path(report["report_path"]).exists()
     assert "Chrome" in report["warnings"][0]
     assert workbench.get(f"/api/projects/{project_id}/report.pdf").status_code == 503
+
+
+FRAME = """
+from build123d import *
+def tube(x, y, z):
+    return Box(x, y, z) - Box(x - 6 if x == 40 else x, y - 6 if y == 40 else y, z - 6 if z == 40 else z)
+legs = [Pos(x, 0, 100) * tube(40, 40, 200) for x in (-130, 130)]
+for i, leg in enumerate(legs, 1):
+    leg.label = f"leg_{i}"
+rail = Pos(0, 0, 180) * tube(220, 40, 40)
+rail.label = "rail"
+pin = Pos(0, 0, 180) * Box(20, 20, 20)
+pin.label = "pin"
+result = Compound(children=[*legs, rail, pin])
+result.label = "frame"
+"""
+
+
+def test_an_assembly_sheet_lists_its_parts_with_item_numbers(workbench, tmp_path) -> None:
+    """A welder asked for a parts list and got a sheet without one, full of inner tube walls."""
+    project_id = _project(FRAME, "Frame")
+    wanted = tmp_path / "welder" / "frame A.pdf"
+    made = runtime.invoke_tool("cad.generate_drawing", {
+        "project_id": project_id, "parts_list": True, "material": "S235", "output_path": str(wanted)})
+    assert made["user_files"] == [str(wanted), str(wanted.with_suffix(".dxf"))]
+    drawing = made["drawing"]
+    assert [(p["item"], p["name"], p["quantity"]) for p in drawing["parts_list"]] == [
+        (1, "leg", 2), (2, "rail", 1), (3, "pin", 1)]
+    sizes, texts = _sheet(str(wanted.with_suffix(".dxf")))
+    assert {"leg", "40 x 40 x 200", "rail", "220 x 40 x 40", "S235"} <= set(texts)
+    # Where parts start and end, not the 3 mm walls. The pin inside the rail is not seen, and the sheet's maker is told.
+    assert {300.0, 260.0, 40.0, 200.0, 160.0} <= set(sizes) and not {3.0, 37.0, 197.0} & set(sizes)
+    assert [w for w in drawing["warnings"] if w.endswith(": 3.")]
+    numbered = [t for t in ezdxf.readfile(wanted.with_suffix(".dxf")).modelspace().query("TEXT[layer=='DIMENSIONS']")]
+    assert sorted(t.dxf.text for t in numbered) == ["1", "2"]
+
+    refused = runtime.invoke_tool("cad.generate_drawing", {"project_id": project_id, "output_path": "frame.pdf"})
+    assert refused["code"] == "invalid_output_path"
+
+
+DRILLED = """
+from build123d import *
+plate = Box(120, 80, 12)
+for x, y in ((-50, -30), (50, -30), (-50, 30), (50, 30)):
+    plate -= Pos(x, y, 0) * Cylinder(4.5, 12)
+plate -= Pos(20, 10, 3) * Cylinder(5, 6)
+plate -= Pos(-20, -10, -4) * Cylinder(4, 4)
+plate -= Cylinder(8, 12) + Pos(0, 0, -4) * Cylinder(12, 4)
+plate -= Pos(-50, 5, 0) * Rotation(0, 90, 0) * Cylinder(2.5, 20)
+result = plate
+"""
+
+
+def test_a_hole_table_counts_from_the_corner_the_workshop_uses(workbench, tmp_path) -> None:
+    """Zero at one corner, signs as that view shows them, and holes that open on the other side are named."""
+    project_id = _project(DRILLED, "Drilled plate")
+
+    def listed(corner):
+        made = runtime.invoke_tool("cad.generate_drawing", {
+            "project_id": project_id, "hole_table": corner, "output_path": str(tmp_path / f"{corner}.pdf")})
+        return made, {h["hole"]: (h["view"], h["x_mm"], h["y_mm"], h["size"]) for h in made["drawing"]["hole_table"]}
+
+    made, holes = listed("lower_left")
+    assert holes == {
+        "A1": ("top", 10, 10, "Ø9 THRU"), "A2": ("top", 10, 70, "Ø9 THRU"),
+        "A3": ("top", 110, 10, "Ø9 THRU"), "A4": ("top", 110, 70, "Ø9 THRU"),
+        "B1": ("top", 60, 40, "Ø16 THRU, CBORE Ø24 x 4 DEEP, FROM FAR SIDE"), "C1": ("top", 80, 50, "Ø10 x 6 DEEP"),
+        "D1": ("top", 40, 30, "Ø8 x 4 DEEP, FROM FAR SIDE"),
+        # Seen from the left the far edge of the plate is on the left.
+        "E1": ("side", 35, 6, "Ø5 x 20 DEEP"),
+    }
+    assert [Path(p).suffix for p in made["user_files"]] == [".pdf", ".dxf", ".csv"]
+    with open(made["user_files"][2], encoding="utf-8-sig", newline="") as table:
+        rows = list(csv.DictReader(table))
+    assert (rows[3]["hole"], rows[3]["x_mm"], rows[3]["y_mm"]) == ("A4", "110.0", "70.0")
+    sizes, texts = _sheet(made["user_files"][1])
+    assert sizes == [12, 80, 120] and {"A4", "110", "Ø9 THRU".replace("Ø", "%%c")} <= set(texts)
+
+    assert listed("upper_right")[1]["C1"] == ("top", -40, -30, "Ø10 x 6 DEEP")

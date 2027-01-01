@@ -101,7 +101,7 @@ _SUPPORT_PROPERTIES = {
     "type": {
         "type": "string", "enum": ["fixed", "sliding", "symmetry", "hinge"],
         "description": (
-            "Sliding restrains normal only. Symmetry: cut plane, apply half-model load. Hinge: bore "
+            "Sliding holds the normal only. Symmetry: cut plane, half the load. Hinge: bore "
             "free to turn, held radially and axially."
         ),
     },
@@ -128,8 +128,7 @@ _LOAD_PROPERTIES = {
     "type": {
         "type": "string", "enum": ["force", "pressure", "gravity", "torque", "remote_force", "point_force", "bearing"],
         "description": (
-            "Required for bearing (pin force_n against cylinder), point_force (acts at point_mm on the face) or gravity (whole-part acceleration), "
-            "else inferred."
+            "Only for bearing (pin force_n in a bore), point_force (at point_mm on the face) or gravity; else inferred."
         ),
     },
     "torque_n_m": {"type": "number", "description": "Total torque in N·m on the face(s)."},
@@ -1096,6 +1095,10 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
             },
             "notes": {"type": "array", "items": {"type": "string"}, "description": "Sheet text, e.g. Raised face Ra 3.2"},
+            "parts_list": {"type": "boolean", "description": "Assembly: parts table with item numbers on the picture."},
+            "hole_table": {"type": "string", "enum": ["lower_left", "lower_right", "upper_left", "upper_right"],
+                           "description": "X/Y of every hole from this corner, on the sheet and as CSV."},
+            "output_path": {"type": "string", "description": "The user's full path, .pdf. The DXF goes beside it."},
             "fits": {
                 "type": "array",
                 "description": "Tolerance of a diameter. Roughness goes in notes.",
@@ -2324,7 +2327,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["project_id"],
         "description": (
-            "Resolve support/load phrases to topology and save setup, e.g. fix:'bottom', "
+            "Bind supports and loads by phrase and save setup, e.g. fix:'bottom', "
             "load:{at:'rib_main top',force_n:500,direction:'-Z'}."
         ),
         "properties": {
@@ -2338,7 +2341,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "description": "Absolute path of an Abaqus/CalculiX .inp, Nastran .bdf or Ansys ds.dat/.cdb "
                                "made from this part. "
-                               "Supplies material, fix and load. Without it material and fix are required.",
+                               "Supplies material, fix and load. Else give material and fix.",
             },
             "material": {
                 "description": (
@@ -2364,7 +2367,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "description": (
                     "Single or simultaneous list, same-face forces sum. Use at with force_n/direction "
                     "(optional remote point_mm or type bearing), torque_n_m/direction or pressure_mpa, "
-                    "or {type:'gravity'}. Separate cases need separate runs. Omit if unloaded."
+                    "or {type:'gravity'}. One run per load case. Omit if unloaded."
                 ),
                 "properties": _LOAD_PROPERTIES,
                 "items": {"type": "object", "properties": _LOAD_PROPERTIES},

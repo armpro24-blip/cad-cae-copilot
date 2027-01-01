@@ -1,6 +1,7 @@
 """A project's workshop drawing: made from the current geometry, remade when that changes."""
 from __future__ import annotations
 
+import csv
 import json
 import logging
 import os
@@ -19,7 +20,7 @@ from .project_io import get_project, project_dir, resolve_project_path
 
 LOGGER = logging.getLogger(__name__)
 OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "threads",
-           "fits", "notes")
+           "fits", "notes", "parts_list", "hole_table")
 _TIMEOUT_S = 180
 
 
@@ -51,12 +52,36 @@ def _source(settings: Any, project_id: str, options: dict[str, Any]) -> tuple[Pa
             setup = read("simulation/cae_imports/parsed_materials.json").get("materials") or []
             materials = {m["name"] for m in setup if isinstance(m, dict) and m.get("name")}
         crc = zf.getinfo(member).CRC
+        topology = read("geometry/topology_map.json")
     shown = {
         "title": project.get("name") or project_id,
         "material": ", ".join(sorted(materials)) or None,
         **{k: v for k, v in options.items() if k in OPTIONS and v},
     }
+    if options.get("parts_list"):
+        shown["parts"] = _parts(settings, project_id, options.get("material"), topology)
     return package, member, {"geometry": f"{member}:{crc:08x}", "revision": _package_geometry_revision(package), **shown}
+
+
+def _parts(settings: Any, project_id: str, material: str | None, topology: dict[str, Any]) -> list[dict[str, Any]]:
+    """The rows of ``generate_bom`` in its order, each with the boxes that tell its solids apart."""
+    from .standards_bridge import generate_bom
+
+    listed = generate_bom(settings, project_id, None, material=material)
+    if listed["status"] != "ok" and material:  # a material outside the library has no density
+        listed = generate_bom(settings, project_id, None)
+    solids = [e for e in topology.get("entities") or []
+              if e.get("type") == "solid" and not e.get("assembly") and e.get("bounding_box")]
+    parts = []
+    for item in listed.get("items") or []:
+        bodies = item.get("bodies") or [item["part_name"]]
+        boxes = [e["bounding_box"] for e in solids if e.get("id") in bodies or e.get("name") in bodies]
+        parts.append({"quantity": item["quantity"], "name": item["part_name"], "size_mm": item.get("size_mm") or [],
+                      "material": item.get("material") or material, "weight_kg": item.get("unit_weight_kg"),
+                      "boxes": boxes})
+    if not any(part["boxes"] for part in parts):
+        raise DrawingError("The model names no separate parts to list. Leave parts_list out.")
+    return parts
 
 
 def _folder(settings: Any, project_id: str) -> Path:
@@ -96,6 +121,12 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
             lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
             raise DrawingError(lines[-1].removeprefix("ValueError: ") if lines else "The drawing process failed.")
         record = {"options": options, "shown": shown, **json.loads((work / "result.json").read_text("utf-8"))}
+        if rows := record.get("hole_table"):
+            # Excel reads a CSV as UTF-8 only with the leading mark.
+            with (folder / "holes.csv").open("w", encoding="utf-8-sig", newline="") as out:
+                table = csv.DictWriter(out, fieldnames=list(rows[0]))
+                table.writeheader()
+                table.writerows(rows)
         (work / "drawing.json").write_text(json.dumps(record, indent=2), "utf-8")
         # The record goes last: until it is there, the old one still marks the files as out of date.
         for name in ("drawing.dxf", "drawing.pdf", "drawing.json"):
@@ -106,7 +137,8 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
             except PermissionError as exc:
                 staged.unlink(missing_ok=True)
                 raise DrawingError(f"{name} is open in another program; close it and try again.") from exc
-    return {**record, "pdf_path": str(folder / "drawing.pdf"), "dxf_path": str(folder / "drawing.dxf")}
+    return {**record, "pdf_path": str(folder / "drawing.pdf"), "dxf_path": str(folder / "drawing.dxf"),
+            **({"csv_path": str(folder / "holes.csv")} if record.get("hole_table") else {})}
 
 
 def current(settings: Any, project_id: str) -> dict[str, Any]:
