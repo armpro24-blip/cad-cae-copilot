@@ -4,11 +4,13 @@
 
 ### Give your agent a STEP file. Edit the part, simulate it and send out the drawings.
 
-**Can you change the hole spacing with just a 2D drawing?**
+**Edit a part in plain language: make the crank lighter and check its strength**
 
-<img src="docs/assets/images/drawing-demo.webp" width="100%" alt="Rebuild a plate from three DXF views, move each hole out by 5 mm and issue a new drawing."/>
+<a href="https://armpro24-blip.github.io/cad-cae-copilot/">
+  <img src="docs/assets/images/crank.webp" width="100%" alt="A bicycle crank arm opened from a STEP file, 219 g. A slot makes it 170 g. Under a 1,500 N rider it reaches 667 MPa and would stay bent, because the metal yields at 276 MPa. Asked to make it hold but keep it light, the agent gives two answers. Milled 2 mm lower on both faces, it weighs 185 g and reaches 218 MPa. Printed hollow in metal, it weighs 166 g and reaches 185 MPa, and that metal yields at 228 MPa. Both hold."/>
+</a>
 
-<sub>The holes move from 40 to 50 mm apart. We rebuilt the plate from the new drawing to check both positions. [Supported DXF drawings](docs/three-view.md)</sub>
+<sub>Will the crank spring back when the rider lifts their foot? Red marks areas where stress exceeds the material's yield strength, so the crank may stay bent. The animation magnifies movement 6×. The milled arm uses Al 6061-T6 and the printed arm uses AlSi10Mg. The [recorded runs](scripts/bench/demo/README.md) cover one push on the pedal, not fatigue life. The dialogue is illustrative.</sub>
 
 **[Explore the crank in your browser](https://armpro24-blip.github.io/cad-cae-copilot/)** · [Quick start](#quick-start) · [What to say](docs/prompt-guide.md) · [中文](README.zh.md)
 
@@ -19,6 +21,12 @@ Give your agent a 3D model (a STEP file). Tell it what to change, where the part
 Claude Code, Codex, Cursor, Copilot and other agents use MCP to run [build123d](https://github.com/gumyr/build123d) for modeling and [CalculiX](http://www.calculix.de/) for simulation on your computer. A cloud agent may send tool results to its provider.
 
 **Got a revised STEP from a supplier?** Ask which holes changed and which parts just moved. Or split an assembly into individual STEP files with quantities and placements. [Try these handoff prompts](docs/prompt-guide.md#work-with-supplier-files) with the [full setup](INSTALL.md) for conversion.
+
+**Can you change the hole spacing with just a 2D drawing?**
+
+<img src="docs/assets/images/drawing-demo.webp" width="100%" alt="Rebuild a plate from three DXF views, move each hole out by 5 mm and issue a new drawing."/>
+
+<sub>The holes move from 40 to 50 mm apart. We rebuilt the plate from the new drawing to check both positions. [Supported DXF drawings](docs/three-view.md)</sub>
 
 ## Quick start
 
@@ -80,14 +88,6 @@ Try a 30 × 32 mm pattern without specifying orientation. Both orientations fit,
 <img src="docs/assets/images/parts-demo.webp" width="100%" alt="Ten pieces in one fixture become four STEP files with quantities and assembly positions."/>
 
 <sub>[Fixture](docs/software_handoff_research.md): One base, one cover, four sleeves and four pins. We reopened all four STEP files and matched each volume to its source. The exploded view illustrates how the pieces fit together.</sub>
-
-**Can a lighter crank arm still support the rider?**
-
-<a href="https://armpro24-blip.github.io/cad-cae-copilot/">
-  <img src="docs/assets/images/crank.webp" width="100%" alt="A bicycle crank arm opened from a STEP file, 219 g. A slot makes it 170 g. Under a 1,500 N rider it reaches 667 MPa and would stay bent, because the metal yields at 276 MPa. Asked to make it hold but keep it light, the agent gives two answers. Milled 2 mm lower on both faces, it weighs 185 g and reaches 218 MPa. Printed hollow in metal, it weighs 166 g and reaches 185 MPa, and that metal yields at 228 MPa. Both hold."/>
-</a>
-
-<sub>Will the crank spring back when the rider lifts their foot? Red marks areas where stress exceeds the material's yield strength, so the crank may stay bent. The animation magnifies movement 6×. The milled arm uses Al 6061-T6 and the printed arm uses AlSi10Mg. The [recorded runs](scripts/bench/demo/README.md) cover one push on the pedal, not fatigue life. The dialogue is illustrative.</sub>
 
 **How much does the bar stretch? Compare two solvers.**
 
