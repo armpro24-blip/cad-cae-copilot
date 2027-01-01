@@ -97,6 +97,17 @@ def test_inconsistent_dat(monkeypatch, u, fixed_u, rf, issue):
         sc.compare(**_pair())
 
 
+def test_s6_clamp_diagnostic(monkeypatch):
+    s6 = (_dat(-10, -2750/3, "4 0 0 0")
+          .replace("1 0 0 0", "1 0 0 1e-16", 1)
+          .replace("2 0 0 0", "2 -3e-15 4e-15 0", 1))
+    answers = iter([_dat(10, -1375/3), s6])
+    monkeypatch.setattr(sc, "resolve_ccx_command", lambda: (["ccx"], ""))
+    monkeypatch.setattr(sc, "_run", lambda *_: next(answers))
+    with pytest.raises(ValueError, match=r"S6: .*clamped corner: node 2, .*\|U\|=5e-15, max free corner \|U\|=10\.0"):
+        sc.compare(**_pair())
+
+
 def test_rounded_rf_cancellation(monkeypatch):
     # Opposite forces printed to the nearest thousand can hide a net -458.3333.
     dat = _dat(10, "-458.3333").replace("2 0 0 -458.3333", "2 0 0 -1.123456E+09")

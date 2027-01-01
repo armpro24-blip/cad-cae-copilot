@@ -156,7 +156,12 @@ def _read(dat, corners, clamp, normal):
         raise ValueError("Invalid or incomplete CalculiX DAT; check finite corner U and clamp RF totals.") from exc
 
     if any(any(u[n]) for n in corners & clamp):
-        raise ValueError("Nonzero displacement at a clamped corner; check restraints and DAT output.")
+        magnitude, node = max((math.hypot(*u[n]), n) for n in corners & clamp)
+        scale = max(math.hypot(*u[n]) for n in corners - clamp)
+        raise ValueError(
+            f"Nonzero displacement at a clamped corner: node {node}, U={u[node]}, "
+            f"|U|={magnitude}, max free corner |U|={scale}; check restraints and DAT output."
+        )
     for values, summed, printed in zip(components, sums, total):
         # CCX prints seven significant digits. Allow half a last place per
         # component, including the total, even when large opposing terms cancel.
