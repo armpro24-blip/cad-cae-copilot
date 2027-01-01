@@ -88,6 +88,27 @@ def _stored(package):
                 for k in ("materials", "boundary_conditions", "loads")}
 
 
+@pytest.mark.parametrize("target", ["3", "99"])
+def test_abaqus_unresolved_pressure_target(tmp_path, target) -> None:
+    path = tmp_path / "pressure.inp"
+    path.write_text(f"*ELEMENT, TYPE=CPS8R\n3,1,2,3,4,5,6,7,8\n*DLOAD\n{target},P2,-100\n")
+    with pytest.raises(AnalysisImportError) as exc:
+        read_file(path)
+    assert str(exc.value) == (
+        f"Cannot resolve element ID {target}. Not read: CPS8R elements (only solid elements are read).")
+
+
+@pytest.mark.parametrize("load, message", [
+    ("*DLOAD\n99,P2,-100", "Cannot resolve element ID 99."),
+    ("*CLOAD\n99,1,10", "Cannot resolve node ID 99."),
+    ("*DLOAD\nMISSING,P2,-100", "The file uses the set MISSING but does not define it."),
+])
+def test_abaqus_missing_reference(tmp_path, load, message) -> None:
+    with pytest.raises(AnalysisImportError) as exc:
+        read_file(_flat(tmp_path, "1, 1", load))
+    assert str(exc.value) == message
+
+
 def test_flat_dotted_set_name(tmp_path) -> None:
     path = tmp_path / "flat.inp"
     path.write_text("*Node, nset=A.B.C\n1, 0, 0, 0\n*Boundary\nA.B.C, 1\n")
