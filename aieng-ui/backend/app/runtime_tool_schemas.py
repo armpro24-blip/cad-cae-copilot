@@ -1172,12 +1172,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "include_html": {
                 "type": "boolean",
-                "description": "Also return the HTML (~60 KB).",
+                "description": "Also return the HTML.",
             },
         },
         "additionalProperties": True,
         "description": (
-            "Report. Pictures each overlap that cad_review finds."
+            "Pictures each overlap that cad_review finds."
         ),
     },
     "aieng.value_demo_check": {
