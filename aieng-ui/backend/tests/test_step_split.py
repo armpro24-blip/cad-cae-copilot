@@ -83,6 +83,37 @@ def multisolid(tmp_path):
     return source, out
 
 
+@pytest.mark.parametrize("persistent", [False, True])
+def test_multisolid_retry_uses_measured_uncertainty(tmp_path, monkeypatch, persistent):
+    from OCP.BRep import BRep_Builder
+    from OCP.TopAbs import TopAbs_VERTEX
+    from OCP.TopoDS import TopoDS
+
+    shape = _members(BRepPrimAPI_MakeBox(1, 2, 3).Shape(), BRepPrimAPI_MakeBox(2, 2, 3).Shape())
+    vertex = TopoDS.Vertex_s(step_check._parts(shape, TopAbs_VERTEX)[-1])
+    BRep_Builder().UpdateVertex(vertex, 0.009)
+    path = tmp_path / "part.step"
+    roundtrip = step_check._roundtrip_part
+    attempts = []
+
+    def changed_readback(shape, path, name, count, tolerance):
+        attempts.append(tolerance)
+        actual = roundtrip(shape, path, name, count, tolerance)
+        if persistent or tolerance is None:
+            return [actual[0], actual[0]]
+        return actual
+
+    monkeypatch.setattr(step_check, "_roundtrip_part", changed_readback)
+    if persistent:
+        with pytest.raises(ValueError, match="geometry changed"):
+            step_check._write_part(shape, path, "part", split=True)
+    else:
+        assert len(step_check._write_part(shape, path, "part", split=True)) == 2
+    assert attempts == [None, 0.009]
+    uncertainty = re.search(r"UNCERTAINTY_MEASURE_WITH_UNIT\s*\(LENGTH_MEASURE\(([^)]+)", path.read_text())
+    assert float(uncertainty[1]) == pytest.approx(0.009)
+
+
 def _indirect(data, count=2, *, repeat_frame=True):
     # Keep occurrence endpoints on the original representation, moving only its solids.
     leaves = re.findall(r"(#\d+) = SHAPE_REPRESENTATION\('',\((#\d+),(#\d+,#\d+)\),(#\d+)\);", data)
