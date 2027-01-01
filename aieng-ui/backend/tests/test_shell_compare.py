@@ -108,6 +108,19 @@ def test_s6_clamp_diagnostic(monkeypatch):
         sc.compare(**_pair())
 
 
+@pytest.mark.parametrize("response", [100, 0.001])
+def test_clamp_noise_scales_with_free_response(monkeypatch, response):
+    s6 = _dat(response, -2750/3, "4 0 0 0").replace("1 0 0 0", "1 0 0 -1e-16", 1)
+    answers = iter([_dat(response, -1375/3), s6])
+    monkeypatch.setattr(sc, "resolve_ccx_command", lambda: (["ccx"], ""))
+    monkeypatch.setattr(sc, "_run", lambda *_: next(answers))
+    if response == 100:
+        assert sc.compare(**_pair())["s6"]["probe_displacement"] == response
+    else:
+        with pytest.raises(ValueError, match="clamped corner"):
+            sc.compare(**_pair())
+
+
 def test_rounded_rf_cancellation(monkeypatch):
     # Opposite forces printed to the nearest thousand can hide a net -458.3333.
     dat = _dat(10, "-458.3333").replace("2 0 0 -458.3333", "2 0 0 -1.123456E+09")

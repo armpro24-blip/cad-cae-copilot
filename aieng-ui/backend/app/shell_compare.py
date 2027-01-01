@@ -155,9 +155,11 @@ def _read(dat, corners, clamp, normal):
     except (ValueError, StopIteration, OverflowError) as exc:
         raise ValueError("Invalid or incomplete CalculiX DAT; check finite corner U and clamp RF totals.") from exc
 
-    if any(any(u[n]) for n in corners & clamp):
-        magnitude, node = max((math.hypot(*u[n]), n) for n in corners & clamp)
-        scale = max(math.hypot(*u[n]) for n in corners - clamp)
+    magnitude, node = max((math.hypot(*u[n]), n) for n in corners & clamp)
+    scale = max(math.hypot(*u[n]) for n in corners - clamp)
+    # Some CCX builds report tiny clamp residuals. Allow one binary64
+    # spacing at the free response scale, independent of the model units.
+    if not math.isfinite(scale) or magnitude > math.ulp(scale):
         raise ValueError(
             f"Nonzero displacement at a clamped corner: node {node}, U={u[node]}, "
             f"|U|={magnitude}, max free corner |U|={scale}; check restraints and DAT output."
