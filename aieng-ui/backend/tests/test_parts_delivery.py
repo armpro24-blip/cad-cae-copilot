@@ -25,12 +25,17 @@ def assembly(tmp_path, monkeypatch):
     run = cad_convert._run
 
     def split(cmd, what):
-        if "--split" not in cmd:
+        if "--split" not in cmd and "--changes" not in cmd:
             return run(cmd, what)
         step, folder = map(Path, cmd[-2:])
         assert "-I" in cmd and Path(cmd[2]).name == "step_check.py"
         assert step != source and step.read_bytes() == source.read_bytes()
-        assert set(folder.parent.iterdir()) == {folder, step} and not list(folder.iterdir())
+        expected = {folder, step}
+        if "--changes" in cmd:
+            old = Path(cmd[-3])
+            assert cmd[3] == "--changes" and old != tmp_path / "old.step" and old.read_bytes() == b"previous"
+            expected.add(old)
+        assert set(folder.parent.iterdir()) == expected and not list(folder.iterdir())
         for name, data in files.items():
             (folder / name).write_bytes(data)
         return subprocess.CompletedProcess(cmd, 0, "progress\n" + json.dumps(receipt), "")
@@ -255,3 +260,116 @@ def test_supplier_partial_review(supplier, monkeypatch, problem, reason):
         assert all(line in page and line in result["warnings"] for line in missing)
         assert not any(name.endswith((".pdf", ".dxf")) for name in archive.namelist())
         assert archive.read("P001.step") == b"pin"
+
+
+@pytest.fixture
+def delta(assembly, tmp_path):
+    args, report, files = assembly
+    old = tmp_path / "old.step"
+    old.write_bytes(b"previous")
+    args.update(previous_step=str(old), revision="B_2")
+    files["P003.step"] = files.pop("P001.step")
+    part = report["parts"][0]
+    part.update(id="P003", file="P003.step")
+    before = [report["placements"][0]]
+    after = [{**item, "part": "P003"} for item in report["placements"]]
+    report.update(placements=after, changes=[{"name": part["name"], "kind": "modified",
+                                             "before": before, "after": after}])
+    return assembly
+
+
+def test_revision_drafts_and_manifest(delta):
+    b3d = pytest.importorskip("build123d")
+    args, report, files = delta
+    box = Path(args["source_path"]).with_name("box.step")
+    b3d.export_step(b3d.Box(10, 20, 30), box)
+    files["P003.step"] = box.read_bytes()
+    result = convert_file(dict(args, parts_projection="first_angle"))
+    assert result["status"] == "completed", result
+    expected = [dict(report["changes"][0], before_count=1, after_count=2)]
+    assert result["revision"] == "B_2" and result["changes"] == expected
+    assert result["parts"][0]["file"] == "P003-B_2.step" and result["placement_count"] == 2
+    with zipfile.ZipFile(Path(result["path"]) / "parts-B_2.zip") as archive:
+        assert archive.read("P003-B_2.step") == files["P003.step"]
+        assert archive.read("P003-B_2.pdf").startswith(b"%PDF")
+        assert archive.read("P003-B_2.dxf").count(b"P003-B_2") >= 2
+        assert json.loads(archive.read("changes.json")) == {
+            "units": "mm", "revision": "B_2", "changes": expected}
+        assert json.loads(archive.read("placements.json"))["parts"] == result["parts"]
+        assert b"P003-B_2.step,2" in archive.read("parts.csv")
+
+
+@pytest.mark.parametrize("kind", ["placement", "quantity", "removed", "added", None])
+def test_revision_manifest_only(delta, kind):
+    args, report, files = delta
+    files.clear()
+    change = report["changes"][0]
+    change["kind"] = kind
+    if kind == "placement":
+        change["after"] = [dict(change["after"][0], path=["moved"])]
+        change["after"][0]["matrix"][0][3] = 50
+    elif kind == "added":
+        change["before"] = []
+    elif kind == "removed":
+        change["after"] = []
+    report.update(parts=[], placements=[], changes=[change] if kind else [])
+    result = convert_file(dict(args, parts_projection="first_angle"))
+    expected = [dict(change, before_count=len(change["before"]), after_count=len(change["after"]))] if kind else []
+    assert result["status"] == "completed" and result["changes"] == expected
+    folder = Path(result["path"])
+    assert "Manifest only" in (folder / "README.md").read_text("utf-8")
+    with zipfile.ZipFile(folder / "parts-B_2.zip") as archive:
+        assert archive.namelist() == ["changes.json"]
+        assert json.loads(archive.read("changes.json"))["changes"] == expected
+
+
+def test_revision_unpaired_not_exported(delta):
+    args, report, _ = delta
+    pin = report["placements"][0]
+    unpaired = dict(name="Bracket", kind="unpaired",
+                    before=[dict(pin, part="P002", path=["old", "bracket"])],
+                    after=[dict(pin, part="P004", path=["new", "bracket"])])
+    report["changes"].append(unpaired)
+    result = convert_file(args)
+    assert result["status"] == "completed" and any("unpaired" in line for line in result["warnings"])
+    with zipfile.ZipFile(Path(result["path"]) / "parts-B_2.zip") as archive:
+        assert set(archive.namelist()) == {"P003-B_2.step", "parts.csv", "placements.json", "changes.json"}
+        assert json.loads(archive.read("placements.json"))["placements"] == report["placements"]
+        assert json.loads(archive.read("changes.json"))["changes"][1] == dict(unpaired, before_count=1, after_count=1)
+
+
+@pytest.mark.parametrize("options", [{"revision": "A"}, {"previous_step": "a.step"}, {"revision": None},
+                                      {"revision": "../B"}, {"revision": "Ä"}, {"revision": "a"*17},
+                                      {"previous_step": "relative.step"}, {"target": "step"},
+                                      {"supplier_parts": [{"name": "pin", "part_number": "P", "revision": "A"}]}])
+def test_invalid_revision_options(delta, options, tmp_path):
+    args, _, _ = delta
+    if options in ({"revision": "A"}, {"previous_step": "a.step"}):
+        del args["previous_step" if "revision" in options else "revision"]
+    assert convert_file({**args, **options})["code"] == "bad_input"
+    assert not list(tmp_path.glob("*-for-*"))
+
+
+@pytest.mark.parametrize("problem", ["kind", "missing", "extra", "name", "matrix", "mismatch", "count", "ambiguous"])
+def test_invalid_revision_report(delta, problem, tmp_path):
+    args, report, files = delta
+    change = report["changes"][0]
+    if problem == "kind":
+        change.update(kind="added", before=[])
+    elif problem == "missing":
+        report["changes"] = []
+    elif problem == "extra":
+        files["P004.step"] = b"unexpected"
+    elif problem == "name":
+        change["name"] = "other"
+    elif problem == "matrix":
+        change["before"][0]["matrix"][0][0] = -1
+    elif problem == "mismatch":
+        report["placements"] = [dict(item, path=["wrong", str(i)]) for i, item in enumerate(report["placements"])]
+    elif problem == "count":
+        change["after"] = change["after"][:1]
+    else:
+        report["problems"] = ["Ambiguous assembly."]
+    result = convert_file(args)
+    assert result["code"] == ("not_usable" if problem == "ambiguous" else "not_converted")
+    assert not list(tmp_path.glob("*-for-*"))
