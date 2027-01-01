@@ -163,25 +163,56 @@ def _picture(ax, done: list[Body], new: list[Body], shifts: list[tuple], ways: l
     points = [p for line in (*old, *fresh) for p in line]
     left, right = min(p[0] for p in points), max(p[0] for p in points)
     low, high = min(p[1] for p in points), max(p[1] for p in points)
-    numbered = set()
+    tips: dict[int, tuple[tuple[float, float], int]] = {}
     for body, shift in zip(new, shifts):
         middle = tuple((a + b) / 2 for a, b in zip(body.low, body.high))
         start, end = flat(tuple(m + s for m, s in zip(middle, shift))), flat(middle)
         if math.dist(start, end) > 1e-6:
             ax.plot(*zip(start, end), color="#0b57c5", linewidth=0.5, linestyle=(0, (6, 4)))
-        if numbers and body.item not in numbered:
-            numbered.add(body.item)
+        if numbers and body.item not in tips:
             beside = 1 if start[0] >= (left + right) / 2 else -1
             spots = [flat(tuple(p + s for p, s in zip(point, shift))) for point in body.inner_points()]
-            tip = max(spots, key=lambda p: beside * p[0] + 0.4 * p[1])
-            ax.annotate(str(body.item), tip, xytext=(beside * 30, 12), textcoords="offset points", fontsize=9, ha="center",
-                        va="center", bbox={"boxstyle": "circle,pad=0.3", "fc": "white", "ec": "#0b57c5", "lw": 0.8},
-                        arrowprops={"arrowstyle": "-", "color": "#0b57c5", "lw": 0.6})
+            tips[body.item] = max(spots, key=lambda p: beside * p[0] + 0.4 * p[1]), beside
     margin = 0.06 * max(right - left, high - low)
     ax.set_xlim(left - margin, right + margin)
     ax.set_ylim(low - margin, high + margin)
     ax.set_aspect("equal")
     ax.axis("off")
+    ax.apply_aspect()
+    points = [tuple(v * 72 / ax.figure.dpi for v in ax.transData.transform(tip)) for tip, _ in tips.values()]
+    spots = _apart([(x + 30 * beside, y + 12) for (x, y), (_, beside) in zip(points, tips.values())])
+    for (item, (tip, _)), at, spot in zip(tips.items(), points, spots):
+        ax.annotate(str(item), tip, xytext=(spot[0] - at[0], spot[1] - at[1]), textcoords="offset points", fontsize=9, ha="center",
+                    va="center", bbox={"boxstyle": "circle,pad=0.3", "fc": "white", "ec": "#0b57c5", "lw": 0.8},
+                    arrowprops={"arrowstyle": "-", "color": "#0b57c5", "lw": 0.6})
+
+
+def _apart(spots: list[tuple[float, float]], gap: float = 22.0) -> list[tuple[float, float]]:
+    """The same places, moved up or down until no two item numbers cover each other."""
+    spots = sorted(([x, y, i] for i, (x, y) in enumerate(spots)), key=lambda s: s[1])
+    for _ in range(200):
+        for i, low in enumerate(spots):
+            for high in spots[i + 1:]:
+                short = gap - (high[1] - low[1])
+                if short > 0.1 and abs(high[0] - low[0]) < gap:
+                    low[1] -= short / 2
+                    high[1] += short / 2
+    return [(x, y) for x, y, _ in sorted(spots, key=lambda s: s[2])]
+
+
+def _needed(one: dict, listed: list[dict]) -> list[tuple[int, str]]:
+    """Item number and "4x leg" for each row of the parts list a step uses, also where the step names leg_1 to leg_4."""
+    rows: dict[int, list[dict]] = {}
+    for part in one["parts"]:
+        rows.setdefault(part["item"], []).append(part)
+    found = []
+    for item, parts in rows.items():
+        names = {part["name"] for part in parts}
+        if len(names) > 1:
+            names = {re.sub(r"[ _-]+\d+$", "", name) for name in names}
+        name = names.pop() if len(names) == 1 else listed[item - 1]["name"]
+        found.append((item, f"{sum(len(part['boxes']) for part in parts)}x {name}"))
+    return found
 
 
 def _wrap(text: str, width: int) -> list[str]:
@@ -217,7 +248,8 @@ def draw(step: Path, pdf: Path, info: dict) -> dict:
     heading, *columns, step_word = WORDS["zh" if chinese else "en"]
     warnings = [] if not chinese or have & set(CJK) else ["No font on this machine has the characters used in the text."]
 
-    solids = import_step(step).solids()
+    model = import_step(step)
+    solids = [*model.solids(), *model.descendants]  # a part of several solids is a branch of the assembly
     boxes = [(*s.bounding_box().min, *s.bounding_box().max) for s in solids]
 
     def body(box: list[float], item: int) -> Body:
@@ -236,22 +268,25 @@ def draw(step: Path, pdf: Path, info: dict) -> dict:
         sheet.text(0.08, 0.945, info["title"], fontsize=17, weight="bold")
         sheet.text(0.08, 0.92, "   ".join(t for t in (heading, info.get("date")) if t), fontsize=10, color="#555555")
         _picture(sheet.add_axes((0.08, 0.5, 0.84, 0.4)), everything, [], [], [], False)
-        rows = [[str(p["item"]), str(p["quantity"]), "\n".join(textwrap.wrap(p["name"], 30)[:2]),
-                 " x ".join(f"{v:g}" for v in p["size_mm"]), p["material"] or ""] for p in info["parts"]]
-        for start in range(0, len(rows), 22):
-            if start:
-                out.savefig(sheet)
-                sheet = Figure(figsize=page)
-            some = rows[start:start + 22]
-            tall = min(0.44, 0.024 * (len(some) + 1)) if not start else 0.03 * (len(some) + 1)
-            ax = sheet.add_axes((0.08, (0.48 if not start else 0.94) - tall, 0.84, tall))
+        rows = [[str(p["item"]), str(p["quantity"]), "\n".join(textwrap.wrap(p["name"], 36)),
+                 " x ".join(f"{v:g}" for v in p["size_mm"]), "\n".join(textwrap.wrap(p["material"] or "", 20))] for p in info["parts"]]
+        heights = [max(0.02, 0.012 * (max(cell.count("\n") for cell in row) + 1) + 0.005) for row in rows]
+        top = 0.48
+        while rows:
+            fits = next((n for n in range(len(rows), 1, -1) if 0.02 + sum(heights[:n]) <= top - 0.04), 1)
+            some, high, rows, heights = rows[:fits], [0.02, *heights[:fits]], rows[fits:], heights[fits:]
+            ax = sheet.add_axes((0.08, top - sum(high), 0.84, sum(high)))
             ax.axis("off")
             table = ax.table(cellText=some, colLabels=columns, colWidths=(0.08, 0.08, 0.4, 0.26, 0.18), cellLoc="left", bbox=(0, 0, 1, 1))
             table.auto_set_font_size(False)
             table.set_fontsize(8)
-            for cell in table.get_celld().values():
+            for (row, _), cell in table.get_celld().items():
+                cell.set_height(high[row])
                 cell.set_linewidth(0.4)
                 cell.PAD = 0.02
+            if rows:
+                out.savefig(sheet)
+                sheet, top = Figure(figsize=page), 0.94
         out.savefig(sheet)
         for i, (one, new) in enumerate(zip(info["steps"], plan)):
             if i % 2 == 0:
@@ -268,15 +303,15 @@ def draw(step: Path, pdf: Path, info: dict) -> dict:
             if done and all(max(max(a.low[k] - b.high[k], b.low[k] - a.high[k]) for k in range(3)) > 1 for a in new for b in done):
                 warnings.append(f"Step {i + 1}: nothing here touches the parts of earlier steps. The pictures show the model as it is, "
                                 "so build it with its parts put together and write this again.")
-            came.append({"step": i + 1, "parts": [f"{len(p['boxes'])}x {p['name']}" for p in one["parts"]],
+            came.append({"step": i + 1, "parts": [text for _, text in _needed(one, info["parts"])],
                          "from": sorted(set(ways)) if done else []})
             sheet.text(0.08, bottom + 0.405, f"{step_word} {i + 1}", fontsize=14, weight="bold")
-            needed = [f"{p['item']}   {len(p['boxes'])}x {p['name']}" for p in one["parts"]]
+            needed = [line for item, text in _needed(one, info["parts"])
+                      for line in textwrap.wrap(f"{item}   {text}", 38, subsequent_indent="      ")]
             # The heading already carries the number.
             written = _wrap(re.sub(rf"^\s*(?:第\s*{i + 1}\s*步|(?:step\s*)?{i + 1}(?=\s*[:.)：、])(?!\.\d))\s*[:.)：、]?\s*", "", one["text"], flags=re.I), 46)
             sheet.text(0.08, bottom + 0.39, "\n".join(written), fontsize=10, va="top", linespacing=1.4)
-            sheet.text(0.62, bottom + 0.39, "\n".join(line for n in needed for line in textwrap.wrap(n, 38, subsequent_indent="      ")),
-                       fontsize=9, va="top", linespacing=1.4, color="#0b57c5")
+            sheet.text(0.62, bottom + 0.39, "\n".join(needed), fontsize=9, va="top", linespacing=1.4, color="#0b57c5")
             tall = 0.35 - 0.019 * max(len(written), len(needed))
             if tall < 0.18:
                 raise ValueError(f"Step {i + 1} has too much text or too many parts for its picture. Split it into two steps.")

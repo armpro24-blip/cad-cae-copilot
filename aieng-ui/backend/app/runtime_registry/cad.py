@@ -418,7 +418,7 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
                       for key, suffix in (("pdf_path", ".pdf"), ("dxf_path", ".dxf"), ("csv_path", ".csv"), ("xlsx_path", "-inspection.xlsx")) if key in made]
             failed = next((p for p in placed if "user_files" not in p), None)
             return {"status": "completed", "drawing": drawing,
-                    **(failed or {key: paths for key in ("user_files", "replaced") if (paths := [path for p in placed for path in p.get(key, [])])})}
+                    **(failed or {key: paths for key in ("user_files", "replaced_our_earlier_version") if (paths := [path for p in placed for path in p.get(key, [])])})}
         return {"status": "completed", "drawing": drawing,
                 **copies(active_settings, inp["project_id"], [made[key] for key in ("pdf_path", "dxf_path", "csv_path", "xlsx_path") if key in made], prefix=True)}
 

@@ -211,6 +211,19 @@ def test_naca_section_area_and_placement(h: dict) -> None:
     assert te_bb.max.Z - te_bb.min.Z == pytest.approx(0.021 * thickness, rel=1e-6)
 
 
+@pytest.mark.parametrize("teeth,turn", [(60, 3.0), (41, 0.0)])
+def test_spur_gears_roll_on_each_other(h: dict, teeth: int, turn: float) -> None:
+    """At the standard centre distance two gears without backlash touch, and their teeth do not overlap."""
+    Axis, Pos = h["Axis"], h["Pos"]
+    pinion, wheel = h["spur_gear"](2, 20, 20), h["spur_gear"](2, teeth, 20)
+    assert pinion.bounding_box().size.X == pytest.approx(44, abs=1e-3)
+    for step in (0.0, 4.0):  # also a little further on in the mesh
+        a = pinion.rotate(Axis.Z, step)
+        b = Pos(20 + teeth, 0, 0) * wheel.rotate(Axis.Z, turn - step * 20 / teeth)
+        common = a & b
+        assert (common.volume if common else 0) < 0.01 and a.distance_to(b) < 0.002
+
+
 # -- every helper builds a valid single solid ----------------------------------
 
 @pytest.mark.parametrize("call", [
@@ -228,6 +241,8 @@ def test_naca_section_area_and_placement(h: dict) -> None:
     "ribbed_plate(120, 80, 6, rib_count=3)",
     "tube(12, 8, 40)",
     "hex_prism(13, 8)",
+    "spur_gear(2, 20, 20, bore=15, key_width=5, key_depth=2.3)",
+    "spur_gear(1, 9, 10, shift=0.4)",
     "chamfered_box(60, 40, 20, 4)",
     "l_bracket(80, 40, 60, 6, fillet_radius=4)",
     "housing(100, 60, 40, wall=3, open_top=False)",
@@ -246,6 +261,10 @@ def test_helper_builds_valid_single_solid(h: dict, call: str) -> None:
     ("tube(12, 8, -10)", "length"),        # raised a bare Standard_ConstructionError
     ("hex_prism(13, -5)", "height"),       # silently built downward
     ("hex_prism(13, 0)", "height"),
+    ("spur_gear(2, 20.5, 20)", "teeth"),
+    ("spur_gear(2, 12, 20, bore=19)", "root radius"),
+    ("spur_gear(2, 20, 20, bore=15, key_width=5)", "keyway"),
+    ("spur_gear(2, 6, 20, shift=1)", "point"),
     ("wheel(30, -40, 20)", "tire_radius"),
     ("wheel(30, 8, 0)", "width"),          # zero-volume invalid solid
     ("boss(20, 10, hole_dia=-3)", "hole_dia"),  # silently built without a bore
@@ -648,6 +667,25 @@ def test_execute_response_surfaces_helper_adjustments(tmp_path: Path, monkeypatc
     clean = execute_build123d_code(settings, _project(settings, "plain"), {
         "code": "from build123d import *\nresult = tube(12, 8, 40, label='t')\n", "thumbnail": False})
     assert "helper_adjustments" not in clean
+
+
+def test_a_part_that_falls_apart_is_reported(tmp_path: Path, monkeypatch) -> None:
+    """The slots of an aluminium profile cut it into five bars, and a cutting list went out for it."""
+    from app.cad_generation import execute_build123d_code
+
+    monkeypatch.chdir(tmp_path)
+    settings = _settings(tmp_path)
+    code = """
+from build123d import *
+bar = Box(40, 40, 100) - Box(50, 4, 120)
+bar.label = "leg_1"
+plate = Pos(0, 0, 60) * Box(60, 60, 20)
+plate.label = "plate"
+result = Compound(children=[bar, plate])
+"""
+    built = execute_build123d_code(settings, _project(settings, "bench"), {"thumbnail": False, "code": code})
+    said = [w for w in built.get("warnings") or [] if "separate pieces" in w]
+    assert len(said) == 1 and "leg_1 (2 solids)" in said[0] and "plate" not in said[0], built.get("warnings")
 
 
 def test_build_cache_key_changes_with_the_runner_template(monkeypatch) -> None:

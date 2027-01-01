@@ -682,9 +682,10 @@ def _merge_numbered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         unnamed = item["part_type"] == "body" and item["part_name"] in bodies
         saw = item.get("saw") or {}
         bought = item["part_type"] == "standard_part" and {"bought": (item.get("canonical_type"), item.get("designation"))}
-        stem = stem and stem[1] or (item["part_name"] if saw else None)
+        plain = _unnumbered(item["part_name"])  # dowel_6x16_1, whose size has digits too
+        stem = stem[1] if stem else plain if saw or plain != item["part_name"] else None
         if bought:
-            stem = _unnumbered(item["part_name"])  # bolt_M8x30_2, but not the 8 of bolt_M8
+            stem = plain  # not the 8 of bolt_M8
         if (item["part_type"] not in ("named_part", "body", "standard_part") or unnamed or not stem
                 or not {"size_mm", "volume_mm3"} <= item.keys()):
             rows.append(item)
@@ -913,7 +914,7 @@ def generate_bom(
                 unknown.add(item["material"])
                 if item["material"] == material:
                     details = get_material_details(library_name(material) or material)
-                    return {**details, "message": f"{details.get('message', '')} Or give its density with the name: {material} 7850 kg/m3."}
+                    return {**details, "message": f"{details.get('message', '')} Or give its density with the name: {material} 7850 kg/m3. Parts of another material: set_part_material first, then this for the rest."}
     for name in sorted(unknown):
         warnings.append({"kind": "no_weight", "message": f"No density for {name}, so no weight."})
     centre = _centre_of_mass(step, topology, items) if step else None
