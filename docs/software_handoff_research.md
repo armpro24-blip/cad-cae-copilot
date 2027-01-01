@@ -100,6 +100,15 @@ The delivered SolidWorks parts agree with the STEP files of their authors, excep
 
 Three refused CATIA parts have the right volume, but Gmsh cannot mesh them.
 
+### Continuing in CATIA or Abaqus
+
+For an NX part, tell the agent what you need to do next. For example: “I want to enlarge a bore in CATIA. STEP is fine.” The agent can call `aieng.convert_file` with `target="step"` and `handoff="catia_edit"`. Use `catia_view` for inspection, `abaqus_geometry` for geometry import or `abaqus_analysis` to prepare for analysis.
+
+`completed` means the STEP file passed local checks. The accompanying README lists what to check on import. The tool reports `target_run: false`: it did not open CATIA or Abaqus. Confirm the source if all you know is the extension: NX and Creo both use `.prt`.
+
+- **CATIA:** Remeasure the bore after import and check that you can edit its faces. If you need a native file, evaluate an available [NX–CATIA V5 translator](https://www.3ds.com/partners/solutions/100000000000126_PDT00000000552_CATIA_V5_Unigraphics_CADverter). STEP does not restore the original feature tree.
+- **Abaqus:** Check the imported geometry before meshing. If the sender uses the [NX associative interface](https://docs.software.vt.edu/abaqusv2025/English/SIMACAECAERefMap/simacae-t-dbsimportpartelysium.htm), they can also supply an Elysium Neutral file. For analysis, confirm only the missing inputs: objective, units, materials, sections, loads, supports, connections and mesh settings. The STEP file contains neither a runnable input deck nor a solved case.
+
 ### Native assemblies to STEP
 
 Set `target=step` and give `aieng.convert_file` a `source_path` to a flat directory or ZIP containing one CATProduct and its CATParts (up to 16 part files, 64 instances and 16 MiB total). Use simple filenames and put the files at the root. The converter checks links and revision stamps, converts each part separately and places the solids in OpenCASCADE. Missing parts, conflicting revisions and nested assemblies stop delivery. Check placement in the original software. Mates and colours do not transfer.

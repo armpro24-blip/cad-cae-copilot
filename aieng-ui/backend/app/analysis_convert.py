@@ -18,7 +18,7 @@ import numpy as np
 from .analysis_import import (
     _CORNERS, _EDGES, _SIDES, AnalysisImportError, _File, _read_abaqus, _read_nastran, read_file)
 from . import sheet_metal
-from .cad_convert import CadConvertError, page, plain_name, to_envelope, to_freecad, to_step
+from .cad_convert import HANDOFFS, CadConvertError, page, plain_name, step_handoff, to_envelope, to_freecad, to_step
 from .mesh_links import centroid_links, independent, side_shape
 from .software_handoff import HandoffError, _nastran_deck
 
@@ -619,6 +619,9 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
     """Write the converted file and its page into a new folder beside the source."""
     source, target = Path(str(inp.get("source_path") or "")), str(inp.get("target") or "")
     try:
+        handoff = inp.get("handoff")
+        if "handoff" in inp and (target != "step" or not isinstance(handoff, str) or handoff not in HANDOFFS):
+            raise CadConvertError("bad_input", f"handoff requires target step and one of: {', '.join(HANDOFFS)}.")
         if target == "envelope":
             if set(inp) != {"source_path", "target"} or not isinstance(inp["source_path"], str):
                 raise CadConvertError("bad_input", "For envelope, supply only source_path and target.")
@@ -654,6 +657,8 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
             return _deliver(source, target, f"{plain_name(source).stem}-flat.dxf", data, sheet_metal.page, record)
         if target == "step":
             data, record = to_step(source)
+            if handoff:
+                record["handoff"] = step_handoff(handoff, record)
             return _deliver(source, target, f"{plain_name(source).stem}.step", data, page, record)
         name, text, record = convert(source, target, inp.get("file_case"), inp.get("accept_not_read"), mesh_only=mesh_only)
         if not text:
@@ -666,7 +671,10 @@ def convert_file(inp: dict[str, Any]) -> dict[str, Any]:
                     "with accept_not_read set to this list."}
         return _deliver(source, target, name, text.encode("ascii", errors="replace"), _page, record)
     except CadConvertError as exc:
-        return {"status": "error", "code": exc.code, "message": str(exc), **exc.details}
+        message = str(exc)
+        if handoff and exc.code != "bad_input" and plain_name(source).suffix.lower() == ".prt":
+            message += " The .prt extension alone cannot distinguish NX from Creo. Confirm the source program and request its STEP export."
+        return {"status": "error", "code": exc.code, "message": message, **exc.details}
     except AnalysisImportError as exc:
         if exc.cases:
             return {"status": "needs_user_input", "code": "choose_case", "message": str(exc), "cases": exc.cases}
