@@ -1017,7 +1017,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "project_id": {"type": "string"},
             "output_path": {"type": "string",
                             "description": "Full path where the user wants it, or a filename. .step or .stl."},
-            "part": {"type": "string", "description": "Assembly: this part alone."},
+            "part": {"type": "string", "description": "Only this part."},
             "step_member": {"type": "string", "enum": ["current", "source", "undo"], "default": "current"},
             "expected_revision_id": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
             "include_changes": {"type": "boolean", "default": False},
@@ -1082,6 +1082,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "enum": ["first_angle", "third_angle"],
                 "description": "Default first_angle.",
             },
+            "units": {"type": "string", "enum": ["mm", "inch"], "description": "Tolerances too."},
             "threads": {
                 "type": "array",
                 "description": "Threaded holes, modelled at tap drill.",
@@ -1097,8 +1098,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
             },
             "notes": {"type": "array", "items": {"type": "string"}, "description": "Sheet text, e.g. Raised face Ra 3.2"},
-            "parts_list": {"type": "boolean", "description": "Assembly: parts table, numbered in the picture."},
-            "part": {"type": "string", "description": "Assembly: this part alone."},
+            "parts_list": {"type": "boolean", "description": "Assembly: parts table with item numbers."},
+            "part": {"type": "string", "description": "Only this part."},
             "hole_table": {"type": "string", "enum": ["lower_left", "lower_right", "upper_left", "upper_right"],
                            "description": "X/Y of every hole from this corner, also as CSV."},
             "size_table": {"type": "array", "minItems": 2, "items": {"type": "array", "items": {"type": "string"}},
@@ -1168,7 +1169,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "format": {
                 "type": "string",
                 "enum": ["html", "pdf"],
-                "description": "Default html. pdf needs Chrome or Edge.",
+                "description": "pdf needs Chrome or Edge.",
             },
             "include_html": {
                 "type": "boolean",

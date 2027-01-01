@@ -566,7 +566,7 @@ def _inline_markdown(text: str) -> str:
     escaped = html.escape(html.unescape(text))  # agents often send &gt; for >
     escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
-    return escaped
+    return re.sub(r"(?<![\w*])\*(\w(?:[^*\n]*\w)?)\*(?![\w*])", r"<em>\1</em>", escaped)  # not 2*3*4
 
 
 def _table_cells(line: str) -> list[str]:
@@ -623,7 +623,7 @@ def _render_markdown_subset(markdown: str | None, line_break: str = " ") -> str:
     def flush_bullets() -> None:
         nonlocal bullets
         if bullets:
-            blocks.append("<ul>" + "".join(f"<li>{_inline_markdown(item)}</li>" for item in bullets) + "</ul>")
+            blocks.append("<ul>" + "".join(f"<li>{_inline_markdown(item).replace(chr(10), line_break)}</li>" for item in bullets) + "</ul>")
             bullets = []
 
     while index < len(lines):
@@ -640,7 +640,7 @@ def _render_markdown_subset(markdown: str | None, line_break: str = " ") -> str:
             table_html, index = _render_table(lines, index)
             blocks.append(table_html)
             continue
-        if stripped.startswith("- "):
+        if stripped.startswith(("- ", "* ")):
             flush_paragraph()
             bullets.append(stripped[2:].strip())
             index += 1
@@ -663,7 +663,11 @@ def _render_markdown_subset(markdown: str | None, line_break: str = " ") -> str:
             blocks.append(f"<h3>{_inline_markdown(stripped[3:].strip())}</h3>")
             index += 1
             continue
-        paragraph.append(stripped)
+        if bullets and raw[0].isspace():  # the item goes on
+            bullets[-1] += f"\n{stripped}"
+        else:
+            flush_bullets()
+            paragraph.append(stripped)
         index += 1
 
     flush_paragraph()

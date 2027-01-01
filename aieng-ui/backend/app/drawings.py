@@ -22,7 +22,7 @@ from .project_io import get_project, project_dir, resolve_project_path
 from .tolerances import iso286
 
 LOGGER = logging.getLogger(__name__)
-OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "threads",
+OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "units", "threads",
            "fits", "notes", "parts_list", "hole_table", "part", "inspection", "section", "k_factor", "welds", "size_table")
 _TIMEOUT_S = 180
 
@@ -83,12 +83,16 @@ def _parts(settings: Any, project_id: str, material: str | None, topology: dict[
     solids = [e for e in topology.get("entities") or []
               if e.get("type") == "solid" and not e.get("assembly") and e.get("bounding_box")]
     parts = []
+    # "6061 (frame, flange)" is the material of those two parts, not of the suction cups.
+    meant = {item["part_name"] for item in listed.get("items") or [] if material and re.search(
+        rf"(?<!\w){re.escape(item['part_name'])}(?!\w)", material, re.IGNORECASE)}
     for item in listed.get("items") or []:
         bodies = item.get("bodies") or [item["part_name"]]
         boxes = [e["bounding_box"] for e in solids if e.get("id") in bodies or e.get("name") in bodies]
         parts.append({"quantity": item["quantity"], "name": item["part_name"], "size_mm": item.get("size_mm") or [],
                       "saw": saw_line(item["saw"]) if item.get("saw") else None,
-                      "material": item.get("material") or (None if item["part_type"] == "standard_part" else material), "weight_kg": item.get("unit_weight_kg"),
+                      "material": item.get("material") or (None if (item["part_name"] not in meant if meant else item["part_type"] == "standard_part")
+                                                           else material), "weight_kg": item.get("unit_weight_kg"),
                       "boxes": boxes, "bodies": bodies, "bought": item["part_type"] == "standard_part"})
     if not any(part["boxes"] for part in parts):
         raise DrawingError("The model names no separate parts. Leave parts_list and part out.")
@@ -294,7 +298,11 @@ def follow_model(settings: Any, project_id: str) -> dict[str, Any] | None:
     """After a tool changed a project: bring its drawing along. None when nothing had to change."""
     try:
         saved = _saved(settings, project_id)
-        of_parts = sorted(path.stem for path in _folder(settings, project_id).glob("part-*.json"))
+        sheets = {path.stem: json.loads(path.read_text("utf-8")) for path in sorted(_folder(settings, project_id).glob("part-*.json"))}
+        now = _source(settings, project_id, {})[2]["geometry"] if sheets and not saved else None
+        of_parts = [stem for stem, sheet in sheets.items() if sheet["shown"].get("geometry") != now]
+    except DrawingError as exc:
+        return {"status": "out_of_date", "message": f"The drawing still shows the model before this change: {exc}"}
     except HTTPException:  # not a project id; the tool itself has already said so
         return None
     if not saved:
