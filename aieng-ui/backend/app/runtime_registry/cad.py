@@ -404,13 +404,13 @@ def register_cad_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
             drawing["message"] = ("This sheet shows how the parts go together. For each part that is to be made, "
                                   f"call again with part: {', '.join(names)}.")
         if wanted:
-            placed = [place(Path(made[key]).read_bytes(), wanted.with_suffix(suffix))
-                      for key, suffix in (("pdf_path", ".pdf"), ("dxf_path", ".dxf"), ("csv_path", ".csv")) if key in made]
+            placed = [place(Path(made[key]).read_bytes(), wanted.with_name(wanted.stem + suffix))
+                      for key, suffix in (("pdf_path", ".pdf"), ("dxf_path", ".dxf"), ("csv_path", ".csv"), ("xlsx_path", "-inspection.xlsx")) if key in made]
             failed = next((p for p in placed if "user_files" not in p), None)
             return {"status": "completed", "drawing": drawing,
                     **(failed or {"user_files": [path for p in placed for path in p["user_files"]]})}
         return {"status": "completed", "drawing": drawing,
-                **copies(active_settings, inp["project_id"], [made[key] for key in ("pdf_path", "dxf_path", "csv_path") if key in made], prefix=True)}
+                **copies(active_settings, inp["project_id"], [made[key] for key in ("pdf_path", "dxf_path", "csv_path", "xlsx_path") if key in made], prefix=True)}
 
     from .. import drawings as _drawings
 

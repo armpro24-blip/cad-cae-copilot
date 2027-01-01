@@ -16,12 +16,14 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from . import inspection_sheet
 from .process_limits import run_limited
 from .project_io import get_project, project_dir, resolve_project_path
+from .tolerances import iso286
 
 LOGGER = logging.getLogger(__name__)
 OPTIONS = ("title", "drawing_number", "drawn_by", "general_tolerance", "material", "sheet", "projection", "threads",
-           "fits", "notes", "parts_list", "hole_table", "part")
+           "fits", "notes", "parts_list", "hole_table", "part", "inspection")
 _TIMEOUT_S = 180
 
 
@@ -59,6 +61,8 @@ def _source(settings: Any, project_id: str, options: dict[str, Any]) -> tuple[Pa
         "material": ", ".join(sorted(materials)) or None,
         **{k: v for k, v in options.items() if k in OPTIONS and v},
     }
+    if options.get("inspection") and options.get("parts_list"):
+        raise DrawingError("inspection is for one part. For a part of this assembly give part instead of parts_list.")
     if options.get("part"):
         if options.get("parts_list"):
             raise DrawingError("A drawing of one part has no parts list. Leave parts_list or part out.")
@@ -84,7 +88,7 @@ def _parts(settings: Any, project_id: str, material: str | None, topology: dict[
         boxes = [e["bounding_box"] for e in solids if e.get("id") in bodies or e.get("name") in bodies]
         parts.append({"quantity": item["quantity"], "name": item["part_name"], "size_mm": item.get("size_mm") or [],
                       "saw": saw_line(item["saw"]) if item.get("saw") else None,
-                      "material": item.get("material") or material, "weight_kg": item.get("unit_weight_kg"),
+                      "material": item.get("material") or (None if item["part_type"] == "standard_part" else material), "weight_kg": item.get("unit_weight_kg"),
                       "boxes": boxes, "bodies": bodies})
     if not any(part["boxes"] for part in parts):
         raise DrawingError("The model names no separate parts. Leave parts_list and part out.")
@@ -103,6 +107,41 @@ def _one_part(parts: list[dict[str, Any]], wanted: str, options: dict[str, Any])
     part = found[0]
     return {"title": options.get("title") or wanted, "material": part["material"],
             "part": {"name": part["name"], "quantity": part["quantity"], "box": part["boxes"][0]}}
+
+
+def part_step(settings: Any, project_id: str, wanted: str) -> bytes:
+    """The STEP of one part of the assembly, where it sits there; ``DrawingError`` lists the parts if none has this name."""
+    from build123d import Solid, export_step, import_step
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.TopLoc import TopLoc_Location
+
+    from .drawing_sheet import _the_part
+
+    package, member, _ = _source(settings, project_id, {})
+    with zipfile.ZipFile(package) as zf:
+        content = zf.read(member)
+        topology = json.loads(zf.read("geometry/topology_map.json")) if "geometry/topology_map.json" in zf.namelist() else {}
+    found = _one_part(_parts(settings, project_id, None, topology), wanted, {})["part"]
+    with tempfile.TemporaryDirectory(prefix="aieng-part-") as work:
+        step = Path(work) / "model.step"
+        step.write_bytes(content)
+        placed = _the_part(import_step(step), found["box"]).wrapped
+        # A solid that carries a placement is written as a nameless reference, so its geometry takes the place.
+        solid = Solid(BRepBuilderAPI_Transform(
+            placed.Located(TopLoc_Location()), placed.Location().Transformation(), True).Shape())
+        solid.label = "aieng_part_name"
+        export_step(solid, step)
+        # build123d garbles letters outside ASCII, so the name is put in afterwards, in the notation of ISO 10303-21.
+        name = re.sub("[^\x00-\x7f]+", lambda run: f"\\X2\\{run[0].encode('utf-16-be').hex().upper()}\\X0\\",
+                      wanted.replace("\\", "\\\\").replace("'", "''"))
+        return step.read_bytes().replace(b"aieng_part_name", name.encode("ascii"))
+
+
+def _fit_limits(shown: dict[str, Any]) -> list[str]:
+    """The limits of each ISO 286 class in mm, as workshops look them up for the turner."""
+    found = ((f, iso286(f["diameter_mm"], f["tolerance"])) for f in shown.get("fits") or [])
+    texts = [f"{f['diameter_mm']:g} {f['tolerance']} = {at[1]:+.3f} / {at[0]:+.3f}" for f, at in found if at]
+    return [f"Fits in mm: {'; '.join(texts)}"] if texts else []
 
 
 def _stem(options: dict[str, Any]) -> str:
@@ -132,11 +171,12 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
     folder.mkdir(parents=True, exist_ok=True)
     stem = _stem(options)
     holes = folder / ("holes.csv" if stem == "drawing" else f"{stem}-holes.csv")
+    test_sheet = folder / ("inspection.xlsx" if stem == "drawing" else f"{stem}-inspection.xlsx")
     with tempfile.TemporaryDirectory(prefix="aieng_drawing_") as tmp:
         work = Path(tmp)
         with zipfile.ZipFile(package) as zf:
             (work / "model.step").write_bytes(zf.read(member))
-        (work / "info.json").write_text(json.dumps({**shown, "date": date.today().isoformat()}), "utf-8")
+        (work / "info.json").write_text(json.dumps({**shown, "notes": [*(shown.get("notes") or []), *_fit_limits(shown)], "date": date.today().isoformat()}), "utf-8")
         files = [str(work / n) for n in ("model.step", "drawing.dxf", "drawing.pdf", "info.json", "result.json")]
         try:
             done = run_limited(
@@ -156,6 +196,15 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
                 table = csv.DictWriter(out, fieldnames=list(rows[0]))
                 table.writeheader()
                 table.writerows(rows)
+        if options.get("inspection"):
+            sizes = inspection_sheet.rows(record, shown.get("general_tolerance"))
+            test_sheet.write_bytes(inspection_sheet.write(record, shown, sizes))
+            record["inspection"] = {"rows": len(sizes)}
+            if bare := [row["no"] for row in sizes if not row["limits"] and row.get("remark") != "Gauge"]:
+                record["inspection"]["without_limits"] = bare
+                if not shown.get("general_tolerance"):
+                    record["warnings"].append("Most sizes have no limits: give general_tolerance, such as ISO 2768-m.")
+            record.pop("numbered", None)
         (work / "drawing.json").write_text(json.dumps(record, indent=2), "utf-8")
         # The record goes last: until it is there, the old one still marks the files as out of date.
         for suffix in ("dxf", "pdf", "json"):
@@ -168,7 +217,8 @@ def generate(settings: Any, project_id: str, options: dict[str, Any]) -> dict[st
                 staged.unlink(missing_ok=True)
                 raise DrawingError(f"{name} is open in another program; close it and try again.") from exc
     return {**record, "pdf_path": str(folder / f"{stem}.pdf"), "dxf_path": str(folder / f"{stem}.dxf"),
-            **({"csv_path": str(holes)} if record.get("hole_table") else {})}
+            **({"csv_path": str(holes)} if record.get("hole_table") else {}),
+            **({"xlsx_path": str(test_sheet)} if record.get("inspection") else {})}
 
 
 def current(settings: Any, project_id: str) -> dict[str, Any]:

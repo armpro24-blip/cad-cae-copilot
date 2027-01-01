@@ -25,7 +25,7 @@ _OTHER_RESULTS = {
     "first_natural_frequency_hz": ("First natural frequency", "Hz"),
     # A negative factor belongs to the reversed load.
     "lowest_positive_buckling_factor": (_BUCKLING, ""),
-    "max_temperature": ("Highest temperature", "in the unit of the applied temperatures"),
+    "max_temperature": ("Highest temperature", ""),
 }
 
 
@@ -52,22 +52,33 @@ def _faces(count: int) -> str:
     return "1 face" if count == 1 else f"{count} faces"
 
 
+def _setup_entries(zf: zipfile.ZipFile, member: str, key: str) -> list[dict[str, Any]]:
+    try:
+        document = json.loads(zf.read(f"simulation/cae_imports/{member}.json"))
+        return [entry for entry in document.get(key) or [] if isinstance(entry, dict)]
+    except (KeyError, ValueError, AttributeError):
+        return []
+
+
+def temperature_unit(package: Path) -> str:
+    """cae.setup_static takes degrees Celsius; another setup can use any scale."""
+    with zipfile.ZipFile(package) as zf:
+        entries = [*_setup_entries(zf, "parsed_loads", "loads"),
+                   *_setup_entries(zf, "parsed_boundary_conditions", "boundary_conditions")]
+    if any("ambient_c" in entry or entry.get("type") == "temperature" and "target_selector" in entry for entry in entries):
+        return "°C"
+    return "the unit of the applied temperatures"
+
+
 def setup_in_words(package: Path) -> dict[str, list[str]]:
     """Material, loads and supports of the recorded setup, with equal entries added up."""
     from .cae_setup_intent import describe_load
     from .runtime_registry.cae import _load_magnitude_and_direction
 
-    def read(zf: zipfile.ZipFile, member: str, key: str) -> list[dict[str, Any]]:
-        try:
-            document = json.loads(zf.read(f"simulation/cae_imports/{member}.json"))
-            return [entry for entry in document.get(key) or [] if isinstance(entry, dict)]
-        except (KeyError, ValueError, AttributeError):
-            return []
-
     with zipfile.ZipFile(package) as zf:
-        materials = read(zf, "parsed_materials", "materials")
-        loads = read(zf, "parsed_loads", "loads")
-        supports = read(zf, "parsed_boundary_conditions", "boundary_conditions")
+        materials = _setup_entries(zf, "parsed_materials", "materials")
+        loads = _setup_entries(zf, "parsed_loads", "loads")
+        supports = _setup_entries(zf, "parsed_boundary_conditions", "boundary_conditions")
 
     forces: dict[str, list[float]] = {}  # direction -> [newtons, faces]
     other: dict[str, tuple[str, int]] = {}  # one torque or bearing load is stored once for each of its faces
@@ -87,7 +98,7 @@ def setup_in_words(package: Path) -> dict[str, list[str]]:
     held: dict[str, int] = {}
     for support in supports:
         if support.get("dof_start") == 11:
-            words = f"Temperature {support.get('value')}"
+            words = f"Temperature {support.get('value')}" + (" °C" if "target_selector" in support else "")
         else:
             words = _SUPPORTS.get(str(support.get("type") or "fixed"), "Held")
         held[words] = held.get(words, 0) + 1
@@ -110,6 +121,9 @@ def other_results(package: Path) -> list[tuple[str, str]]:
             values = [entry["value"] for case in cases
                       if isinstance(entry := (case.get("metrics") or {}).get(key), dict)
                       and isinstance(entry.get("value"), (int, float))]
+            if key == "max_temperature" and values:
+                unit = temperature_unit(package)
+                unit = unit if unit == "°C" else f"in {unit}"
             if values:
                 found.append((label, f"{number(max(values) if key == 'max_temperature' else min(values))} {unit}".strip()))
         return found

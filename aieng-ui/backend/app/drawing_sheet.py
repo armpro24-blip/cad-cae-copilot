@@ -28,6 +28,7 @@ FRAME, FRAME_LEFT = 10.0, 20.0
 PARTS_ONLY = "holes, radii and shapes of the single parts"
 MAX_ROUNDS = 40  # cylindrical walls of an assembly that are still sized on its sheet
 PART_ROW, BALLOON = 5.5, 4.0  # paper mm: height of a parts-list row, radius of an item number
+TAG = 2.5  # paper mm: radius of the number of a size, for the inspection sheet
 PART_COLUMNS = (("Item", 11), ("Qty", 11), ("Part", 63), ("Size (mm)", 43), ("Material", 32), ("kg each", 20))
 HOLE_COLUMNS = (("Hole", 16), ("View", 16), ("X", 24), ("Y", 24), ("Size (mm)", 100))
 FONT = "DejaVuSans.ttf"  # ships with matplotlib, so every machine draws the same sheet
@@ -97,6 +98,7 @@ class Callout:
     r: float
     mark: tuple[float, float, float] | None = None  # where an arc is touched; None for full circles
     circle: tuple[tuple[float, float, float], float] | None = None  # bolt circle: centre and radius
+    tag: int = 0
 
 
 @dataclass
@@ -113,6 +115,7 @@ class View:
     lo: tuple = ()
     hi: tuple = ()
     at: tuple = (0.0, 0.0)
+    tags: dict[tuple[str, float], int] = field(default_factory=dict)  # numbers of the x and y dimensions
 
     @property
     def right(self):
@@ -252,6 +255,11 @@ def _chamfer(cone: Round, rounds: list[Round]) -> str | None:
     if cone.concave or cone.turn < math.tau * 0.99 or not joined or max(long, deep) > cone.r / 2:
         return None
     return f"{_num(long)} x {_num(math.degrees(math.atan2(deep, long)))}%%d"
+
+
+def _half_bore(r: Round) -> bool:
+    """One side of a split bore, as in a pipe clamp or a bearing cap."""
+    return r.concave and not r.is_cone and math.pi * 0.8 < r.turn <= math.pi * 1.01
 
 
 def _thread(diameter: float, threads: list[dict]) -> str:
@@ -561,7 +569,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
     slanted_keys = 3 * sum(not flats for *_, flats in keyways.values())  # said in the callout instead
     in_hole = {id(r) for stack, *_ in holes for r in stack}
     sized = [(2 * r.r, r.concave) for r in rounds if not r.is_cone
-             and (id(r) in in_hole if r.concave else r.turn > math.pi * 1.01)]
+             and (id(r) in in_hole or _half_bore(r) if r.concave else r.turn > math.pi * 1.01)]
     sized += [(width, True) for width, *_ in keyways.values()]
     slots = _slots(rounds)
     sized += [(2 * one.r, True) for one, _ in slots]
@@ -620,6 +628,8 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         elif r.turn > math.pi * 1.01:
             if not r.concave:
                 specs[r.axis, _diameter(2 * r.r, False, fits)].append((r, ""))
+        elif _half_bore(r) and any(_fit_applies(fit, 2 * r.r, True) for fit in fits):
+            specs[r.axis, _diameter(2 * r.r, True, fits)].append((r, ""))
         else:
             specs[r.axis, f"R{_num(r.r)}"].append((r, ""))
 
@@ -634,7 +644,7 @@ def _fill_views(shape, views: list[View], box, threads: list[dict] = (), fits: l
         view = by_axis[axis]
         points = sorted({r.centre for r, _ in group})
         count = f"{len(group)}x " if len(group) > 1 else ""
-        mark = max((r.mark for r, _ in group), key=lambda m: view.flat(m)[1]) if text.startswith(("R", "SLOT")) else None
+        mark = max((r.mark for r, _ in group), key=lambda m: view.flat(m)[1]) if text.startswith(("R", "SLOT")) or _half_bore(group[0][0]) else None
         round_things = {r.centre for (a, _), g in specs.items() if a == axis for r, _ in g if r.turn >= math.tau * 0.99}
         on = _bolt_circle(points, round_things - set(points), view, {c for a, c in round_centres if a == axis}
                           ) if group[0][0].concave and group[0][0].turn >= math.tau * 0.99 and len(points) == len(group) else None
@@ -720,9 +730,32 @@ def _text_width(text: str) -> float:
     return fonts.make_font(FONT, TEXT).text_width(text.replace("%%c", "Ø").replace("%%d", "°"))
 
 
-def _outside_width(offset: float, k: float) -> float:
-    width = _text_width(_num(offset))
-    return width + 4 if offset < (width + 4) * k else 0
+def _outside_width(offset: float, k: float, tagged: bool = False) -> float:
+    """Room beside the witness lines for a size that does not fit between them, or 0."""
+    width, tag = _text_width(_num(offset)) + 4, 2 * TAG + 1 if tagged else 0
+    return width + tag if offset < (width + 2 * tag) * k else 0
+
+
+def _number_sizes(views: list[View], box) -> list[dict]:
+    """Number every dimension and callout, view by view; say what each measures."""
+    found: list[dict] = []
+    for view in views:
+        for way, sizes, direction in (("x", view.x_dims, view.right), ("y", view.y_dims, view.up)):
+            axis = max(range(3), key=lambda i: abs(direction[i]))
+            edge = "lower" if way == "y" else "left" if direction[axis] > 0 else "right"
+            for size in sizes:
+                whole = abs(size - (box[1][axis] - box[0][axis])) < TOL
+                view.tags[way, size] = len(found) + 1
+                found.append({"no": len(found) + 1, "view": view.name, "size": round(size, 2),
+                              "what": f"Overall size along {'XYZ'[axis]}" if whole else f"Distance from the {edge} edge"})
+        for callout in view.callouts:
+            callout.tag = len(found) + 1
+            found.append({"no": callout.tag, "view": view.name, "text": _plain(callout.text)})
+    return found
+
+
+def _plain(text: str) -> str:
+    return text.replace("%%c", "Ø").replace("%%d", "°")
 
 
 def _layout(views: list[View], sheet: str, third_angle: bool, notes: float) -> tuple[float, tuple]:
@@ -737,11 +770,11 @@ def _layout(views: list[View], sheet: str, third_angle: bool, notes: float) -> t
             below = (len(v.x_dims) * ROW + FIRST if v.x_dims else 4) * k
             above = (len(v.callouts) * (TEXT + 3) + 5) * k
             for o in v.y_dims:
-                below = max(below, (_outside_width(o, k) + 2) * k)
-            spare = max((_outside_width(o, k) * k for o in v.x_dims), default=0.0)
+                below = max(below, (_outside_width(o, k, bool(v.tags)) + 2) * k)
+            spare = max((_outside_width(o, k, bool(v.tags)) * k for o in v.x_dims), default=0.0)
             for c in v.callouts:
                 u = max(v.flat(p)[0] for p in c.points) - v.lo[0]
-                spare = max(spare, u + _text_width(c.text) * k - (v.hi[0] - v.lo[0]))
+                spare = max(spare, u + (_text_width(c.text) + 2 * TAG * bool(c.tag)) * k - (v.hi[0] - v.lo[0]))
             return left, below, above, spare + 4 * k
 
         box = {id(v): pads(v) for v in views}
@@ -823,6 +856,7 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
     holes = [hole for view in views for hole in view.holes]
     if info.get("hole_table") and not holes:
         raise ValueError("The part has no hole along X, Y or Z to list. Leave hole_table out.")
+    numbered = _number_sizes(views, box) if info.get("inspection") else []
     columns, rows = PART_COLUMNS, [
         (i, p["quantity"], p["name"], p.get("saw") or " x ".join(f"{s:g}" for s in p["size_mm"]), p["material"],
          "" if p["weight_kg"] is None else f"{p['weight_kg']:.3g}") for i, p in enumerate(parts, 1)]
@@ -912,6 +946,14 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         msp.add_text(value, height=height * k, dxfattribs={"layer": layer, "style": style}).set_placement(
             at, align=TextEntityAlignment[align])
 
+    def tag(at, number: int) -> None:
+        from ezdxf.enums import TextEntityAlignment
+
+        msp.add_circle(at, TAG * k, dxfattribs=on)
+        msp.add_text(str(number), height=(2.5 if number < 100 else 1.8) * k,
+                     dxfattribs={"layer": "DIMENSIONS", "style": "NOTE"}).set_placement(at, align=TextEntityAlignment.MIDDLE_CENTER)
+
+    beside_text = 1 + TAG  # paper mm
     measured = defaultdict(list)
     for view in views:
         x, y = view.at
@@ -923,12 +965,17 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             line = y - (FIRST + ROW * i) * k
             dim = msp.add_linear_dim(base=(x, line), p1=(min(a, b), y), p2=(max(a, b), y),
                                      dimstyle="WORKSHOP", dxfattribs=on)
-            if width := _outside_width(offset, k):
+            number, half = view.tags.get(("x", offset)), _text_width(_num(offset)) / 2
+            middle = (a + b) / 2
+            if width := _outside_width(offset, k, bool(number)):
                 # Clear the longer dimensions' witness lines too.
                 edge = x + (w if flip else max(view.x_dims))
+                middle = edge + (2 + half) * k
                 # Renderer-only placement: keep the measured WORKSHOP dimension unmodified.
-                dim["user_location"] = (edge + width * k / 2, line + (1 + TEXT / 2) * k)
+                dim["user_location"] = (middle, line + (1 + TEXT / 2) * k)
             dim.render()
+            if number:
+                tag((middle + (half + beside_text) * k, line + (1 + TEXT / 2) * k), number)
             if width:
                 dim.dimension.get_geometry_block().add_line((max(a, b), line), (edge + width * k, line))
             measured[view.name].append(offset)
@@ -936,9 +983,14 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             line = x - (FIRST + ROW * i) * k
             dim = msp.add_linear_dim(base=(line, y), p1=(x, y), p2=(x, y + offset), angle=90,
                                      dimstyle="WORKSHOP", dxfattribs=on)
-            if width := _outside_width(offset, k):
-                dim["user_location"] = (line - (1 + TEXT / 2) * k, y - width * k / 2)
+            number, half = view.tags.get(("y", offset)), _text_width(_num(offset)) / 2
+            middle, onward = y + offset / 2, 1
+            if width := _outside_width(offset, k, bool(number)):
+                middle, onward = y - (2 + half) * k, -1
+                dim["user_location"] = (line - (1 + TEXT / 2) * k, middle)
             dim.render()
+            if number:
+                tag((line - (1 + TEXT / 2) * k, middle + onward * (half + beside_text) * k), number)
             if width:
                 dim.dimension.get_geometry_block().add_line((line, y), (line, y - width * k))
             measured[view.name].append(offset)
@@ -985,6 +1037,8 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
             end = elbow + (_text_width(callout.text) + 1) * k
             msp.add_leader([rim, (elbow, level), (end, level)], dimstyle="WORKSHOP", dxfattribs=on)
             text((elbow + k, level + 0.8 * k), callout.text, layer="DIMENSIONS")
+            if callout.tag:
+                tag((end + TAG * k, level), callout.tag)
 
     from ezdxf.enums import TextEntityAlignment
 
@@ -1005,12 +1059,13 @@ def draw(step: Path, dxf: Path, pdf: Path, info: dict) -> dict:
         "projection": "third_angle" if third_angle else "first_angle",
         "overall_size_mm": [round(b - a, 3) for a, b in zip(*box)],
         "dimensions_mm": dict(measured),
-        "callouts": [c.text.replace("%%c", "Ø").replace("%%d", "°") for v in views for c in v.callouts],
+        "callouts": [_plain(c.text) for v in views for c in v.callouts],
         "not_dimensioned": missing,
         **({"parts_list": [{"item": i, "name": p["name"], "quantity": p["quantity"]} for i, p in enumerate(parts, 1)]}
            if parts else {}),
         **({"hole_table": [{**{key: h[key] for key in ("hole", "view", "x_mm", "y_mm", "from_far_side")},
-                            "size": h["size"].replace("%%c", "Ø").replace("%%d", "°")} for h in holes]} if holes else {}),
+                            "size": _plain(h["size"])} for h in holes]} if holes else {}),
+        **({"numbered": numbered} if numbered else {}),
         "warnings": warnings,
     }
 
