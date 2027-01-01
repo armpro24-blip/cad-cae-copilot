@@ -273,7 +273,7 @@ def _bounds(shape):
     return box.Get()
 
 
-def _split_reader(source, *, allow_compound=False):
+def _split_reader(source, *, allow_compound=False, allow_multibody=False):
     """Check links and bound the occurrence graph before XCAF can follow references."""
     import io
     import re
@@ -285,7 +285,8 @@ def _split_reader(source, *, allow_compound=False):
     from OCP.StepGeom import StepGeom_Axis2Placement3d
     from OCP.StepRepr import StepRepr_ItemDefinedTransformation, StepRepr_NextAssemblyUsageOccurrence
     from OCP.StepShape import (
-        StepShape_ContextDependentShapeRepresentation, StepShape_ManifoldSolidBrep, StepShape_ShapeRepresentation,
+        StepShape_ContextDependentShapeRepresentation, StepShape_ManifoldSolidBrep,
+        StepShape_ShapeDefinitionRepresentation, StepShape_ShapeRepresentation,
     )
 
     data = source.read_bytes()
@@ -314,7 +315,7 @@ def _split_reader(source, *, allow_compound=False):
         raise ValueError("External STEP references are not supported.")
     definitions, links, placements = set(), set(), set()
     children = defaultdict(list)
-    solids = 0
+    solids, representations = set(), []
     if model.GlobalCheck().NbFails():
         raise ValueError("Invalid STEP assembly file.")
     for i in range(1, model.NbEntities() + 1):
@@ -345,17 +346,20 @@ def _split_reader(source, *, allow_compound=False):
                     raise ValueError("Degenerate assembly placement axes.")
             placements.add(link)
         elif isinstance(entity, StepShape_ManifoldSolidBrep):
-            solids += 1
+            solids.add(entity)
+        elif isinstance(entity, StepShape_ShapeDefinitionRepresentation):
+            representations.append(entity)
         elif isinstance(entity, StepShape_ShapeRepresentation):
             for j in range(1, entity.NbItems() + 1):
                 if not isinstance(entity.ItemsValue(j), (StepGeom_Axis2Placement3d, StepShape_ManifoldSolidBrep)):
                     raise ValueError("Loose or mixed STEP geometry is not supported.")
     roots = definitions.difference(*children.values())
-    if allow_compound and not links and not placements and len(roots) == 1 and 1 <= solids <= 64:
-        return reader, None, solids, warnings
+    if allow_compound and not links and not placements and len(roots) == 1 and 1 <= len(solids) <= 64:
+        return reader, None, len(solids), warnings
     if len(roots) != 1 or not links or placements != links:
         raise ValueError("Expected one STEP assembly with one placement per occurrence.")
     seen = set()
+    quantities = defaultdict(int)
     count = 0
 
     def visit(node, ancestors):
@@ -364,6 +368,7 @@ def _split_reader(source, *, allow_compound=False):
             raise ValueError("Missing, cyclic or too deeply nested assembly.")
         seen.add(node)
         if node not in children:
+            quantities[node] += 1
             count += 1
             if count > 512:
                 raise ValueError("Assembly exceeds 512 instances.")
@@ -373,16 +378,53 @@ def _split_reader(source, *, allow_compound=False):
 
     visit(roots.pop(), set())
     leaves = definitions - children.keys()
-    if seen != definitions or solids != len(leaves) or len(leaves) > 64:
-        raise ValueError("Expected at most 64 embedded part definitions with one solid each and no disconnected products.")
-    return reader, leaves, count, warnings
+    if seen != definitions or len(solids) < len(leaves) or len(leaves) > 64:
+        raise ValueError("Expected at most 64 embedded part definitions and no disconnected products.")
+    expected = dict.fromkeys(leaves)
+    if len(solids) > len(leaves):
+        if not allow_multibody:
+            raise ValueError("Multi-solid assembly parts are supported only by STEP split.")
+        # Require direct, unambiguous ownership before expanding a multi-body assembly.
+        remaining = solids.copy()
+        placed = 0
+        for assignment in representations:
+            rep = assignment.UsedRepresentation()
+            members = [rep.ItemsValue(i) for i in range(1, rep.NbItems() + 1)
+                       if isinstance(rep.ItemsValue(i), StepShape_ManifoldSolidBrep)]
+            if not members:
+                continue
+            owner = assignment.Definition().Value().Definition().Value()
+            if (owner not in leaves or expected[owner] is not None or len(set(members)) != len(members)
+                    or not remaining.issuperset(members)):
+                raise ValueError("Ambiguous STEP solid ownership.")
+            remaining.difference_update(members)
+            placed += quantities[owner] * len(members)
+            expected[owner] = quantities[owner], sorted(_step_shell_sizes(m) for m in members)
+        if remaining or None in expected.values():
+            raise ValueError("Expected every STEP solid directly assigned to a leaf definition.")
+        if placed > 512:
+            raise ValueError("STEP split supports at most 512 placed solids.")
+    return reader, expected, count, warnings
+
+
+def _step_shell_sizes(entity):
+    from OCP.StepShape import StepShape_BrepWithVoids
+
+    sizes = [entity.Outer().NbCfsFaces()]
+    if isinstance(entity, StepShape_BrepWithVoids):
+        sizes.extend(entity.VoidsValue(j).NbCfsFaces() for j in range(1, entity.NbVoids() + 1))
+    return sorted(sizes)
+
+
+def _shell_sizes(solid):
+    return sorted(len(_parts(shell, TopAbs_FACE)) for shell in _parts(solid, TopAbs_SHELL))
 
 
 def _properties(solid):
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
 
     if solid.ShapeType() != TopAbs_SOLID or not BRepCheck_Analyzer(solid).IsValid():
-        raise ValueError("Each assembly part must be a single valid solid.")
+        raise ValueError("Expected a valid STEP solid.")
     props = GProp_GProps()
     BRepGProp.VolumeProperties_s(solid, props)
     if not props.Mass() > 0 or not np.isfinite(props.Mass()):
@@ -391,25 +433,49 @@ def _properties(solid):
     return topology, props.Mass(), props.CentreOfMass().Coord()
 
 
-def _write_part(shape, path):
-    topology, mass, center = _properties(shape)
-    writer = STEPControl_Writer()
-    if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone or writer.Write(str(path)) != IFSelect_RetDone:
+def _verify_solid(shape, properties, actual):
+    topology, mass, center = properties
+    counts, volume, point = _properties(actual)
+    if (counts != topology or _shell_sizes(shape) != _shell_sizes(actual)
+            or not np.isclose(volume, mass, rtol=1e-5, atol=0)
+            or not np.allclose(point, center, rtol=0, atol=1e-5)
+            or not np.allclose(_bounds(shape), _bounds(actual), rtol=0, atol=1e-5)):
+        raise ValueError("Extracted part geometry changed on readback.")
+
+
+def _write_part(shape, path, name):
+    from OCP.STEPCAFControl import STEPCAFControl_Writer
+    from OCP.TCollection import TCollection_ExtendedString
+    from OCP.TDataStd import TDataStd_Name
+
+    members = _embedded_solids(shape)
+    properties = [_properties(solid) for solid in members]
+    if len(members) > 1:
+        # A plain STEPControl writer turns a compound into an assembly.
+        doc, tool = _document()
+        label = tool.AddShape(shape, False)
+        TDataStd_Name.Set_s(label, TCollection_ExtendedString(name))
+        writer = STEPCAFControl_Writer()
+        transferred = writer.Transfer(doc, STEPControl_AsIs)
+    else:
+        writer = STEPControl_Writer()
+        transferred = writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone
+    if not transferred or writer.Write(str(path)) != IFSelect_RetDone:
         raise ValueError("Cannot write the extracted part.")
     reader = STEPControl_Reader()
     if reader.ReadFile(str(path)) != IFSelect_RetDone or reader.TransferRoots() != 1:
         raise ValueError("Cannot reopen the extracted part.")
-    actual = reader.OneShape()
-    counts, volume, point = _properties(actual)
-    if (counts != topology or not np.isclose(volume, mass, rtol=1e-5, atol=0)
-            or not np.allclose(point, center, rtol=0, atol=1e-5)
-            or not np.allclose(_bounds(shape), _bounds(actual), rtol=0, atol=1e-5)):
-        raise ValueError("Extracted part geometry changed on readback.")
-    return actual
+    actual = _embedded_solids(reader.OneShape())
+    if len(actual) != len(members):
+        raise ValueError("Extracted part solid count changed on readback.")
+    pairs = list(zip(members, actual, strict=True))
+    for (before, after), props in zip(pairs, properties, strict=True):
+        _verify_solid(before, props, after)
+    return pairs
 
 
 def _read_assembly(source, *, require_names=False):
-    reader, leaves, count, warnings = _split_reader(source)
+    reader, leaves, count, warnings = _split_reader(source, allow_multibody=not require_names)
     if require_names:
         # XCAF silently substitutes the product ID when the STEP name is blank.
         products = [leaf.Formation().OfProduct() for leaf in leaves]
@@ -433,11 +499,14 @@ def _placed_parts(reader, leaves, count, warnings):
         raise ValueError("Expected one assembly root.")
     root = roots.Value(1)
     original = _parts(tool.GetShape_s(root), TopAbs_SOLID)
-    if len(original) != count:
+    multibody = any(leaves.values())
+    if not multibody and len(original) != count:
         raise ValueError("STEP transfer changed the instance count.")
     parts, shapes, placements, locations = {}, {}, [], []
+    offset = 0
 
     def visit(label, path, location):
+        nonlocal offset
         if tool.IsAssembly_s(label):
             children = TDF_LabelSequence()
             tool.GetComponents_s(label, children)
@@ -445,7 +514,10 @@ def _placed_parts(reader, leaves, count, warnings):
                 ref = TDF_Label()
                 if not tool.GetReferredShape_s(child, ref):
                     raise ValueError("Missing assembly component.")
-                visit(ref, path + [f"{i}: {_name(child)}"], location.Multiplied(tool.GetLocation_s(child)))
+                segment = f"{i}: {_name(child)}"
+                if multibody and tool.IsAssembly_s(ref):
+                    segment += f" ({_name(ref)})"
+                visit(ref, path + [segment], location.Multiplied(tool.GetLocation_s(child)))
             return
         shape = tool.GetShape_s(label)
         key = label.Tag()  # XCAF definition labels are direct children of the shape tool.
@@ -459,28 +531,41 @@ def _placed_parts(reader, leaves, count, warnings):
         if (not np.isfinite(matrix).all() or not np.allclose(rotation.T @ rotation, np.eye(3), rtol=0, atol=1e-9)
                 or np.linalg.det(rotation) < 0):
             raise ValueError("Only rigid, non-mirrored placements are supported.")
-        expected = original[len(placements)]
-        if not expected.IsSame(shape.Moved(location)):
-            raise ValueError("Assembly placement changed on transfer.")
+        for member in _parts(shape.Moved(location), TopAbs_SOLID):
+            if offset >= len(original) or not original[offset].IsEqual(member):
+                raise ValueError("Assembly placement changed on transfer.")
+            offset += 1
         locations.append(location)
         parts[key]["quantity"] += 1
         placements.append({"part": parts[key]["id"], "path": path, "matrix": matrix})
 
     visit(root, [f"1: {_name(root)}"], TopLoc_Location())
-    if len(parts) != len(leaves) or len(placements) != count:
+    if len(parts) != len(leaves) or len(placements) != count or offset != len(original):
         raise ValueError("Missing assembly definitions or instances.")
+    if multibody:
+        actual = []
+        for part in parts.values():
+            members = _embedded_solids(shapes[part["id"]])
+            actual.append((part["quantity"], sorted(_shell_sizes(s) for s in members)))
+            if len(members) > 1:
+                warnings.append(f'{part["id"]}: {len(members)} solids per part. Quantity counts installed parts, not solids.')
+        if sorted(actual) != sorted(leaves.values()):
+            raise ValueError("STEP definition quantities, solids or shell topology changed during transfer.")
+    elif any(shape.ShapeType() != TopAbs_SOLID for shape in shapes.values()):
+        raise ValueError("Each assembly part must be a single valid solid.")
     return list(parts.values()), shapes, placements, locations, warnings
 
 
 def _export(folder, parts, shapes, placements, locations, warnings):
-    reopened = {p["id"]: _write_part(shapes[p["id"]], folder / p["file"]) for p in parts}
+    reopened = {p["id"]: _write_part(shapes[p["id"]], folder / p["file"], p["name"]) for p in parts}
     rows = []
     for row, location in zip(placements, locations, strict=True):
         pid = row["part"]
         if pid in reopened:
-            if not np.allclose(_bounds(shapes[pid].Moved(location)), _bounds(reopened[pid].Moved(location)),
-                               rtol=0, atol=1e-5):
-                raise ValueError("Assembly placement changed on readback.")
+            for before, after in reopened[pid]:
+                if not np.allclose(_bounds(before.Moved(location)), _bounds(after.Moved(location)),
+                                   rtol=0, atol=1e-5):
+                    raise ValueError("Assembly placement changed on readback.")
             rows.append(row)
     return {"parts": parts, "placements": rows, "warnings": warnings}
 
@@ -718,29 +803,35 @@ def _assembly(folder):
     return check(path, str(folder / "unused.step"), stock=False)
 
 
-def _solid_members(shape):
+def _embedded_solids(shape):
     from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_COMPSOLID
     from OCP.TopoDS import TopoDS_Iterator
 
     if shape.ShapeType() == TopAbs_SOLID:
-        _properties(shape)
-        if not all(shell.Closed() for shell in _parts(shape, TopAbs_SHELL)):
-            raise ValueError("Open STEP shells cannot be simplified.")
         return [shape]
     if shape.ShapeType() not in (TopAbs_COMPOUND, TopAbs_COMPSOLID):
         raise ValueError("Expected only embedded STEP solids.")
     members = []
     children = TopoDS_Iterator(shape)
     while children.More():
-        members.extend(_solid_members(children.Value()))
+        members.extend(_embedded_solids(children.Value()))
         children.Next()
     if not members:
         raise ValueError("Missing embedded STEP geometry.")
     return members
 
 
+def _solid_members(shape):
+    members = _embedded_solids(shape)
+    for solid in members:
+        _properties(solid)
+        if not all(shell.Closed() for shell in _parts(solid, TopAbs_SHELL)):
+            raise ValueError("Open STEP shells cannot be simplified.")
+    return members
+
+
 def _envelope_input(source):
-    from OCP.StepShape import StepShape_BrepWithVoids, StepShape_ManifoldSolidBrep
+    from OCP.StepShape import StepShape_ManifoldSolidBrep
 
     reader, leaves, count, warnings = _split_reader(source, allow_compound=True)
     if count > 64:
@@ -765,11 +856,8 @@ def _envelope_input(source):
     for i in range(1, model.NbEntities() + 1):
         entity = model.Value(i)
         if isinstance(entity, StepShape_ManifoldSolidBrep):
-            sizes = [entity.Outer().NbCfsFaces()]
-            if isinstance(entity, StepShape_BrepWithVoids):
-                sizes.extend(entity.VoidsValue(j).NbCfsFaces() for j in range(1, entity.NbVoids() + 1))
-            expected.append(sorted(sizes))
-    actual = [sorted(len(_parts(shell, TopAbs_FACE)) for shell in _parts(s, TopAbs_SHELL)) for s in definitions]
+            expected.append(_step_shell_sizes(entity))
+    actual = [_shell_sizes(s) for s in definitions]
     if sorted(actual) != sorted(expected):
         raise ValueError("STEP faces or shells changed during transfer.")
     return solids, warnings
@@ -938,8 +1026,8 @@ if __name__ == "__main__":
 
         try:
             result = _split(Path(sys.argv[2]), Path(sys.argv[3]))
-        except ValueError as exc:
-            result = {"problems": [str(exc)]}
+        except Exception as exc:
+            result = {"problems": [str(exc) or "Cannot split STEP assembly."]}
     elif sys.argv[1] == "--changes":
         from pathlib import Path
 

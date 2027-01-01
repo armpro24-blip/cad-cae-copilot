@@ -56,6 +56,63 @@ def assembly(tmp_path):
     return source, out
 
 
+def test_multisolid_definitions_keep_local_geometry_and_world_occurrences(tmp_path):
+    from OCP.gp import gp_Pnt
+
+    doc, tool = step_check._document()
+    root = tool.NewShape()
+    for index, name in enumerate(("LED", "switch")):
+        parent = tool.NewShape()
+        TDataStd_Name.Set_s(parent, TCollection_ExtendedString(name))
+        shape = _members(BRepPrimAPI_MakeBox(1, 2, 3).Shape(),
+                         BRepPrimAPI_MakeBox(gp_Pnt(4, 0, 0), 2 + index, 1, 1).Shape())
+        leaf = tool.AddShape(shape, False)
+        TDataStd_Name.Set_s(leaf, TCollection_ExtendedString("COMPOUND"))
+        tool.AddComponent(parent, leaf, TopLoc_Location())
+        for z in range(index + 1):
+            tr = gp_Trsf()
+            tr.SetValues(0, -1, 0, 5, 1, 0, 0, 10 * index, 0, 0, 1, 8 * z)
+            tool.AddComponent(root, parent, TopLoc_Location(tr))
+    tool.UpdateAssemblies()
+    writer = STEPCAFControl_Writer()
+    source, out = tmp_path / "source.step", tmp_path / "out"
+    assert writer.Transfer(doc, STEPControl_AsIs)
+    assert writer.Write(str(source)) == IFSelect_RetDone
+    out.mkdir()
+    for args in [("--changes", source, source, out), ("--envelope", source, out / "envelope.step")]:
+        assert "Multi-solid" in _run(*args)["problems"][0]
+        assert not list(out.iterdir())
+    result = _split(source, out)
+    assert result["parts"] == [
+        {"id": pid, "name": "COMPOUND", "file": pid + ".step", "quantity": i}
+        for i, pid in enumerate(("P001", "P002"), 1)
+    ]
+    assert [row["part"] for row in result["placements"]] == ["P001", "P002", "P002"]
+    for i, part in enumerate(result["parts"]):
+        path = out / part["file"]
+        assert path.read_bytes().count(b"PRODUCT(") == 1
+        reader = STEPControl_Reader()
+        assert reader.ReadFile(str(path)) == IFSelect_RetDone and reader.TransferRoots() == 1
+        first, second = step_check._parts(reader.OneShape(), step_check.TopAbs_SOLID)
+        assert step_check._bounds(first) == pytest.approx((0, 0, 0, 1, 2, 3))
+        assert step_check._bounds(second) == pytest.approx((4, 0, 0, 6 + i, 1, 1))
+    for row, (i, z) in zip(result["placements"], [(0, 0), (1, 0), (1, 8)], strict=True):
+        assert ("LED", "switch")[i] in row["path"][1]
+        np.testing.assert_allclose(row["matrix"], [
+            [0, -1, 0, 5], [1, 0, 0, i * 10], [0, 0, 1, z]
+        ], atol=1e-9)
+
+    # Removing a representation item still leaves its B-rep entity in the file.
+    data = source.read_bytes()
+    changed = re.sub(rb"(SHAPE_REPRESENTATION\('',\(#\d+,#\d+),#\d+\)", rb"\1)", data, count=1)
+    assert changed != data
+    source.write_bytes(changed)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert "directly assigned" in _split(source, empty)["problems"][0]
+    assert not list(empty.iterdir())
+
+
 def test_nested_repeated_group_and_distinct_identical_definitions(assembly):
     source, out = assembly
     result = _split(source, out)
@@ -247,17 +304,22 @@ def test_changes_product_id_fallback(tmp_path):
     assert not list(out.iterdir())
 
 
-def _compound(path, *members):
+def _members(*members):
     from OCP.BRep import BRep_Builder
-    from OCP.STEPControl import STEPControl_Writer
     from OCP.TopoDS import TopoDS_Compound
 
     builder, shape = BRep_Builder(), TopoDS_Compound()
     builder.MakeCompound(shape)
     for member in members:
         builder.Add(shape, member)
+    return shape
+
+
+def _compound(path, *members):
+    from OCP.STEPControl import STEPControl_Writer
+
     writer = STEPControl_Writer()
-    assert writer.Transfer(shape, STEPControl_AsIs) == IFSelect_RetDone
+    assert writer.Transfer(_members(*members), STEPControl_AsIs) == IFSelect_RetDone
     assert writer.Write(str(path)) == IFSelect_RetDone
     return path
 
