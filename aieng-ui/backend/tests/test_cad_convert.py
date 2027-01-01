@@ -1,6 +1,7 @@
 """CAD parts to checked STEP, with cadmpeg optional for unreadable FreeCAD files."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -417,6 +418,40 @@ def test_freecad_requires_checked_step(tmp_path, monkeypatch):
     assert said["target"] == "step" and "No standard FreeCADCmd" in said["warnings"][0]
     assert "Which trusted FreeCADCmd" in said["warnings"][0] and "FREECAD_CMD" in said["warnings"][0]
     assert (Path(said["path"]) / "plate.step").read_bytes() == source.read_bytes()
+    assert not any("Reopened" in c["check"] for c in said["checks"])
+
+
+@pytest.mark.skipif(not os.environ.get("FREECAD_CMD"), reason="requires explicit FreeCADCmd")
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_freecad_reopened_bores(tmp_path, count):
+    source = tmp_path / "plate.step"
+    plate = _box(-10, 40, 30, 6)
+    holes = [(-5, 6, 4), (7, 22, 8), (20, 10, 6)][:count]
+    for x, y, diameter in holes:
+        plate -= b3d.Pos(x, y, 3) * b3d.Cylinder(diameter / 2, 8)
+    b3d.export_step(plate, source)
+    said = convert_file({"source_path": str(source), "target": "freecad"})
+    assert said["target"] == "freecad", said
+    checks = {c["check"]: c["value"] for c in said["checks"]}
+    assert checks["STEP SHA-256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert checks["FreeCAD version"]
+    for i, (x, y, diameter) in enumerate(holes, 1):
+        assert checks[f"Reopened bore {i} centre X (mm)"] == pytest.approx(x)
+        assert checks[f"Reopened bore {i} centre Y (mm)"] == pytest.approx(y)
+        assert checks[f"Reopened bore {i} diameter (mm)"] == pytest.approx(diameter)
+    if count == 2:
+        assert checks["Reopened bore pitch (mm)"] == pytest.approx(20)
+    else:
+        assert "Reopened bore pitch (mm)" not in checks
+
+
+@pytest.mark.skipif(not os.environ.get("FREECAD_CMD"), reason="requires explicit FreeCADCmd")
+def test_freecad_notch_is_not_a_bore(tmp_path):
+    source = tmp_path / "notch.step"
+    b3d.export_step(_box(0, 20, 20, 6) - b3d.Pos(0, 10, 3) * b3d.Cylinder(4, 8), source)
+    data, record = cad_convert.to_freecad(source)
+    assert record["target"] == "step" and data == source.read_bytes()
+    assert not any("Reopened" in c["check"] for c in record["checks"])
 
 
 def test_freecad_discovery_and_override(tmp_path, monkeypatch):
