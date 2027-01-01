@@ -612,6 +612,8 @@ def _roundtrip_part(shape, path, name, count, tolerance):
         label = tool.AddShape(shape, False)
         TDataStd_Name.Set_s(label, TCollection_ExtendedString(name))
         writer = STEPCAFControl_Writer()
+        if tolerance is not None:
+            writer.ChangeWriter().SetTolerance(tolerance)
         transferred = writer.Transfer(doc, STEPControl_AsIs)
     else:
         writer = STEPControl_Writer()
@@ -635,7 +637,7 @@ def _write_part(shape, path, name, *, split):
     members = _embedded_solids(shape)
     properties = [_properties(solid) for solid in members]
     tolerances = [None]
-    if split and len(members) == 1:
+    if split:
         # The default average can understate edge uncertainty, changing trims
         # on import. Retry with the B-rep's actual maximum, not looser checks.
         maximum = max(BRep_Tool.MaxTolerance_s(shape, kind) for kind in (TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX))
