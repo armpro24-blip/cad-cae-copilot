@@ -1044,23 +1044,24 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
     )
 
     def _tool_opt_doe_sizing_study(inp: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
-        """Multi-parameter DOE sizing study: jointly vary 2+ editable parameters,
-        solve eligible design points with the real static solver, and rank by objective +
-        constraints. Budget-capped; baseline never mutated."""
+        """Rank static solves across editable dimensions and optional materials."""
         from ..doe_sizing_runner import run_doe_sizing_study
 
         pid = str(inp.get("project_id") or "").strip()
         parameters = inp.get("parameters")
+        materials = inp.get("materials")
+        minimum = 1 if materials is not None else 2
         if not pid:
             return {"status": "error", "code": "bad_input", "message": "project_id is required"}
-        if not isinstance(parameters, list) or len(parameters) < 2:
+        if not isinstance(parameters, list) or len(parameters) < minimum:
             return {"status": "error", "code": "bad_input",
-                    "message": "parameters must be a list with at least 2 entries"}
+                    "message": f"parameters must be a list of {minimum}+ editable dimensions"}
         try:
             return run_doe_sizing_study(
                 active_settings,
                 pid,
                 parameters=parameters,
+                materials=materials,
                 method=str(inp.get("method") or "full_factorial"),
                 budget=int(inp.get("budget", 64)),
                 objective=str(inp.get("objective") or "min_mass"),
@@ -1082,11 +1083,10 @@ def register_opt_tools(rt: Any, active_settings: Any, app_context: Any, _schema:
         "opt.doe_sizing_study",
         _tool_opt_doe_sizing_study,
         description=(
-            "[APPROVAL REQUIRED] Rank static Gmsh/CalculiX solves varying 2+ dimensions by full "
-            "factorial or Latin hypercube under stress/displacement limits. Max 64 solves. cnc_access "
-            "requires clear sampled screen first. verify_convergence checks winner before "
-            "recommendation. check_margin authorizes one extra solve. Baseline unchanged: apply "
-            "separately via approved cad.edit_parameter."
+            "[APPROVAL REQUIRED] Rank static Gmsh/CalculiX solves over 2+ dimensions or 1+ with "
+            "materials. cnc_access requires clear sampled screen first. verify_convergence checks "
+            "winner. check_margin authorizes one extra solve. Baseline unchanged: use winning "
+            "material and geometry together."
         ),
         input_schema=_schema("opt.doe_sizing_study"),
         requires_approval=True,

@@ -1,7 +1,7 @@
 """Multi-parameter DOE sizing study runner.
 
 Builds on opt.sizing_sweep: instead of varying one dimension, this explores a
-small design space of 2+ editable parameters jointly. Each design point is
+small design space of editable parameters and optional materials. Each design point is
 built and solved with the real static solver (via solve_package_static); the
 existing ranker scores feasibility and recommends the best point. Baseline is
 never mutated.
@@ -17,6 +17,7 @@ Design generation:
 from __future__ import annotations
 
 import itertools
+import json
 import math
 import random
 import shutil
@@ -28,6 +29,7 @@ from typing import Any, Callable
 
 from aieng.converters.sizing_sweep import rank_sizing_sweep
 
+from . import part_materials
 from .winner_convergence import MAX_EXTRA_SOLVES, WinnerConvergence, validate_verification
 
 from .sizing_sweep_runner import (
@@ -194,6 +196,44 @@ def _summarize_point(point: DesignPoint) -> str:
     return ", ".join(f"{k.split('#', 1)[1]}={v:g}" for k, v in point.items())
 
 
+def _material_cards(package: Path, names: list[str], stress: float, safety_factor: float) -> list[dict]:
+    from aieng.simulation.deck_generator import normalize_analysis_type, unsupported_analysis_type
+    from .simulation_runner import _canonical_material
+
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) and n.strip() for n in names):
+        raise ValueError("materials must be a non-empty list of library names")
+    try:
+        with zipfile.ZipFile(package) as zf:
+            graph = json.loads(zf.read(part_materials.FEATURE_GRAPH_PATH))
+            settings_path = "simulation/solver_settings.json"
+            settings = json.loads(zf.read(settings_path)) if settings_path in zf.namelist() else {}
+            # setup.yaml takes precedence over the parsed material in solve_package_static.
+            if ("simulation/setup.yaml" in zf.namelist() or part_materials.assigned_materials(graph)
+                    or not setup_material(package).get("name") or not isinstance(settings, dict)
+                    or unsupported_analysis_type(settings) or normalize_analysis_type(settings) != "static"):
+                raise ValueError("materials requires a single-material static cae.setup_static baseline "
+                                 "without setup.yaml or part assignments")
+    except (KeyError, OSError, AttributeError, TypeError, zipfile.BadZipFile) as exc:
+        raise ValueError("Invalid cae.setup_static baseline") from exc
+
+    cards = {}
+    for name in names:
+        library = part_materials.library_record(name)
+        if not library:
+            raise ValueError(f"Unknown library material: {name}")
+        card = _canonical_material(library)
+        if card["name"] in cards:
+            raise ValueError("materials must be distinct")
+        elastic = card.get("elastic") or {}
+        if (not card.get("density") or not elastic.get("youngs_modulus") or elastic.get("poisson_ratio") is None
+                or not card.get("yield_strength") or part_materials.impossible_value(card)):
+            raise ValueError(f"Invalid or incomplete library material: {name}")
+        if max(stress, stress / safety_factor) > card["yield_strength"]:
+            raise ValueError(f"stress_limit and allowable stress must not exceed {name} yield strength")
+        cards[card["name"]] = card
+    return list(cards.values())
+
+
 def make_default_evaluate_design_point(
     settings: Any,
     baseline_pkg: Path,
@@ -204,11 +244,18 @@ def make_default_evaluate_design_point(
     density: float | None,
     cnc_access: dict[str, Any] | None = None,
     convergence: WinnerConvergence | None = None,
+    material_card: dict | None = None,
 ) -> EvaluateDesignPoint:
     """Return an evaluator that builds and solves one multi-parameter design point."""
     from . import cad_generation as _cg
     from .project_io import _validate_cad_parameter_edit_contract
     from .simulation_runner import solve_package_static
+
+    if material_card:
+        from aieng.simulation.cae_setup_writer import authored_setup_document
+
+        document = authored_setup_document("materials", [material_card], authored_by="cae.setup_static")
+        density = float(f"{material_card['density'] * 1e12:.8g}")
 
     # Pre-compute cad_parameter_name lookups by validating against the baseline.
     contract_map: dict[str, dict[str, Any]] = {}
@@ -218,14 +265,15 @@ def make_default_evaluate_design_point(
             _validate_cad_parameter_edit_contract(baseline_pkg, feature_id, parameter_name, None)
         )
 
-    def _failed(point: DesignPoint, error: str) -> dict[str, Any]:
-        return {
-            "value": _summarize_point(point),
-            "parameters": dict(point),
-            **failed_build(error, cnc_access),
-        }
-
     def _evaluate(point: DesignPoint) -> dict[str, Any]:
+        candidate = {"value": _summarize_point(point), "parameters": dict(point)}
+        if material_card:
+            candidate["material"] = material_card["name"]
+            candidate["value"] += f", material={material_card['name']}"
+
+        def _failed(error: str) -> dict[str, Any]:
+            return {**candidate, **failed_build(error, cnc_access)}
+
         tmp_dir = Path(tempfile.mkdtemp(prefix="aieng_doe_"))
         tmp_pkg = tmp_dir / "variant.aieng"
         try:
@@ -240,17 +288,17 @@ def make_default_evaluate_design_point(
                         tmp_pkg, feature_id, parameter_name, value
                     )
                 except ValueError as exc:
-                    return _failed(point, f"invalid edit: {exc}")
+                    return _failed(f"invalid edit: {exc}")
                 cad_parameter_name = contract["parameter"].get("cad_parameter_name") or parameter_name
                 if cad_parameter_name in replacements:
-                    return _failed(point, "duplicate cad parameter names across parameters")
+                    return _failed("duplicate cad parameter names across parameters")
                 replacements[cad_parameter_name] = value
 
             with zipfile.ZipFile(tmp_pkg, "r") as zf:
                 source_code = zf.read("geometry/source.py").decode("utf-8")
             modified_source, missing = replace_constants(source_code, replacements)
             if missing:
-                return _failed(point, f"constant(s) not found in source.py: {', '.join(missing)}")
+                return _failed(f"constant(s) not found in source.py: {', '.join(missing)}")
 
             # Use the first contract's model_kind; mixed kinds are unlikely.
             first_contract = next(iter(contract_map.values()))
@@ -264,9 +312,8 @@ def make_default_evaluate_design_point(
                     **_cg.imported_step_input(tmp_pkg, modified_source),
                 )
             except Exception as exc:  # noqa: BLE001
-                return _failed(point, f"build failed: {type(exc).__name__}: {exc}")
+                return _failed(f"build failed: {type(exc).__name__}: {exc}")
 
-            candidate = {"value": _summarize_point(point), "parameters": dict(point)}
             candidate.update(screen_variant(built.get("stl_bytes"), cnc_access))
             if "error" in candidate:
                 return candidate
@@ -281,6 +328,8 @@ def make_default_evaluate_design_point(
                 glb_bytes=built.get("glb_bytes"),
             )
 
+            if material_card:
+                _cg._replace_member(tmp_pkg, part_materials.PARSED_MATERIALS_PATH, json.dumps(document).encode())
             solve = solve_package_static(
                 tmp_pkg,
                 mesh_size_mm=mesh_size_mm,
@@ -290,7 +339,7 @@ def make_default_evaluate_design_point(
                 repair_marginal_tets=True,
                 inspect_stress_peak=True,
                 retain_deck=bool(convergence and convergence.check_margin),
-                allow_crash_retry=not (convergence and convergence.check_margin),
+                allow_crash_retry=not material_card and not (convergence and convergence.check_margin),
             )
             record = {
                 **candidate,
@@ -310,6 +359,7 @@ def run_doe_sizing_study(
     project_id: str,
     *,
     parameters: list[dict[str, Any]],
+    materials: list[str] | None = None,
     method: str = "full_factorial",
     budget: int = 64,
     objective: str = "min_mass",
@@ -329,6 +379,8 @@ def run_doe_sizing_study(
 
     Each design point is built and solved with the real static solver. The
     baseline package is never mutated. Returns a ranker report enriched with the
+    material name when crossing library materials with one or more dimensions
+    (full_factorial only; requires stress and displacement limits), plus the
     per-point solve-status table and the parameter names. ``lhs`` samples each
     parameter's ``range`` interval (``steps``/``step`` are not used) with
     ``budget`` points; an explicit ``values`` list is refused for ``lhs``
@@ -348,7 +400,7 @@ def run_doe_sizing_study(
 
     if not parameters:
         return {"status": "error", "code": "bad_input", "message": "parameters list is required"}
-    if len(parameters) < 2:
+    if materials is None and len(parameters) < 2:
         return {
             "status": "error",
             "code": "bad_input",
@@ -375,6 +427,13 @@ def run_doe_sizing_study(
             parameter_name="design_point",
         )
         rank([])
+        cards = []
+        if materials is not None:
+            if method != "full_factorial" or evaluate_design_point is not None:
+                raise ValueError("materials requires full_factorial with the default evaluator")
+            if density is not None or stress_limit is None or displacement_limit is None:
+                raise ValueError("materials requires stress_limit and displacement_limit and no density override")
+            cards = _material_cards(Path(pkg), materials, stress_limit, safety_factor)
         parameter_values: dict[str, list[float]] = {}
         bounds: dict[str, tuple[float, float]] = {}
         for spec in parameters:
@@ -395,9 +454,12 @@ def run_doe_sizing_study(
         design_points = _generate_design_points(
             parameter_values, method, budget, seed=seed, bounds=bounds
         )
-        if check_margin and verify_convergence and len(design_points) + MAX_EXTRA_SOLVES > budget:
+        count = len(design_points) * (len(cards) or 1)
+        if cards and count + (MAX_EXTRA_SOLVES if verify_convergence else 0) > budget:
+            raise ValueError(f"{count} material/design points plus verification reserve exceed budget {budget}")
+        if check_margin and verify_convergence and count + MAX_EXTRA_SOLVES > budget:
             raise ValueError("Reserve three DOE budget slots for verify_convergence when checking margin")
-        if verify_convergence and len(design_points) > MAX_DOE_BUDGET - MAX_EXTRA_SOLVES:
+        if verify_convergence and count > MAX_DOE_BUDGET - MAX_EXTRA_SOLVES:
             raise ValueError(
                 f"verify_convergence permits at most {MAX_DOE_BUDGET - MAX_EXTRA_SOLVES} "
                 f"design points, reserving {MAX_EXTRA_SOLVES} of {MAX_DOE_BUDGET} studies "
@@ -407,28 +469,22 @@ def run_doe_sizing_study(
         return {"status": "error", "code": "bad_input",
                 "message": str(exc).removeprefix("bad_input: ")}
 
-    material = setup_material(Path(pkg))
+    material = {} if cards else setup_material(Path(pkg))
     density = density or material.get("density_kg_m3")
     convergence = WinnerConvergence(rank, check_margin) if verify_convergence or check_margin else None
-    if evaluate_design_point is None:
-        evaluate_design_point = make_default_evaluate_design_point(
-            settings,
-            Path(pkg),
-            parameters,
-            mesh_size_mm=mesh_size_mm,
-            timeout=timeout,
-            density=density,
-            cnc_access=cnc_access,
-            convergence=convergence,
+    variants = []
+    for card in cards or [None]:
+        evaluate = evaluate_design_point or make_default_evaluate_design_point(
+            settings, Path(pkg), parameters, mesh_size_mm=mesh_size_mm, timeout=timeout,
+            density=density, cnc_access=cnc_access, convergence=convergence, material_card=card,
         )
-
-    variants = [evaluate_design_point(point) for point in design_points]
+        variants.extend(evaluate(point) for point in design_points)
 
     report = rank(variants)
     if convergence is not None and verify_convergence:
         convergence.verify(report, Path(pkg), timeout)
     if convergence is not None and check_margin:
-        remaining = budget - len(design_points) - (report.get("convergence") or {}).get("extra_solves", 0)
+        remaining = budget - count - (report.get("convergence") or {}).get("extra_solves", 0)
         convergence.check_load(report, timeout, remaining)
     else:
         report["load_margin"] = {"status": "unknown", "extra_solves": 0, "reason": "not_authorized"}
@@ -450,7 +506,7 @@ def run_doe_sizing_study(
         "method": method,
         "budget": budget,
         "seed": seed if method == "lhs" else None,
-        "design_points_count": len(design_points),
+        "design_points_count": count,
         "parameters": [
             {
                 "feature_id": _spec_ids(spec)[0],
@@ -464,7 +520,9 @@ def run_doe_sizing_study(
         "warnings": warnings,
         "next_step": (
             "Apply the recommended design point through approval-gated cad.edit_parameter "
-            "calls (one per parameter). This study modified nothing."
+            "calls (one per parameter). "
+            + ("Set the recommended material via cae.setup_static. " if cards else "")
+            + "This study modified nothing."
             if report.get("recommended") is not None and report.get("safe_to_apply")
             else "No design point recommended. See recommendation_reason."
             if report["feasible_count"]

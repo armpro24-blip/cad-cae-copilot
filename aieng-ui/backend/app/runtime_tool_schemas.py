@@ -65,7 +65,7 @@ _VERIFY_CONVERGENCE = {
 _CNC_ACCESS = {
     "type": ["object", "null"],
     "description": (
-        "Only sampled-clear candidates solve/win. No manufacturing proof. Null disables."
+        "Whole part including unchanged faces. Only sampled-clear candidates solve. Check local cuts separately on finished stock."
     ),
     "required": ["tool_diameter_mm", "directions"],
     "additionalProperties": False,
@@ -441,24 +441,36 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "opt.doe_sizing_study": {
         "type": "object",
         "required": ["project_id", "parameters"],
+        "if": {"required": ["materials"]},
+        "then": {
+            "required": ["stress_limit", "displacement_limit"],
+            "properties": {"method": {"const": "full_factorial"}, "density": False},
+        },
+        "else": {"properties": {"parameters": {"minItems": 2}}},
         "properties": {
             "cnc_access": _CNC_ACCESS,
             "check_margin": _CHECK_MARGIN,
             "verify_convergence": _VERIFY_CONVERGENCE,
             "project_id": {"type": "string"},
+            "materials": {
+                "type": "array", "minItems": 1, "uniqueItems": True,
+                "items": {"type": "string", "pattern": r"\S"},
+                "description": "Distinct library names. full_factorial only; one cae.setup_static material, "
+                               "no density override. Require displacement_limit and stress_limit ≤ weakest yield.",
+            },
             "parameters": {
                 "type": "array",
-                "minItems": 2,
+                "minItems": 1,
                 "items": {
                     "type": "object",
                     "required": ["featureId", "parameterName"],
                     "properties": {
-                        "featureId": {"type": "string", "description": "Feature id carrying the editable parameter."},
-                        "parameterName": {"type": "string", "description": "Parameter name on that feature (its UPPER_SNAKE_CASE constant is swept)."},
+                        "featureId": {"type": "string"},
+                        "parameterName": {"type": "string", "description": "Editable parameter (UPPER_SNAKE_CASE constant)."},
                         "values": {
                             "type": "array",
                             "items": {"type": "number"},
-                            "description": "Explicit list of values for this parameter (max 25). Mutually exclusive with range.",
+                            "description": "Max 25; excludes range.",
                         },
                         "range": {
                             "type": "object",
@@ -470,35 +482,31 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                                 "step": {"type": "number", "exclusiveMinimum": 0},
                             },
                             "additionalProperties": False,
-                            "description": "Range specification; provide steps or step. Values clamped to declared parameter bounds.",
+                            "description": "Use steps or step; clamped to bounds.",
                         },
                     },
                     "additionalProperties": False,
                 },
-                "description": "List of 2+ editable parameters to vary jointly.",
             },
             "method": {
                 "type": "string",
                 "enum": ["full_factorial", "lhs"],
                 "default": "full_factorial",
-                "description": "Factorial: all combinations must fit budget. LHS: budget stratified "
-                               "draws over min/max, no explicit values, ignores step/steps.",
+                "description": "LHS: stratified min/max draws; no values; ignores step/steps.",
             },
-            "budget": {"type": "integer", "minimum": 2, "maximum": 64, "default": 64, "description": "Factorial cap or LHS count. For convergence reserve 3 of 64, "
-                                                                                                     "screen ≤61."},
+            "budget": {"type": "integer", "minimum": 2, "maximum": 64, "default": 64,
+                       "description": "LHS count or cap on materials × dimension combinations. Reserve 3 for verify_convergence."},
             "objective": {"type": "string", "enum": ["min_mass", "min_displacement", "min_stress"], "default": "min_mass"},
             "stress_limit": {"type": "number"},
             "safety_factor": {"type": "number", "default": 1.0},
             "displacement_limit": {"type": "number"},
             "mesh_size_mm": {"type": "number"},
             "timeout": {"type": "integer", "default": 180},
-            "density": {"type": "number", "description": "Optional material density in kg/m^3 -> mass in kg; default from cae.setup_static with one material, else mass ranks by solid volume in mm^3."},
-            "seed": {"type": "integer", "description": "Random seed for lhs. Omitted -> one is drawn and reported as `seed`, so every run is reproducible."},
+            "density": {"type": "number", "description": "kg/m³ for kg; default from single setup material, else rank by volume (mm³)."},
+            "seed": {"type": "integer", "description": "LHS seed; generated and reported if omitted."},
         },
         "additionalProperties": False,
-        "description": (
-            "[APPROVAL REQUIRED] Multi-parameter DOE. Apply separately via approved cad.edit_parameter."
-        ),
+        "description": "[APPROVAL REQUIRED] DOE. Keep winning material and geometry together; baseline unchanged.",
     },
 
     "opt.derive_problem_from_cae": {

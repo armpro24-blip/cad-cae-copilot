@@ -1,4 +1,5 @@
 """Use production sizing evaluators with mock CAD and static solve boundaries."""
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 from zipfile import ZipFile
@@ -178,3 +179,76 @@ def test_doe_reserves_three_studies(study):
     assert not study.builds
     report = lhs(61)
     assert report["budget"] == report["design_points_count"] == len(study.screens) == 61
+
+
+_MATERIAL_PATH = "simulation/cae_imports/parsed_materials.json"
+
+
+@pytest.fixture
+def material_study(study):
+    with ZipFile(study.baseline, "a") as archive:
+        archive.writestr("graph/feature_graph.json", "{}")
+        archive.writestr(_MATERIAL_PATH, json.dumps({
+            "authored_by": "cae.setup_static", "materials": [{"name": "baseline", "density": 7.85e-9}],
+        }))
+
+    def run_materials(**options):
+        args = dict(parameters=[{"featureId": "f", "parameterName": "A", "values": [2, 3]}],
+                    materials=["Al6061-T6", "Al7075-T6"], stress_limit=276, displacement_limit=11)
+        return run_doe_sizing_study(None, "p", **{**args, **options})
+
+    return run_materials
+
+
+def test_doe_material_winner(study, material_study, monkeypatch):
+    original = study.baseline.read_bytes()
+    solve = simulation_runner.solve_package_static
+    cards = []
+
+    def solve_material(package, **kwargs):
+        with ZipFile(package) as archive:
+            card, = json.loads(archive.read(_MATERIAL_PATH))["materials"]
+        cards.append(card)
+        result = solve(package, **kwargs)
+        if card["elastic"]["youngs_modulus"] < 70000 and study.builds[-1] == 2:
+            result["metrics"][D] = 12
+        return result
+
+    monkeypatch.setattr(simulation_runner, "solve_package_static", solve_material)
+    report = material_study(budget=7, verify_convergence=True)
+    assert report["design_points_count"] == 4 and report["feasible_count"] == 3
+    assert [v["material"] for v in report["variants"]] == ["Al7075-T6", "Al6061-T6", "Al7075-T6", "Al6061-T6"]
+    winner = report["recommended"]
+    assert winner["material"] == "Al7075-T6" and winner["parameters"] == {"f#A": 2}
+    assert winner["metrics"]["mass"] == pytest.approx(2e-9 * 2810)
+    assert report["convergence"]["screening_winner"] == {"parameters": {"f#A": 2}, "material": "Al7075-T6"}
+    assert len(cards) == 6 and cards[4:] == [cards[2]] * 2
+    assert [(c["elastic"]["youngs_modulus"], c["density"], c["yield_strength"]) for c in cards[:4]] == (
+        [(69000, 2.7e-9, 276)] * 2 + [(71700, 2.81e-9, 503)] * 2)
+    assert study.baseline.read_bytes() == original
+
+
+@pytest.mark.parametrize("options", [
+    dict(method="lhs"), dict(materials=[]), dict(materials=["Al6061-T6", "al6061-t6"]),
+    dict(materials=[{}]), dict(materials=["Al6061-T6", "unknown"]), dict(density=1),
+    dict(stress_limit=None), dict(stress_limit=277), dict(displacement_limit=None),
+    dict(displacement_limit=0), dict(budget=3), dict(budget=6, verify_convergence=True),
+    dict(evaluate_design_point=lambda point: pytest.fail("unexpected solve")),
+])
+def test_material_doe_rejects_before_build(study, material_study, options):
+    assert material_study(**options)["code"] == "bad_input"
+    assert not study.builds
+
+
+def test_material_doe_requires_setup_static(study):
+    with ZipFile(study.baseline, "a") as archive:
+        archive.writestr("graph/feature_graph.json", "{}")
+    assert run("doe", materials=["Al6061-T6"], stress_limit=100, displacement_limit=1)["code"] == "bad_input"
+    assert not study.builds
+
+
+def test_material_doe_refuses_shadowed_setup(study, material_study):
+    with ZipFile(study.baseline, "a") as archive:
+        archive.writestr("simulation/setup.yaml", "material_name: fixed")
+    assert material_study()["code"] == "bad_input"
+    assert not study.builds

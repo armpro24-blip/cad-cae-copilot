@@ -96,6 +96,54 @@ The canonical agent-run CAE lifecycle, demonstrated end-to-end in `aieng-ui/back
 
 ---
 
+## Choose material and dimensions together
+
+Use `opt.doe_sizing_study` when stock choice can change which geometry works.
+For example, the lightest stock may need a thicker wall to meet a deflection limit.
+
+1. Set up one material and one static load case with `cae.setup_static`.
+   Confirm the interfaces, loads, limits and available stock. Use library names
+   for `materials` and editable dimensions for `parameters`.
+2. Run `full_factorial` with `objective: min_mass`. Give a common `stress_limit`
+   in MPa no higher than the lowest candidate yield strength and a
+   `displacement_limit` in mm. Omit the density override. Use `cnc_access`
+   for whole-part cutter access. It checks even the unchanged faces. For a local
+   cut on finished stock, check the operation separately against the stock.
+3. Budget one screening solve per material and dimension combination.
+   With `verify_convergence: true`, reserve three more for the leading candidate.
+   A missing recommendation means the design is still open. Report which check
+   failed or lacks evidence.
+4. The study leaves the original intact. Apply both the selected dimensions and
+   the material to a copy within the approved scope. Recheck loads, supports and
+   the saved geometry before delivery. A cutter screen alone cannot prove machinability.
+
+### Example: when the lightest part bends too far
+
+A packaging machine uses a 90 × 24 × 8 mm folding finger. Mill a centered
+16 mm wide groove along the full 90 mm length from the top. Clamp the left end
+and distribute 40 N downward over the right end. Limit displacement to 0.23 mm
+and von Mises stress to 100 MPa. Compare both depths in both materials.
+
+| Stock | Groove depth (mm) | Mass (g) | Max displacement (mm) | Peak stress (MPa) |
+| --- | ---: | ---: | ---: | ---: |
+| Al6061-T6 | 5 | 27.216 | 0.2582 | 34.68 |
+| Al6061-T6 | 2 | 38.880 | 0.2083 | 23.37 |
+| Steel-S235 | 5 | 79.128 | 0.0850 | 34.40 |
+| Steel-S235 | 2 | 113.040 | 0.0687 | 23.45 |
+
+The lightest option exceeded the displacement limit. The next lightest met both
+limits on the screening mesh. Two refinements took it from 10,175 to 71,535
+quadratic tetrahedra. Displacement converged to 0.2086 mm. Peak stress near the
+clamp rose from 23.37 to 25.76 to 27.58 MPa without converging. The study reached
+its mesh budget and returned `safe_to_apply: false`. Check the clamp model before
+changing the design.
+
+The first whole-part screen stopped before solving because the underside was
+inaccessible from above. For a blank already finished to size, only the groove
+needs cutting. An 8 mm flat cutter with enough flute length covers the groove
+at offsets −4, 0 and +4 mm from center, with overtravel at both ends.
+Fixture clearance still needs checking.
+
 ## Claim Boundaries
 
 Agents must never make claims that exceed the available evidence.
