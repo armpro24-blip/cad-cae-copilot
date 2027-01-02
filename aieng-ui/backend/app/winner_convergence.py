@@ -24,7 +24,10 @@ def validate_verification(enabled: bool, stress: float | None, displacement: flo
 
 def _key(record: dict) -> Any:
     # DOE display labels round distinct parameter values to the same string.
-    return record.get("parameters", record["value"])
+    point = record.get("parameters", record["value"])
+    if "material" in record:
+        return {"parameters": point, "material": record["material"]}
+    return point
 
 
 class WinnerConvergence:
@@ -116,7 +119,7 @@ class WinnerConvergence:
                     baseline_package_path=baseline, repair_marginal_tets=True,
                     elements_per_circle=round(12 * self.initial["mesh_size_mm"] / size),
                     refinement_counts=(previous, _MAX_ELEMENTS),
-                    allow_crash_retry=not self.check_margin,
+                    allow_crash_retry=not self.check_margin and "material" not in self.best,
                 )
                 if result.get("solver_executed"):
                     previous = result.get("element_count")

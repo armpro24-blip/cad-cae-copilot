@@ -1190,6 +1190,35 @@ def test_core_loop_and_kept_optimization_tools_stay_listed(mcp_server) -> None:
     assert not missing, missing
 
 
+def test_doe_materials_schema_and_dispatch(mcp_server, monkeypatch) -> None:
+    from unittest.mock import Mock
+
+    from jsonschema import Draft202012Validator
+
+    from app import doe_sizing_runner
+
+    tool = _tool_dict(mcp_server)["opt_doe_sizing_study"]
+    schema = Draft202012Validator(tool.parameters)
+    wall = {"featureId": "wall", "parameterName": "thickness", "values": [1, 2]}
+    base = dict(project_id="p", parameters=[wall], displacement_limit=1, stress_limit=100)
+    study = dict(base, materials=["Steel", "Aluminum"])
+    schema.validate(study)
+    schema.validate(dict(base, parameters=[wall, dict(wall, featureId="rib")]))
+    assert not schema.is_valid(base)
+    for invalid in ({"materials": []}, {"materials": ["Steel", "Steel"]},
+                    {"method": "lhs"}, {"density": 1}, {"parameters": []}):
+        assert not schema.is_valid({**study, **invalid}), invalid
+    for limit in ("displacement_limit", "stress_limit"):
+        assert not schema.is_valid({k: v for k, v in study.items() if k != limit})
+
+    run = Mock(return_value={"status": "ok"})
+    monkeypatch.setattr(doe_sizing_runner, "run_doe_sizing_study", run)
+    assert _rt.invoke_tool("opt.doe_sizing_study", base)["code"] == "bad_input"
+    _rt.invoke_tool("opt.doe_sizing_study", study)
+    run.assert_called_once()
+    assert run.call_args.kwargs["materials"] == study["materials"]
+
+
 def test_experimental_tools_env_var_lists_them(monkeypatch) -> None:
     monkeypatch.setenv("AIENG_MCP_EXPERIMENTAL_TOOLS", "1")
     tools = _tool_dict(_build_mcp_server())
